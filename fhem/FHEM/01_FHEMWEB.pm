@@ -2009,7 +2009,8 @@ FW_makeDeviceLine($$$$$)
   $allSets = FW_widgetOverride($d, $allSets, "set");
 
   my $colSpan = ($usuallyAtEnd->{$d} ? ' colspan="2"' : '');
-  FW_pO "<td informId=\"$d\"$colSpan>$txt</td>";
+  FW_pO "<td informId=\"$d\"$colSpan>$txt</td>"
+        if(AttrVal($d, "widgetOverride", "") !~ m/\bhideState\b/); #146013
 
   ######
   # Commands, slider, dropdown
@@ -3782,7 +3783,7 @@ FW_widgetOverride($$;$)
       $na = "$1:$3";
     }
     my ($n,$a) = split(":", $na, 2);
-    $str =~ s/\b($n)\b(:[^ ]*)?/$1:$a/g;
+    $str =~ s/\b($n)\b(:[^ ]*)?/$1:$a/g if($a);
   }
   return $str;
 }
@@ -4672,7 +4673,8 @@ FW_log($$)
     <a id="FHEMWEB-attr-widgetOverride"></a>
     <li>widgetOverride<br>
         Space separated list of name:modifier pairs, to override the widget
-        for a set/get/attribute specified by the module author.
+        for a set/get/attribute specified by the module author. The value
+        hideState will remove the state column in the room overview.
         To specify the widget for a specific type, use the name@type:modifier
         syntax, where type is one of set, get and attr.
         Following is the list of known modifiers:
@@ -5546,12 +5548,12 @@ FW_log($$)
     <li>widgetOverride<br>
         Leerzeichen separierte Liste von Name:Modifier Paaren, mit dem man den
         vom Modulautor f&uuml;r einen bestimmten Parameter (Set/Get/Attribut)
-        vorgesehenes Widget &auml;ndern kann.  Die Syntax f&uuml;r eine
+        vorgesehenes Widget &auml;ndern kann.
+        Der Wert hideState bewirkt, da&szlig; die state Spalte in der
+        Raumansicht nicht angezeigt wird.  Die Syntax f&uuml;r eine
         Typspezifische &Auml;nderung ist Name@Typ:Modifier, wobei Typ set, get
         oder attr sein kann. Folgendes ist die Liste der bekannten Modifier:
-        <ul>
-        <!-- INSERT_DOC_FROM: www/pgm2/fhemweb.*.js -->
-        </ul></li>
+        <ul> <!-- INSERT_DOC_FROM: www/pgm2/fhemweb.*.js --> </ul></li>
 
     </ul>
   </ul>
