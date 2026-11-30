@@ -72,7 +72,7 @@ use MIME::Base64;
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.13.0" => "23.11.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.14.0" => "30.11.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "0.1.0"  => "09.12.2020  initiale Version "
 );
 
@@ -187,6 +187,7 @@ use constant {
   AINUMTREES      => 10,                                                            # Anzahl der Entscheidungsbäume im Ensemble
   AITRBLTO        => 7200,                                                          # KI DecTree Training BlockingCall Timeout
   AIASPEAKSFAC    => 1.05,                                                          # Sicherheitsaufschlag auf installiertes PV Peak
+  #AICONBLENDHRS   => 71,                                                            # KI CON Inferenz: Horizont (Stunden) bis zur max. Gewichtung der historischen Referenz (unabhängig von MAXNEXTHOURS)
   AINUMEPOCHS     => 15000,                                                         # AI::FANN max. Anzahl Trainigs-Epochen
   AIIMPPATIENCE   => 300,                                                           # AI::FANN Training - Schwelle Anzahl Epochen ohne Verbesserung für Early Stopping
   AINNTRBLTO      => 86400,                                                         # Training neuronales Netz BlockingCall Timeout
@@ -251,7 +252,7 @@ use constant {
   DEFPOPERCENT    => 1.0,                                                           # Standard % aktuelle Leistung an nominaler Leistung gemäß Typenschild
   DEFHYST         => 0,                                                             # default Hysterese
   DRIFTHZN3TH     => 8,                                                             # Schwellenwert Stunden in DriftZone 3 - bei Erreichen/Überschreiten wird Rekalibrierung ausgeführt
-  DWDFCDAYSMIN    => 2,                                                             # Mindestwert Attr 'forecastDays' im DWD-Device
+  DWDFCDAYSMIN    => 3,                                                             # Mindestwert Attr 'forecastDays' im DWD-Device
 
   EPIECMAXCYCLES  => 10,                                                            # Anzahl Einschaltzyklen für verbraucherspezifische Energiestück Ermittlung (EnergyPieces)
   EPIECMAXOPHRS   => 10,                                                            # max. Anzahl ununterbrochene Betriebsstunden für Verbraucher ohne Cycle Switch (EnergyPieces)
@@ -298,8 +299,8 @@ use constant {
   MAXPRODUCER     => 3,                                                             # maximale Anzahl der möglichen anderen Produzenten (Attribut)
   MAXINVERTER     => 5,                                                             # maximale Anzahl der möglichen Inverter
   MAXBEAMLEVEL    => 3,                                                             # maximale Anzahl der Balkengrafik Ebenen
-  MAXNEXTHOURS    => 71,                                                            # max. Anzahl Stunden der Wertebasis (Start mit 0 -> 72h) z.B. in Nexthours
-  MAXNEXTDAYS     => 2,                                                             # max. Anzahl volle Tage in NextHours (Start mit 0 -> 3d)
+  MAXNEXTHOURS    => 95,                                                            # max. Anzahl Stunden der Wertebasis (Start mit 0 -> x h) z.B. in Nexthours
+  MAXNEXTDAYS     => 3,                                                             # max. Anzahl volle Tage in NextHours (Start mit 0 -> x d)
   MAXCONLIMIT     => 100000,                                                        # oberes Limit stündlicher Energieverbrauch des Hauses (Wh)
   MAXSOCDEF       => 95,                                                            # default Wert (%) auf den die Batterie maximal aufgeladen werden soll bzw. als aufgeladen gilt
   MULTICACHEMS    => 1000,                                                          # Multi_Cache max. Size
@@ -4277,14 +4278,13 @@ sub __solCast_ApiRequest {
   if (!$roofid || !$apikey) {
       my $err = qq{ERROR - The roofIdentPair "$pk" of String "$string" has no Rooftop-ID and/or SolCast-API key assigned !};
       Log3 ($name, 1, "$name - $err");
-      #singleUpdateState ( {hash => $hash, state => $err, evt => 1} );
       return $err;
   }
 
   my $url = "https://api.solcast.com.au/rooftop_sites/".
             $roofid.
             "/forecasts?format=json".
-            "&hours=72".                                               # Forum:#134226 -> Abruf 72h statt 48h
+            "&hours=".(MAXNEXTHOURS + 1).                               # Forum: https://forum.fhem.de/index.php?msg=1371431 -> jetzt Vorhersagehorizont 96h
             "&api_key=".
             $apikey;
 
@@ -6371,7 +6371,7 @@ sub ___createOpenMeteoURL {
       $url .= "&longitude=".$lon;
       $url .= "&hourly=temperature_2m,rain,weather_code,cloud_cover,is_day,global_tilted_irradiance,shortwave_radiation,wind_speed_10m";
       $url .= "&wind_speed_unit=ms";
-      $url .= "&forecast_hours=72";
+      $url .= "&forecast_hours=".(MAXNEXTHOURS + 1);
       $url .= "&forecast_days=2";
       $url .= "&tilt=".$tilt;
       $url .= "&azimuth=".$az;
@@ -13300,7 +13300,7 @@ sub _specialActivities {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
       my $nhtstr    = 'NextHour'.(sprintf "%02d", $num);
 
-      if ($fd > 2 && exists $data{$name}{nexthours}{$nhtstr}) {
+      if ($fd > MAXNEXTDAYS && exists $data{$name}{nexthours}{$nhtstr}) {
          delete $data{$name}{nexthours}{$nhtstr};
          next;
       }
@@ -14152,7 +14152,7 @@ sub __readDataWeather {
   $paref->{state}     = $err if($err);
 
   my $fcdays = AttrVal ($fcname, 'forecastDays', 2);                                          # Anzahl Forecast Days in DWD Device
-  my $end    = (24 + $fcdays * 24) - 1;                                                       # V 1.55.0 -> default 71
+  my $end    = (24 + $fcdays * 24) - 1;                                                       # V 1.55.0 -> default 71, bei forecastDays=3 -> 95
 
   debugLog ($paref, 'collectData_long', "collect Weather data step $step - device: $fcname =>");
 
@@ -16229,6 +16229,8 @@ sub _batChargeMgmt {
       $batinitval->{$bn}{tomconfc_raw}   = ReadingsNum ($name, 'Tomorrow_CONforecast',  0);                 # Verbrauchsprognose nächster Tag
       $batinitval->{$bn}{datompvfc_raw}  = CurrentVal  ($name, 'dayAfterTomorrowPVfc',  0);                 # PV Prognose übernächster Tag
       $batinitval->{$bn}{datomconfc_raw} = CurrentVal  ($name, 'dayAfterTomorrowConfc', 0);                 # Verbrauchsprognose übernächster Tag
+	  $batinitval->{$bn}{dp3pvfc_raw}    = CurrentVal  ($name, 'dayPlus3PVfc',          0);
+	  $batinitval->{$bn}{dp3confc_raw}   = CurrentVal  ($name, 'dayPlus3Confc',         0);  
   }
 
   ## Per-Batterie Zustandsvariablen initialisieren
@@ -16429,6 +16431,16 @@ sub _batChargeMgmt {
               $bs->{tompvfc}         = round0 ($sf_charge * $bs->{tompvfc_raw});                # PV → Ladedefizit
               $bs->{tomconfc}        = round0 ($sf_con    * $bs->{tomconfc_raw});               # Verbrauch -> Ladestand
           }
+		  
+		  # --- Tagwechsel auf Tag +3: Akkumulatoren umschalten
+		  if ($fd == 3 && $fh == 0) {
+			  $bs->{tompvfc_raw}    = $batinitval->{$bn}{dp3pvfc_raw};
+			  $bs->{tomconfc_raw}   = $batinitval->{$bn}{dp3confc_raw};
+			  $bs->{tompvfc_spent}  = 0;
+			  $bs->{tomconfc_spent} = 0;
+			  $bs->{tompvfc}        = round0 ($sf_charge * $bs->{tompvfc_raw});
+			  $bs->{tomconfc}       = round0 ($sf_con    * $bs->{tomconfc_raw});
+		  }
 
           # --- Stundenwerte skaliert: pvfc mit sf_charge, confc mit sf_con
           my $confc = round0 ($sf_con    * $confc_raw);                                         # Entladung proportional zur Kapazität
@@ -17354,6 +17366,7 @@ sub _createSummaries {
   my $restOfDaySum     = { "PV" => 0, "Consumption" => 0 };
   my $tomorrowSum      = { "PV" => 0, "Consumption" => 0 };                                             # Werte Morgen
   my $daftertomSum     = { "PV" => 0, "Consumption" => 0 };                                             # Werte für Übermorgen
+  my $dayPlus3Sum      = { "PV" => 0, "Consumption" => 0 };                                             # Werte für Tag +3
   my $todaySumFc       = { "PV" => 0, "Consumption" => 0 };
   my $todayUp2lastHour = { "PV" => 0, "Consumption" => 0 };                                             # historische Werte bis Stunde vor aktueller Stunde
   my $todaySumRe       = { "PV" => 0, "Consumption" => 0 };                                             # Summe heute real
@@ -17501,6 +17514,11 @@ sub _createSummaries {
           $daftertomSum->{PV}          += $pvfc;
           $daftertomSum->{Consumption} += $confc;
       }
+      # --- Tag +3
+      elsif ($fd == 3) {
+          $dayPlus3Sum->{PV}          += $pvfc;
+          $dayPlus3Sum->{Consumption} += $confc;
+      }
   }
 
   # --- Werte aus pvHistory
@@ -17630,6 +17648,8 @@ sub _createSummaries {
   $data{$name}{current}{tdPvFcUp2Now}          = round0 ($todayUp2NowPvFc);
   $data{$name}{current}{tdConFcUp2Now}         = round0 ($todayUp2NowConFc);
   $data{$name}{current}{dayAfterTomorrowConfc} = $daftertomSum->{Consumption};
+  $data{$name}{current}{dayPlus3PVfc}          = $dayPlus3Sum->{PV};
+  $data{$name}{current}{dayPlus3Confc}         = $dayPlus3Sum->{Consumption};
 
   storeReading ($name, 'Current_GridFeedIn',           (round0 ($gfeedin)).  ' W');
   storeReading ($name, 'Current_GridConsumption',      (round0 ($gcon)).     ' W');
@@ -29412,7 +29432,7 @@ sub aiFannConInfer {
       ####################################
       my $hist_ref    = _aiFannGetHistoricalReference ($name, $fanntyp, $hod, $t);
       my $blend_alpha = $hist_ref > 0
-                      ? min (0.8, $num / MAXNEXTHOURS)                                      # maximal 80% historisch
+                        ? min (0.8, $num / MAXNEXTHOURS)          	                    	# maximal 80% historisch
                       : 0;                                                                  # kein Blending ohne Referenz
 
       my $forward_val = (1 - $blend_alpha) * $prediction
@@ -31611,7 +31631,6 @@ sub _aiFannGetHistoricalReference {
   for my $d (1 .. $days) {
       my $dt       = timestringsFromOffset ($name, $t, $d * -86400);
       my $past_day = $dt->{day};
-
       my $val      = HistoryVal ($name, $past_day, $hod, $fanntyp, undef);
 
       if (defined $val && $val >= 0) {
