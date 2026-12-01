@@ -113,6 +113,7 @@ use FHEM::SynoModules::SMUtils qw (
                                   );                                                 # Hilfsroutinen Modul
 
 my %vNotesIntern = (
+  "1.3.1"  => "30.11.2026  Perl 5.28, memory leak if Value is no UTF-8-String",
   "1.3.0"  => "04.11.2026  Remove Path::Tiny and use FileWrite",
   "1.2.0"  => "22.08.2026  Quota Warning erst ab 90%",
   "1.1.9"  => "28.06.2026  Neues Reading apiQuotaUsedPercentLastDay - zeigt im Nachhinein wie nah man gestern am 1450/Tag-Limit war. Bei Multi-Device basiert auf apiCallsLastDayAccount, sonst auf apiCallsLastDay.",
@@ -4359,7 +4360,7 @@ sub vitoconnect_getResourceCallback {
                 
                 my $Type  = $properties->{$key}->{type};
                 my $Value = $properties->{$key}->{value};
-                $Value =~ s/\x{FFFD}+/[VUC]/g; # Ersetze aufeinanderfolgende Vorkommen von U+FFFD durch "unknown characters" siehe https://forum.fhem.de/index.php?msg=1334504
+                $Value =~ s/\x{FFFD}+/[VUC]/g if defined($Value) && !ref($Value) && utf8::is_utf8($Value); # Ersetze aufeinanderfolgende Vorkommen von U+FFFD durch "unknown characters" siehe https://forum.fhem.de/index.php?msg=1334504
                 #$Value =~ s/[^[:print:]]+//g; # Behalte alle druckbaren Zeichen 
                 my $comma_separated_string = "";
                 if ( $Type eq "array" ) {
