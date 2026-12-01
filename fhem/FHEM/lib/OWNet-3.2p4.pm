@@ -302,7 +302,8 @@ sub _Sock($) {
 	$self->{SOCK} = IO::Socket::INET->new(
 	    PeerAddr=>$addr,
 	    PeerPort=>$port,
-	    Proto=>'tcp')
+	    Proto=>'tcp',
+	    Timeout=>$MAX_WAIT/1000)
 	|| do {
 		warn("Can't open $addr:$port ($!) \n") if $self->{VERBOSE} ;
 		$self->{SOCK} = undef ;
@@ -354,7 +355,7 @@ sub _BonjourLookup($) {
 	print $owserver_selected->host.":".$owserver_selected->port."\n" if $self->{VERBOSE} ;
 
 	# New socket
-	$self->{SOCK} = IO::Socket::INET->new(PeerAddr=>$owserver_selected->host,PeerPort=>$owserver_selected->port,Proto=>'tcp') || do {
+	$self->{SOCK} = IO::Socket::INET->new(PeerAddr=>$owserver_selected->host,PeerPort=>$owserver_selected->port,Proto=>'tcp',Timeout=>$MAX_WAIT/1000) || do {
 		warn("Can't open Bonjour (autodiscovered) port ($!) \n") if $self->{VERBOSE} ;
 		$self->{SOCK} = undef ;
 	return ;
@@ -398,7 +399,8 @@ sub _FromServerBinaryParse($$) {
 	my $remaininglength = $length_wanted ;
 	my $fullread = '' ;
 	do {
-		select($selectreadbits,undef,undef,$MAX_WAIT) ;
+		# perl's four-argument select expects seconds, $MAX_WAIT is in ms
+		select($selectreadbits,undef,undef,$MAX_WAIT/1000) ;
 		return if vec($selectreadbits,$fileno,1) == 0 ;
 		my $partialread ;
 		defined( recv( $self->{SOCK}, $partialread, $remaininglength, $RECV_FLAGS ) ) || do {
