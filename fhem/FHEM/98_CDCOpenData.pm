@@ -45,7 +45,6 @@
 # attr DWD_Regen locations Bad_Soden:50.1461,8.4986
 #
 ##############################################################################
-# eval "use Net::SSLGlue::FTP;1"                   or $missingModul .= "Net::SSLGlue::FTP install: sudo apt-get install libnet-sslglue-perl ";
 
 package main;
 
@@ -54,7 +53,7 @@ use warnings;
 use Blocking;
 use HttpUtils;
 
-my $ModulVersion = "01.16a";
+my $ModulVersion = "01.17f";
 my $missingModul = "";
 
 sub CDCOpenData_Log($$$);
@@ -64,9 +63,8 @@ sub CDCOpenData_Initialize($);
 sub CDCOpenData_Readout_Add_Reading ($$$$@);
 sub CDCOpenData_Readout_Process($$);
 
-use Net::FTP;
 eval "use IO::Uncompress::Gunzip qw(gunzip);1"   or $missingModul .= "IO::Uncompress::Gunzip install: sudo apt-get install libio-compress-perl ";
-eval "use Archive::Tar;1"                        or $missingModul .= "Archive::Tar install: sudo apt-get install libarchive-extract-perl ";
+eval "use Compress::Zlib ();1";   # core module, optional: without it the hdf5 data are read with h5dump (slower)
 eval "use POSIX;1"                               or $missingModul .= "POSIX install: sudo apt-get install libtemplate-plugin-posix-perl ";
 eval "use File::Path;1"                          or $missingModul .= "File::Path not available ";
 eval "use File::Temp;1"                          or $missingModul .= "File::Temp not available ";
@@ -302,17 +300,16 @@ sub CDCOpenData_Initialize($)
                     ."cronTime "
                     ."nonblockingTimeOut:50,75,100,125 "
                     ."locations "
+                    ."rainRadarFactor:1,12 "
                     ."numberOfDays:1,2,3,4,5,6,7,8,9,10 "
                     ."tmpRadolanData "
                     ."disable:0,1 "
                     ."FhemLog3Std:0,1 "
                     ."updateOnStart:0,1 "
-                    ."enableDWDdata:multiple-strict,rainByDay,rainSinceMidnight,rainRadarbyLocation "
+					."enableDWDdata:multiple-strict,rainByDay,rainSinceMidnight,rainLastHour,rainRadarbyLocation "					
                     ."clearRadarFileLog "
                     ."RainRadarFileLog "
                     ."ownRadarFileLog:0,1 "
-                    ."sFTP_TimeOut:10,20,30,40,50 "
-                    ."sFTP_Passive:0,1 "
                     .$readingFnAttributes;
 
 } # end CDCOpenData_Initialize
@@ -685,19 +682,10 @@ sub CDCOpenData_Attr($@)
    }
 
 
-   if ($aName eq "sFTP_TimeOut") {
-
-     if ($cmd eq "set") {
-       return "sFTP_TimeOut: $aVal. Valid is 10 ... 50." if ($aVal < 10 || $aVal > 50);
-     }
-   } # end sFTP_TimeOut
-
-   if ($aName eq "sFTP_Passive") {
-
-     if ($cmd eq "set") {
-       return "sFTP_Passive: $aVal. Valid is 0 or 1." if $aVal !~ /[0-1]/;
-     }
-   } # end sFTP_Passive
+   if ($aName eq "rainRadarFactor" && $cmd eq "set") {
+     return "rainRadarFactor: $aVal. Valid is a number greater than 0, e.g. 1 (mm per 5 min) or 12 (mm/h)."
+        unless $aVal =~ /^\d+(?:\.\d+)?$/ && $aVal > 0;
+   } # end rainRadarFactor
 
    if ($aName eq "ownRadarFileLog") {
      my $dirdef   = Logdir() . "/";
@@ -770,7 +758,11 @@ sub CDCOpenData_Attr($@)
        fhem( "deletereading $name .*_day_rain:.*", 1 );
      }
      if ($aVal !~ /rainSinceMidnight/) {
-       fhem( "deletereading $name .*_since_midnight:.*", 1 );
+       fhem( "deletereading $name .*_since_midnight.*", 1 );
+     }
+     if ($aVal !~ /rainLastHour/) {
+       fhem( "deletereading $name .*_rain_last_1h.*", 1 );
+       fhem( "deletereading $name .*_since_midnight_now", 1 );
      }
      if ($aVal !~ /rainRadarbyLocation/) {
        fhem( "deletereading $name .*_rain_radar:.*", 1 );
@@ -1125,24 +1117,30 @@ sub CDCOpenData_Readout_Run_Data($@)
 
    use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 
-   my $dwdData = AttrVal($name, "enableDWDdata", ""); #rainByDay, rainSinceMidnight, rainRadarbyLocation
+   my $dwdData = AttrVal($name, "enableDWDdata", ""); #rainByDay, rainSinceMidnight, rainLastHour, rainRadarbyLocation
 
-   if ( $dwdData =~ /rainSinceMidnight/ ) {
+   if ( $dwdData =~ /rainSinceMidnight|rainLastHour/ ) {
      CDCOpenData_Log $name, 5, "start CDCOpenData_Readout_Run_Rain_Since_Midnight with $name, $fromGet";
-     $returnStrM = CDCOpenData_Readout_Run_Rain_Since_Midnight($name, $time, $latlong, $fromGet);
+     $returnStrM = CDCOpenData_Readout_Run_Rain_Since_Midnight($name, $time, $latlong, $fromGet,
+                                                               ($dwdData =~ /rainSinceMidnight/ ? 1 : 0),
+                                                               ($dwdData =~ /rainLastHour/ ? 1 : 0));
      return $name . "|" . encode_base64($returnStrM,"") if $returnStrM =~ /Error\|/;
    }
 
    if ( $dwdData =~ /rainByDay/ ) {
      my $holdCnt = AttrVal( $name, "numberOfDays", 5);
 
+     # calendar days are counted from local noon (so that they are right shortly after midnight and at DST changes, too)
+     my @today = localtime();
+     my $noon  = timelocal(0, 0, 12, $today[3], $today[4], $today[5] + 1900);
+
      for (my $i = 1; $i <= $holdCnt; $i++) {
-       my $holdTime = $i * 86400;
-       my ($Sekunden, $Minuten, $Stunden, $Monatstag, $Monat, $Jahr, $Wochentag, $Jahrestag, $Sommerzeit) = localtime(time - (time % 86400) - $holdTime);
+       my ($Sekunden, $Minuten, $Stunden, $Monatstag, $Monat, $Jahr) = localtime($noon - $i * 86400);
        $time = ($Jahr + 1900) . "-" . sprintf("%02d",$Monat + 1) . "-" . substr("00" . $Monatstag, -2);
-       CDCOpenData_Log $name, 3, "start CDCOpenData_Readout_Run_getRain with $name, $fromGet, $time";
-       $returnStrD .= CDCOpenData_Readout_Run_getRain($name, $time, $latlong, $fromGet, $i) . "|";
-       return $name . "|" . encode_base64($returnStrR,"") if $returnStrD =~ /Error\|/;
+       CDCOpenData_Log $name, 4, "start CDCOpenData_Readout_Run_getRain with $name, $fromGet, $time";
+       my $dayStr = CDCOpenData_Readout_Run_getRain($name, $time, $latlong, $fromGet, $i);
+       return $name . "|" . encode_base64($dayStr,"") if $dayStr =~ /Error\|/;
+       $returnStrD .= $dayStr . "|" if $dayStr ne "";
      }
      chop($returnStrD);
    }
@@ -1174,6 +1172,75 @@ sub CDCOpenData_Readout_Run_Data($@)
 
 }
 
+# HTTP GET auf dem DWD-Opendata-Server ueber FHEM HttpUtils.
+# Rueckgabe: ($err, $data, $httpcode); $err ist leer bei Erfolg
+############################################
+sub CDCOpenData_http_get {
+
+   my ($hash, $path, $timeout) = @_;
+
+   my %param = (
+      url      => "http://" . $hash->{DWDHOST} . $path,
+      timeout  => $timeout,
+      compress => 0,
+   );
+
+   my ($err, $data) = HttpUtils_BlockingGet(\%param);
+
+   my $code = $param{code} // 0;
+   return ("$err", undef, $code)       if $err;
+   return ("HTTP $code", undef, $code) unless $code == 200;
+   return ("", $data, $code);
+
+} # end CDCOpenData_http_get
+
+# Tar-Header an Position $off in $buf lesen. Rueckgabe: (name, size, typeflag) oder leere Liste
+# (Ende des Archivs, zu kurz oder ungueltige Pruefsumme)
+############################################
+sub CDCOpenData_tar_header {
+
+   my ($buf, $off) = @_;
+
+   return () if length($buf) < $off + 512;
+   my $hdr = substr($buf, $off, 512);
+   return () if $hdr =~ /\A\0{512}\z/;
+
+   my $chk = unpack("x148 a8", $hdr);
+   $chk =~ s/^[\0 ]+//;
+   $chk =~ s/[\0 ]+$//;
+   my $sum = unpack("%32C*", substr($hdr, 0, 148) . "        " . substr($hdr, 156));
+   return () unless $chk =~ /^[0-7]+$/ && oct($chk) == $sum;
+
+   my $size = unpack("x124 a12", $hdr);
+   $size =~ s/^[\0 ]+//;
+   $size =~ s/[\0 ]+$//;
+   return () unless $size =~ /^[0-7]+$/;
+
+   return (unpack("Z100", $hdr), oct($size), substr($hdr, 156, 1));
+
+} # end CDCOpenData_tar_header
+
+# Alle (vollstaendig vorhandenen) Dateien eines Tar-Archivs im Speicher: name => [offset, size]
+############################################
+sub CDCOpenData_tar_index {
+
+   my ($buf) = @_;
+   my %idx;
+   my $off = 0;
+
+   while (1) {
+     my ($name, $size, $type) = CDCOpenData_tar_header($buf, $off);
+     last unless defined $name;
+     my $data_off = $off + 512;
+     last if $data_off + $size > length($buf);               # abgeschnitten
+     $idx{$name} = [$data_off, $size] if ($type eq '0' || $type eq "\0");
+     $off = $data_off + 512 * int(($size + 511) / 512);
+   }
+
+   return \%idx;
+
+} # end CDCOpenData_tar_index
+
 # get rain radar at a location
 #######################################################################
 sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
@@ -1183,76 +1250,61 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
 
    $fromGet = $fromGet ||= 0;
 
-   my $result;
-   my $rName;
    my @roReadings;
-   my $startTime = time();
-   my $targettime_0050;
-   my $returnStr;
+   my $returnStr = "";
 
-   my $HOST    = $hash->{DWDHOST};
    my $DWDpath = "/weather/radar/composite/rv/";
    my $DWDtar  = "composite_rv_LATEST.tar";
    # the hd5 files contain the precipitation of each 5 minute interval in mm (quantity ACRR).
-   my $rainFactor = 1; # set to 12 if mm/hr is preferred as unit of rain intensity
+   # attribute rainRadarFactor: 1 = mm per 5 min (default), 12 = mm/h (the unit of the DWD WarnWetter app colour scale)
+   my $rainFactor = AttrVal($name, "rainRadarFactor", 1);
+   $rainFactor = 1 unless $rainFactor =~ /^\d+(?:\.\d+)?$/ && $rainFactor > 0;
+
+   # size of the grid
+   my $nrows = 1200;
+   my $ncols = 1100;
+
+   my $fail = sub {
+     my $msg = shift;
+     return "ERROR: " . $msg if $fromGet;
+     return "Error|" . $msg . (@roReadings ? "|" . join('|', @roReadings) : "");
+   };
 
    CDCOpenData_Log $name, 5, "################ get_RegenRadar_atLocations called ################";
 
-   # since October 2026 DWD delivers the radar forecast as ODIM-HDF5 files. They are read with the
-   # command line tool 'h5dump' (Debian/Raspbian: sudo apt-get install hdf5-tools)
+   # since October 2026 DWD delivers the radar forecast as ODIM-HDF5 files. The scaling attributes are read
+   # with the command line tool 'h5dump' (Debian/Raspbian: sudo apt-get install hdf5-tools), the data array
+   # is unpacked directly from the zlib compressed chunk (see CDCOpenData_hd5_inflate).
    my $h5dump = CDCOpenData_find_h5dump();
    unless ($h5dump) {
      CDCOpenData_Log $name, 3, "h5dump not found";
-     if ($fromGet) {
-       return "ERROR: h5dump not found, install: sudo apt-get install hdf5-tools";
-     } else {
-       $returnStr = "Error|h5dump not found, install: sudo apt-get install hdf5-tools";
-       return $returnStr;
-     }
+     return $fail->("h5dump not found, install: sudo apt-get install hdf5-tools");
    }
 
-   # create ftp instance to DWD opendata server:
-   my $passive = AttrVal($name, "sFTP_Passive", 0);
-   my $timeout = AttrVal($name, "sFTP_TimeOut", 10);
-   my %args = (
-      Debug => 0,
-      Timeout => $timeout,
-      Passive => $passive
-   );
-   my $ftp = Net::FTP->new($HOST, %args);
-   if (defined($ftp)) {
+   # download the archive "composite_rv_LATEST.tar" (uncompressed tar, 25 ODIM-HDF5 files, one per
+   # 5 minutes of the forecast) via http into memory
+   my ($err, $tardata, $code) = CDCOpenData_http_get($hash, $DWDpath . $DWDtar, 40);
+   if ($err) {
+     CDCOpenData_Log $name, 3, "http get of '$DWDtar' failed: $err";
+     return $fail->("reading '$DWDtar' failed: $err");
+   }
+   CDCOpenData_Log $name, 4, "Regen Radar: loaded $DWDtar (" . length($tardata) . " bytes)";
 
-      unless ($ftp->login()) {
+   my $idx = CDCOpenData_tar_index($tardata);
 
-         CDCOpenData_Log $name, 3, "ftp login failed: $ftp->message";
+   # members are named composite_rv_YYYYMMDD_HHMM_MMM-hd5, MMM = forecast minute (000, 005, ... 120)
+   my %hd5_member;
+   my $firsttime;
 
-         if ($fromGet) {
-           $ftp->quit;
-           $returnStr = "ERROR: ftp login failed: " . $ftp->message;
-           return $returnStr;
-         } else {
-           $ftp->quit;
-           $returnStr = "Error|ftp login failed: " . $ftp->message;
-           $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-           return $returnStr;
-         }
-      }
+   foreach my $member (sort keys %$idx) {
+     next unless $member =~ /composite_rv_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)_(\d{3})[.-]hd5$/;
+     $hd5_member{$6 + 0} = $member;
+     #              timegm($sec, $min, $hour, $mday, $mon, $year)
+     $firsttime //= timegm(0,    $5,   $4,    $3,    $2-1, $1);   # start time of the forecast run (UTC)
+   }
 
-      $ftp->cwd($DWDpath);
-      $ftp->binary;
-
-   } else {
-
-     CDCOpenData_Log $name, 3, "no ftp instance available";
-
-     if ($fromGet) {
-       $returnStr = "ERROR: no ftp instance available";
-       return $returnStr;
-     } else {
-       $returnStr = "Error|no ftp instance available";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
-     }
+   unless (%hd5_member) {
+     return $fail->("no hd5 files found in '$DWDtar'");
    }
 
    my $geoRef;
@@ -1271,63 +1323,7 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
    my $geoCnt = 0;
    my $geoName = "";
 
-   # download the archive "composite_rv_LATEST.tar" (uncompressed tar, 25 ODIM-HDF5 files, one per 5 minutes
-   # of the forecast) into a temporary directory. It is removed automatically when $tmpdir goes out of scope.
-   my $tmpdir   = File::Temp->newdir();
-   my $tar_file = "$tmpdir/composite_rv_LATEST.tar";
-
-   unless ( $ftp->get($DWDtar, $tar_file) ) {
-     my $msg = $ftp->message // "";
-     $msg =~ s/\s+$//;
-     $ftp->quit;
-     if ($fromGet) {
-       $returnStr = "ERROR: reading '$DWDtar' failed: $msg";
-       return $returnStr;
-     } else {
-       $returnStr = "Error|reading '$DWDtar' failed: $msg";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
-     }
-   }
-   $ftp->quit;
-
-   # read the tar archive into memory
-   my $tar = Archive::Tar->new($tar_file);
-   unlink $tar_file;
-
-   unless ($tar) {
-     my $msg = Archive::Tar->error;
-     if ($fromGet) {
-       $returnStr = "ERROR: Archive::Tar failed: $msg";
-       return $returnStr;
-     } else {
-       $returnStr = "Error|Archive::Tar failed: $msg";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
-     }
-   }
-
-   # members are named composite_rv_YYYYMMDD_HHMM_MMM-hd5, MMM = forecast minute (000, 005, ... 120)
-   my %hd5_member;
-   my $firsttime; 
-
-   foreach my $member ($tar->list_files) {
-     next unless $member =~ /composite_rv_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)_(\d{3})[.-]hd5$/;
-     $hd5_member{$6 + 0} = $member;
-     #              timegm($sec, $min, $hour, $mday, $mon, $year)
-     $firsttime //= timegm(0,    $5,   $4,    $3,    $2-1, $1);   # start time of the forecast run (UTC)
-   }
-
-   unless (%hd5_member) {
-     if ($fromGet) {
-       $returnStr = "ERROR: no hd5 files found in '$DWDtar'";
-       return $returnStr;
-     } else {
-       $returnStr = "Error|no hd5 files found in '$DWDtar'";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
-     }
-   }
+   my $tmpdir = File::Temp->newdir();     # removed automatically when $tmpdir goes out of scope
 
    # locations -> name and row/column in the 1200 x 1100 grid
    my @locs;
@@ -1353,27 +1349,30 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
    # read the raw value for each location out of each hd5 file
    my %raw;                       # $raw{<location index>}{<forecast minute>}
    my ($gain, $offset, $nodata);
+   my $chunkOffset;               # position of the compressed data chunk, found in the first file, the same in all others
 
    foreach my $minute (sort { $a <=> $b } keys %hd5_member) {
-     my $file_content = $tar->get_content($hd5_member{$minute});
+     my $m = $idx->{$hd5_member{$minute}};
+     my $file_content = substr($tardata, $m->[0], $m->[1]);
 
-     unless ($file_content) {
+     unless (length $file_content) {
        CDCOpenData_Log $name, 4, "Regen Radar: no filecontent: " . $hd5_member{$minute};
        next;
      }
 
-     # h5dump needs a real file
      my $hd5_file = "$tmpdir/rv_$minute.hd5";
-     if ( open(my $out, '>:raw', $hd5_file) ) {
-       print $out $file_content;
-       close $out;
-     } else {
-       CDCOpenData_Log $name, 3, "Regen Radar: cannot write $hd5_file: $!";
-       next;
-     }
 
      # scaling from the first file: precipitation [mm per 5 min] = gain * raw + offset
+     # (h5dump needs a real file)
      unless (defined $gain) {
+
+       if ( open(my $out, '>:raw', $hd5_file) ) {
+         print $out $file_content;
+         close $out;
+       } else {
+         CDCOpenData_Log $name, 3, "Regen Radar: cannot write $hd5_file: $!";
+         next;
+       }
 
        $gain   = CDCOpenData_h5_value($hash, $h5dump, '-a', '/dataset1/data1/what/gain',   $hd5_file);
        $offset = CDCOpenData_h5_value($hash, $h5dump, '-a', '/dataset1/data1/what/offset', $hd5_file);
@@ -1388,23 +1387,48 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
        }
      }
 
-     for my $i (0 .. $#locs) {
-       next unless defined $locs[$i]{row};
-       $raw{$i}{$minute} = CDCOpenData_h5_value($hash, $h5dump, '-d', '/dataset1/data1/data',
-                                                '-s', $locs[$i]{row} . "," . $locs[$i]{col}, '-c', '1,1', $hd5_file);
+     # unpack the data array from the compressed chunk and take the values from there
+     my $raster = CDCOpenData_hd5_inflate(\$file_content, \$chunkOffset);
+
+     if (defined $raster) {
+
+       for my $i (0 .. $#locs) {
+         next unless defined $locs[$i]{row};
+         # little endian uint32, row 0 is the northern edge of the grid
+         $raw{$i}{$minute} = unpack('V', substr($$raster, 4 * ($locs[$i]{row} * $ncols + $locs[$i]{col}), 4));
+       }
+       undef $raster;
+
+     } else {
+
+       # no usable chunk found (format changed?): read each value with h5dump
+       CDCOpenData_Log $name, 3, "Regen Radar: no data chunk found in " . $hd5_member{$minute} . ", using h5dump";
+
+       unless (-e $hd5_file) {
+         if ( open(my $out, '>:raw', $hd5_file) ) {
+           print $out $file_content;
+           close $out;
+         } else {
+           CDCOpenData_Log $name, 3, "Regen Radar: cannot write $hd5_file: $!";
+           next;
+         }
+       }
+
+       for my $i (0 .. $#locs) {
+         next unless defined $locs[$i]{row};
+         $raw{$i}{$minute} = CDCOpenData_h5_value($hash, $h5dump, '-d', '/dataset1/data1/data',
+                                                  '-s', $locs[$i]{row} . "," . $locs[$i]{col}, '-c', '1,1', $hd5_file);
+       }
      }
+
      unlink $hd5_file;
    }
 
+   undef $tardata;
+   undef $idx;
+
    unless (defined $gain) {
-     if ($fromGet) {
-       $returnStr = "ERROR: reading hd5 data from '$DWDtar' failed";
-       return $returnStr;
-     } else {
-       $returnStr = "Error|reading hd5 data from '$DWDtar' failed";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
-     }
+     return $fail->("reading hd5 data from '$DWDtar' failed");
    }
 
    # create the readings
@@ -1415,11 +1439,11 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
        my $rName = $locs[$i]{name} . ":" . $timestamp;
        my $rain_forecast = defined $locs[$i]{row} ? $raw{$i}{$minute} : undef;
 
-       # the hd5 files contain mm per 5 min, converted to mm/h (= liter/m²/h) by $rainFactor
+       # the hd5 files contain mm per 5 min, converted by $rainFactor
        # raw value 0 = no precipitation, 'nodata' (4294967295) = outside the radar coverage.
        # Invalid data are set to -1 in order to keep the y-axis scale small when plotting.
 
-       if (!defined $rain_forecast || $rain_forecast !~ /^\d+$/ || $rain_forecast == $nodata) {
+       if (!defined $rain_forecast || $rain_forecast !~ /^\d+$/ || $rain_forecast >= $nodata) {
          $rain_forecast = -1;
          CDCOpenData_Log $name, 4, "Regen Radar: " . $rName . ": error in value";
        } elsif ($rain_forecast == 0) {
@@ -1447,223 +1471,782 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
 
 }
 
-# get rain data since midnight for a location
+
 #######################################################################
-sub CDCOpenData_Readout_Run_Rain_Since_Midnight ($@) {
+# RADOLAN products (SF = 24 h, RW = 1 h, YW = 5 min sums) as ODIM-HDF5 files
+# from opendata.dwd.de, read via http and h5dump.
+#
+# All values that were read out of a file are kept in a small cache file in the temp directory
+# ("radolan_values.cache"; lines: product <TAB> file time (UTC, epoch) <TAB> "lat,lon" <TAB> mm).
+# So every file is downloaded and evaluated only once per location, the old day values simply
+# "move on" (no extra bookkeeping), and a readout that was interrupted by a timeout continues
+# where it stopped.
+#######################################################################
 
-   my ($name, $time, $latlong, $fromGet) = @_;
-   my $hash = $defs{$name};
+# directories on the server with single files. /weather/radar/radolan/sf/ holds only the last 3 days;
+# older daily sums are taken from the daily archives SF-hdf5-YYMMDD.tar.gz (24 files each, ca. 5 - 20 MB), see
+# CDCOpenData_sf_archive.
+my $CDCOpenData_sfArchiveDir = "/climate_environment/CDC/grids_germany/daily/radolan/recent/hdf5/";
+my %CDCOpenData_radolanDirs = (
+   sf => [ "/weather/radar/radolan/sf/" ],
+   rw => [ "/weather/radar/radolan/rw/" ],
+   yw => [ "/weather/radar/radolan/yw/" ],
+);
 
-   $fromGet = $fromGet ||= 0;
+my %CDCOpenData_dirMemo;      # directory listings, valid during one readout process
+my %CDCOpenData_gridMemo;     # grid geometry per product, valid during one readout process
+my %CDCOpenData_attrMemo;     # per product: gain, offset, nodata, grid, scale - valid during one readout process
+my %CDCOpenData_chunkOff;     # per product: position of the compressed data chunk in the files
 
-   my $result;
-   my $rName;
-   my @roReadings;
-   my $startTime = time();
-   my $targettime_0050;
-   my $returnStr;
+my $CDCOpenData_listErr = "";  # last error of a directory listing
 
-   CDCOpenData_Log $name, 5, "################ get_rain_since_midnight called ################";
+# list of the hdf5 files of a product: file time (UTC epoch) => [directory, file name]
+# The files are taken from the directory listing, so the exact suffix (.hdf5, .hd5, .gz) does not matter.
+############################################
+sub CDCOpenData_radolan_list {
 
-   if (!defined $time) { 
-     # 00:50 today:
-     $targettime_0050 = timelocal(gmtime(3000 + time - (time % 86400)));
-   } else {
-     if ($time =~ /(\d{4}).(\d\d).(\d\d)/) {
-       # if a target date is provided, the target time will be set to midnight of that day:
-       $targettime_0050 = timelocal("00", "50", "00", $3, $2 - 1, $1 - 1900);
-     }
-   }
-   CDCOpenData_Log $name, 4, "targettime ($targettime_0050) is " . strftime("%Y-%m-%d  %H:%M:%S", localtime($targettime_0050));
-   
-   my $HOST    = $hash->{DWDHOST};
-   my $DWDpath = "/climate_environment/CDC/grids_germany/hourly/radolan/recent/bin/";
+   my ($hash, $product, $wanted) = @_;          # $wanted (optional): list of file times, stop as soon as one is found
+   my $name = $hash->{NAME};
+   my %files;
 
-   # create ftp instance to DWD opendata server:
-   my $passive = AttrVal($name, "sFTP_Passive", 0);
-   my $timeout = AttrVal($name, "sFTP_TimeOut", 10);
-   my %args = (
-      Debug => 0,
-      Timeout => $timeout,
-      Passive => $passive
-   );
-   my $ftp = Net::FTP->new($HOST, %args);
-   if (defined($ftp)) {
+   foreach my $dir ( @{ $CDCOpenData_radolanDirs{$product} } ) {
 
-      unless ($ftp->login()) {
+     my $memo = $CDCOpenData_dirMemo{$dir};
 
-         CDCOpenData_Log $name, 3, "ftp login failed: $ftp->message";
+     unless ($memo && time() - $memo->{time} < 300) {
+       my %l;
+       my ($err, $page) = CDCOpenData_http_get($hash, $dir, 30);
 
-         if ($fromGet) {
-           $ftp->quit;
-           $returnStr = "ERROR: ftp login failed: " . $ftp->message;
-           return $returnStr;
-         } else {
-           $ftp->quit;
-           $returnStr = "Error|ftp login failed: " . $ftp->message;
-           $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-           return $returnStr;
+       if ($err) {
+         CDCOpenData_Log $name, 4, "directory listing of $dir failed: $err";
+         $CDCOpenData_listErr = "$dir: $err";
+       } else {
+         while ($page =~ /href="([^"\/?][^"]*)"/g) {
+           my $f = $1;
+           next unless $f =~ /^raa01-\Q$product\E_10000-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-dwd---.*h(?:df|d)?5(?:\.gz)?$/;
+           my $stamp = eval { timegm(0, $5, $4, $3, $2 - 1, 2000 + $1) };
+           $l{$stamp} = $f if defined $stamp;
          }
-      }
+         CDCOpenData_Log $name, 4, "directory listing of $dir: " . scalar(keys %l) . " $product files";
+       }
+       $memo = $CDCOpenData_dirMemo{$dir} = { time => time(), list => \%l };
+     }
 
-      $ftp->cwd($DWDpath);
-      $ftp->binary;
+     foreach my $stamp (keys %{ $memo->{list} }) {
+       $files{$stamp} //= [ $dir, $memo->{list}{$stamp} ];
+     }
 
+     last if $wanted && grep { exists $files{$_} } @$wanted;
+   }
+
+   return \%files;
+
+} # end CDCOpenData_radolan_list
+
+# download one hdf5 file into memory. Returns ($err, $content)
+############################################
+sub CDCOpenData_radolan_fetch {
+
+   my ($hash, $entry) = @_;
+
+   my ($err, $data);
+   if (ref $entry->[2]) {                 # member of an archive that has been loaded already
+     $data = ${ $entry->[2] };
    } else {
+     ($err, $data) = CDCOpenData_http_get($hash, $entry->[0] . $entry->[1], 40);
+     return ($err) if $err;
+   }
 
-     CDCOpenData_Log $name, 3, "no ftp instance available";
+   if (substr($data, 0, 2) eq "\x1f\x8b") {
+     my $out;
+     IO::Uncompress::Gunzip::gunzip(\$data => \$out)
+        or return ("gunzip failed: " . $IO::Uncompress::Gunzip::GunzipError);
+     $data = $out;
+   }
 
-     if ($fromGet) {
-       $returnStr = "ERROR: no ftp instance available";
-       return $returnStr;
+   return ("not an HDF5 file: " . $entry->[1]) unless substr($data, 0, 8) eq "\x89HDF\r\n\x1a\n";
+   return ("", $data);
+
+} # end CDCOpenData_radolan_fetch
+
+# SF file of the wanted time out of the daily archive SF-hdf5-YYMMDD.tar.gz (day = UTC day of the file time).
+# $wanted: list of file times, the first one that is found wins.
+# Returns ($stamp, $entry) with $entry = [directory, member name, reference to the content], or an empty list.
+############################################
+sub CDCOpenData_sf_archive {
+
+   my ($hash, $wanted) = @_;
+   my $name = $hash->{NAME};
+
+   my %done;
+   foreach my $want (@$wanted) {
+     my @g   = gmtime($want);
+     my $tgz = sprintf("SF-hdf5-%02d%02d%02d.tar.gz", $g[5] % 100, $g[4] + 1, $g[3]);
+     next if $done{$tgz}++;
+
+     my ($err, $data) = CDCOpenData_http_get($hash, $CDCOpenData_sfArchiveDir . $tgz, 120);
+     if ($err) {
+       CDCOpenData_Log $name, 4, "sf archive $tgz: $err";
+       next;
+     }
+     CDCOpenData_Log $name, 4, "sf archive $tgz loaded (" . length($data) . " bytes)";
+
+     my $tar;
+     if (substr($data, 0, 2) eq "\x1f\x8b") {
+       IO::Uncompress::Gunzip::gunzip(\$data => \$tar)
+          or do { CDCOpenData_Log $name, 3, "sf archive $tgz: gunzip failed: " . $IO::Uncompress::Gunzip::GunzipError; next };
      } else {
-       $returnStr = "Error|no ftp instance available";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
+       $tar = $data;
+     }
+     undef $data;
+
+     my $idx = CDCOpenData_tar_index($tar);
+     my %byStamp;
+     foreach my $member (keys %$idx) {
+       next unless $member =~ /raa01-sf_10000-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-dwd---.*h(?:df|d)?5(?:\.gz)?$/;
+       my $stamp = eval { timegm(0, $5, $4, $3, $2 - 1, 2000 + $1) };
+       $byStamp{$stamp} = $member if defined $stamp;
+     }
+     CDCOpenData_Log $name, 4, "sf archive $tgz: " . scalar(keys %$idx) . " files, " . scalar(keys %byStamp) . " SF files";
+
+     foreach my $w (@$wanted) {
+       next unless exists $byStamp{$w};
+       my $m       = $idx->{ $byStamp{$w} };
+       my $content = substr($tar, $m->[0], $m->[1]);
+       return ($w, [ $CDCOpenData_sfArchiveDir . $tgz . ":", $byStamp{$w}, \$content ]);
      }
    }
 
-   # select only files with minute=50 in their filename:
-   # Hourly files are provided every 10 minutes, but only the ones taken at 00:50 are used.
-   # They fit without overlap to the 00:50 time boundaries provided by radolan's daily data files
-   my @files = grep /10000.........50/, $ftp->ls();
+   return ();
 
-   if (! @files) {
-     $returnStr = "Error|grep received no files";
-     $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-     return $returnStr;
+} # end CDCOpenData_sf_archive
+
+# run h5dump, STDERR is discarded. Returns the output lines
+############################################
+sub CDCOpenData_h5_run {
+
+   my ($h5dump, @args) = @_;
+
+   my $pid = open(my $ph, '-|');
+   return () unless defined $pid;
+
+   if (!$pid) {
+     open(STDERR, '>', '/dev/null');
+     exec($h5dump, @args) or POSIX::_exit(127);
    }
 
-   my $remotename; 
-   my $filetime;
+   my @lines = <$ph>;
+   close($ph);
+   return @lines;
 
-   my @files_today;
+} # end CDCOpenData_h5_run
 
-   $files[-1] =~ /10000-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/;
+# first value of an attribute or of a dataset selection as text, undef if not available
+############################################
+sub CDCOpenData_h5_first {
 
-   my $most_recent_filetime = fhemTimeGm(0,$5,$4,$3,$2-1,$1+100);
+   my ($h5dump, @args) = @_;
 
-   # select only files for today:
-   # (I found no way to achieve this with a simple grep pattern since due to UTC usage, files stem from different days)
+   foreach my $line ( CDCOpenData_h5_run($h5dump, @args) ) {
+     if ($line =~ /^\s*\((?:\d+,?)+\):\s*(.*?)\s*$/) {
+       my $val = $1;
+       $val =~ s/,\s*.*$// unless $val =~ /^"/;       # several values in one line: take the first
+       $val =~ s/^"(.*)"$/$1/;
+       return $val;
+     }
+   }
+   return undef;
 
-   foreach my $file (reverse @files) {	
-     $file =~ /10000-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/;
+} # end CDCOpenData_h5_first
 
-     # extract file's timestamp from its name:
-     $filetime = fhemTimeGm(0, $5, $4, $3, $2-1, $1+100); 
-     push(@files_today, $file);
+# numeric attributes are printed with full precision (default of h5dump are 6 digits only)
+sub CDCOpenData_h5_attr {
 
-     last if ( $filetime <= $targettime_0050);
+   my ($h5dump, $file, $path) = @_;
+   return CDCOpenData_h5_first($h5dump, '-m', '%.10g', '-a', $path, $file);
+
+}
+
+# size of the data matrix: (rows, columns)
+sub CDCOpenData_h5_dims {
+
+   my ($h5dump, $file) = @_;
+
+   foreach my $line ( CDCOpenData_h5_run($h5dump, '-H', '-d', '/dataset1/data1/data', $file) ) {
+     return ($1, $2) if $line =~ /DATASPACE\s+SIMPLE\s*\{\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)/;
+   }
+   return ();
+
+} # end CDCOpenData_h5_dims
+
+# north polar stereographic projection (true at latitude lat_ts) -> (x, y) in metres.
+# $g: a, b (ellipsoid axes), lat_ts, lon_0
+############################################
+sub CDCOpenData_stere_xy {
+
+   my ($lat, $lon, $g) = @_;
+   my $pi  = 4 * atan2(1, 1);
+   my $rad = $pi / 180;
+   my $e2  = 1 - ($g->{b} ** 2) / ($g->{a} ** 2);
+   my $e   = sqrt($e2);
+
+   my $tf = sub {
+     my $p  = shift;
+     my $es = $e * sin($p);
+     my $u  = $pi / 4 - $p / 2;
+     return (sin($u) / cos($u)) / (((1 - $es) / (1 + $es)) ** ($e / 2));
+   };
+
+   my $phic = $g->{lat_ts} * $rad;
+   my $mc   = cos($phic) / sqrt(1 - $e2 * sin($phic) ** 2);
+   my $rho  = $g->{a} * $mc * $tf->($lat * $rad) / $tf->($phic);
+   my $dl   = ($lon - $g->{lon_0}) * $rad;
+
+   return ($rho * sin($dl), -$rho * cos($dl));
+
+} # end CDCOpenData_stere_xy
+
+# geometry of the data matrix of a product (read from the first file, then remembered).
+# Preferred source: the ODIM attributes /where (projdef, UL_lat, UL_lon, xscale, yscale, LR_lat, LR_lon).
+# Without them, the classic 900 x 900 RADOLAN grid (sphere, R = 6370.04 km) is assumed.
+############################################
+sub CDCOpenData_h5_grid {
+
+   my ($hash, $h5dump, $file, $product) = @_;
+   my $name = $hash->{NAME};
+
+   return $CDCOpenData_gridMemo{$product} if $CDCOpenData_gridMemo{$product};
+
+   my ($rows, $cols) = CDCOpenData_h5_dims($h5dump, $file);
+   unless ($rows) {
+     CDCOpenData_Log $name, 3, "$product: cannot read the size of /dataset1/data1/data";
+     return undef;
    }
 
-   my $tmpDir = AttrVal($name, "tmpRadolanData", $hash->{helper}{baseTMPDIR}) . "/";
+   my %w;
+   foreach my $a (qw(projdef xscale yscale UL_lat UL_lon LR_lat LR_lon)) {
+     $w{$a} = CDCOpenData_h5_attr($h5dump, $file, "/where/$a");
+   }
+
+   my $g;
+
+   if ( defined $w{projdef} && $w{projdef} =~ /\+proj=stere/ && defined $w{UL_lat} && defined $w{UL_lon} ) {
+
+     my %p;
+     while ( $w{projdef} =~ /\+(\w+)=(\S+)/g ) { $p{$1} = $2 }
+
+     my ($a, $b);
+     if (defined $p{R}) {
+       $a = $b = $p{R};
+     } elsif (defined $p{a}) {
+       $a = $p{a};
+       $b = $p{b} // (($p{ellps} // "") =~ /WGS84/i ? 6356752.314245 : $a);
+     } elsif (($p{ellps} // "") =~ /WGS84/i) {
+       ($a, $b) = (6378137, 6356752.314245);
+     }
+
+     if (defined $a) {
+       $g = { rows => $rows, cols => $cols, a => $a, b => $b,
+              lat_ts => $p{lat_ts} // 60, lon_0 => $p{lon_0} // 10,
+              xscale => $w{xscale} || 1000, yscale => $w{yscale} || 1000, ulOff => 0, src => "where" };
+       ($g->{ulx}, $g->{uly}) = CDCOpenData_stere_xy($w{UL_lat}, $w{UL_lon}, $g);
+
+       # Is the corner the outer corner of the upper left pixel (ODIM standard) or its centre?
+       # The lower right corner tells.
+       if (defined $w{LR_lat} && defined $w{LR_lon}) {
+         my ($x, $y) = CDCOpenData_stere_xy($w{LR_lat}, $w{LR_lon}, $g);
+         my $dx = ($x - $g->{ulx}) / $g->{xscale};
+         my $dy = ($g->{uly} - $y) / $g->{yscale};
+         if (abs($dx - $cols) < 0.6 && abs($dy - $rows) < 0.6) {
+           $g->{ulOff} = 0;
+         } elsif (abs($dx - ($cols - 1)) < 0.6 && abs($dy - ($rows - 1)) < 0.6) {
+           $g->{ulOff} = 0.5;
+         } else {
+           CDCOpenData_Log $name, 2, "$product: ODIM corner coordinates do not fit to the matrix size ($rows x $cols, "
+                                   . sprintf("%.2f x %.2f", $dy, $dx) . " pixels between UL and LR)";
+         }
+       }
+     }
+   }
+
+   if (!$g && $rows == 900 && $cols == 900) {
+     # classic RADOLAN grid, origin at the upper left corner of the matrix, spherical earth
+     $g = { rows => 900, cols => 900, a => 6370040, b => 6370040, lat_ts => 60, lon_0 => 10,
+            xscale => 1000, yscale => 1000, ulOff => 0, src => "RADOLAN standard grid",
+            ulx => -523464.340008831, uly => -3758642.11729744 };
+   }
+
+   unless ($g) {
+     CDCOpenData_Log $name, 3, "$product: unknown grid $rows x $cols and no usable /where attributes";
+     return undef;
+   }
+
+   CDCOpenData_Log $name, 4, "$product grid: $rows x $cols, source $g->{src}, ulOff $g->{ulOff}";
+   $CDCOpenData_gridMemo{$product} = $g;
+   return $g;
+
+} # end CDCOpenData_h5_grid
+
+# row and column of a geo position in the grid $g, empty list if outside
+############################################
+sub CDCOpenData_grid_rowcol {
+
+   my ($g, $lat, $lon) = @_;
+
+   my ($x, $y) = CDCOpenData_stere_xy($lat, $lon, $g);
+   my $col = floor(($x - $g->{ulx}) / $g->{xscale} + $g->{ulOff});
+   my $row = floor(($g->{uly} - $y) / $g->{yscale} + $g->{ulOff});
+
+   return () if ($row < 0 || $row >= $g->{rows} || $col < 0 || $col >= $g->{cols});
+   return ($row, $col);
+
+} # end CDCOpenData_grid_rowcol
+
+# length of the accumulation interval of a file in seconds (from /dataset1/what), undef if not available
+############################################
+sub CDCOpenData_h5_interval {
+
+   my ($h5dump, $file) = @_;
+   my @t;
+
+   foreach my $k (qw(startdate starttime enddate endtime)) {
+     my $v = CDCOpenData_h5_first($h5dump, '-a', "/dataset1/what/$k", $file);
+     return undef unless defined $v && $v =~ /^\d+$/;
+     push @t, $v;
+   }
+
+   my @e;
+   foreach my $i (0, 2) {
+     return undef unless $t[$i] =~ /^(\d{4})(\d\d)(\d\d)$/ && $t[$i+1] =~ /^(\d\d)(\d\d)(\d\d)$/;
+     push @e, eval { timegm($6, $5, $4, $3, $2 - 1, $1) };
+   }
+
+   return undef unless defined $e[0] && defined $e[1];
+   return $e[1] - $e[0];
+
+} # end CDCOpenData_h5_interval
+
+# Raster (zeilenweise) aus dem komprimierten Chunk einer hd5-Datei entpacken.
+#   $cref   Referenz auf den Dateiinhalt
+#   $offref Referenz auf die zuletzt erfolgreiche Chunk-Position (wird gelesen und gesetzt)
+#   $sizes  (optional) Referenz auf die Liste der erlaubten Rastergroessen in Bytes
+#           (Standard: 1200 x 1100 uint32 = 5280000)
+# Rueckgabe: Referenz auf das entpackte Raster oder undef, wenn kein passender Chunk gefunden wurde
+############################################
+sub CDCOpenData_hd5_inflate {
+
+   my ($cref, $offref, $sizes) = @_;
+   $sizes ||= [ 1200 * 1100 * 4 ];
+
+   my @cand;
+   push @cand, $$offref if defined $$offref;
+
+   # zlib-Header: 0x78 gefolgt von 0x01 (Level 0/1), 0x5E (2-5), 0x9C (6, Standard) oder 0xDA (7-9)
+   my $pos = 0;
+   while ( ($pos = index($$cref, "\x78", $pos)) >= 0 ) {
+     my $flg = ord(substr($$cref, $pos + 1, 1) // "\0");
+     push @cand, $pos if ($flg == 0x01 || $flg == 0x5E || $flg == 0x9C || $flg == 0xDA)
+                         && !(defined $$offref && $pos == $$offref);
+     $pos++;
+   }
+
+   foreach my $c (@cand) {
+     my $raster = eval { Compress::Zlib::uncompress(substr($$cref, $c)) };
+     if (defined $raster && grep { length($raster) == $_ } @$sizes) {
+       $$offref = $c;
+       return \$raster;
+     }
+   }
+
+   $$offref = undef;
+   return undef;
+
+} # end CDCOpenData_hd5_inflate
+
+# values at the locations out of the content of an hdf5 file.
+# $locs: reference to a list of hashes with lat, lon, key. Returns ($err, {key => mm or -1})
+# mm >= 0, -1 = no valid value (outside of the radar coverage)
+############################################
+sub CDCOpenData_radolan_values {
+
+   my ($hash, $product, $content, $locs) = @_;
+   my $name = $hash->{NAME};
+
+   my $h5dump = CDCOpenData_find_h5dump();
+   return ("h5dump not found, install: sudo apt-get install hdf5-tools") unless $h5dump;
+
+   my $tmpdir  = File::Temp->newdir();
+   my $file    = "$tmpdir/radolan.h5";
+   my $written = 0;
+
+   # h5dump needs a real file; it is only written if h5dump is really needed
+   my $write = sub {
+     return "" if $written;
+     if ( open(my $out, '>:raw', $file) ) {
+       print $out $content;
+       close $out;
+       $written = 1;
+       return "";
+     }
+     return "cannot write $file: $!";
+   };
+
+   # Scaling, grid and accumulation interval are the same for all files of a product.
+   # They are read with h5dump from the first file of the product only.
+   my $m = $CDCOpenData_attrMemo{$product};
+
+   unless ($m) {
+
+     my $e = $write->();
+     return ($e) if $e;
+
+     my $gain   = CDCOpenData_h5_attr($h5dump, $file, '/dataset1/data1/what/gain');
+     my $offset = CDCOpenData_h5_attr($h5dump, $file, '/dataset1/data1/what/offset');
+     my $nodata = CDCOpenData_h5_attr($h5dump, $file, '/dataset1/data1/what/nodata');
+
+     return ("$product: cannot read gain/offset of the hdf5 file") unless defined $gain && defined $offset;
+     $nodata = 4294967295 unless defined $nodata;
+
+     my $g = CDCOpenData_h5_grid($hash, $h5dump, $file, $product);
+     return ("$product: unknown grid geometry") unless $g;
+
+     # YW: the 5 minute product has quantity RATE (mm/h), the amount of the interval is rate * interval / 3600.
+     # (An accumulated quantity with another interval than 5 minutes is scaled to 5 minutes.)
+     my $scale = 1;
+     if ($product eq 'yw') {
+       my $quantity = CDCOpenData_h5_first($h5dump, '-a', '/dataset1/data1/what/quantity', $file) // "";
+       my $iv       = CDCOpenData_h5_interval($h5dump, $file);
+       $iv = 300 unless defined $iv && $iv >= 60 && $iv <= 7200;
+
+       if (uc($quantity) eq 'RATE') {
+         $scale = $iv / 3600;
+       } elsif ($iv != 300) {
+         $scale = 300 / $iv;
+       }
+       CDCOpenData_Log $name, 4, "yw: quantity '$quantity', interval $iv s, values are scaled by $scale";
+     }
+
+     $m = $CDCOpenData_attrMemo{$product} = { gain => $gain, offset => $offset, nodata => $nodata, grid => $g, scale => $scale };
+   }
+
+   my ($gain, $offset, $nodata, $g, $scale) = @$m{qw(gain offset nodata grid scale)};
+   my $npix = $g->{rows} * $g->{cols};
+
+   # unpack the data matrix directly out of the compressed chunk (uint16 or uint32)
+   my $raster = CDCOpenData_hd5_inflate(\$content, \$CDCOpenData_chunkOff{$product}, [ 2 * $npix, 4 * $npix ]);
+   my $width  = defined $raster ? length($$raster) / $npix : 0;
+   CDCOpenData_Log $name, 3, "$product: no data chunk found in the file, using h5dump" unless defined $raster;
+
+   my %val;
+
+   foreach my $loc (@$locs) {
+
+     my ($row, $col) = CDCOpenData_grid_rowcol($g, $loc->{lat}, $loc->{lon});
+
+     unless (defined $row) {
+       CDCOpenData_Log $name, 4, "$product: $loc->{key} is outside of the grid";
+       $val{ $loc->{key} } = -1;
+       next;
+     }
+
+     my $raw;
+     if (defined $raster) {
+       # little endian, row 0 is the northern edge
+       $raw = unpack($width == 2 ? 'v' : 'V', substr($$raster, $width * ($row * $g->{cols} + $col), $width));
+     } else {
+       my $e = $write->();
+       return ($e) if $e;
+       $raw = CDCOpenData_h5_first($h5dump, '-d', '/dataset1/data1/data', '-s', "$row,$col", '-c', '1,1', $file);
+     }
+     CDCOpenData_Log $name, 5, "$product: $loc->{key} row $row col $col raw " . ($raw // "undef");
+
+     if (!defined $raw || $raw !~ /^\d+$/ || $raw >= $nodata) {
+       $val{ $loc->{key} } = -1;
+     } elsif ($raw == 0) {
+       $val{ $loc->{key} } = 0;
+     } else {
+       my $v = ($gain * $raw + $offset) * $scale;
+       # YW: values per 5 minutes are small (0.01 mm/h = 0.0008 mm), keep more digits for the sums
+       $val{ $loc->{key} } = $v > 0 ? 0 + sprintf($product eq 'yw' ? "%.5f" : "%.3f", $v) : 0;
+     }
+   }
+
+   return ("", \%val);
+
+} # end CDCOpenData_radolan_values
+
+# locations of the readout: list of {base (reading name), lat, lon, key}
+############################################
+sub CDCOpenData_radolan_locations {
+
+   my ($hash, $latlong) = @_;
+   my $name = $hash->{NAME};
 
    my $geoRef;
-
    if ($latlong) {
-     $geoRef = $latlong
+     $geoRef = $latlong;
    } else {
-     # calculate index of rainfall data for the given geo position:
      $geoRef = $hash->{LOCATION};
-
      my $geoRefAttr = AttrVal($name, "locations", undef);
      $geoRef .= " " . $geoRefAttr if $geoRefAttr;
-     CDCOpenData_Log $name, 5, "geoRefsAttr: " . $geoRef;
    }
+   CDCOpenData_Log $name, 5, "geoRefsAttr: " . ($geoRef // "");
 
+   my @locs;
    my $geoCnt = 0;
-   my $geoName = "";
-   my $regenmenge = -1;
 
-   foreach my $location (split / /, $geoRef) {
+   foreach my $location (split / /, ($geoRef // "")) {
+     next if $location eq "";
 
-     CDCOpenData_Log $name, 5, "geoLocation: " . $location;
-
+     my $geoName;
      if ($location =~ /(.*?):/) {
        $geoName = $1;
        $location =~ s/.*?://;
      } else {
        $geoName = "loc" . $geoCnt;
      }
+     $geoCnt++;
 
-     $geoName .= "_since_midnight";
+     my ($lat, $lon) = split(/,/, $location);
+     unless (defined $lat && defined $lon && $lat =~ /^-?\d+(?:\.\d+)?$/ && $lon =~ /^-?\d+(?:\.\d+)?$/) {
+       CDCOpenData_Log $name, 4, "location '$geoName' has no valid coordinates and is skipped";
+       next;
+     }
 
-     CDCOpenData_Log $name, 5, "geoName: " . $geoName;
+     push @locs, { base => $geoName, lat => $lat, lon => $lon, key => sprintf("%.4f,%.4f", $lat, $lon) };
+   }
 
-   # calculate index of rainfall data for the given geo position:
-     my $index = CDCOpenData_index_for_geo_position( (split(/,/,$location))[0], (split(/,/,$location))[1], "" );
-     my $regenmenge = 0;
-	
-     # extract amount of rain from today's files:
-     foreach my $file (@files_today) {	
-		
-       # extract file's timestamp from its name:
-       $file =~ /10000-(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/;
-       $filetime = fhemTimeGm(0, $5, $4, $3, ($2-1), ($1+100));
- 
-       CDCOpenData_Log $name, 5, "file $file taken into account for rain_since_midnight: $filetime - $targettime_0050";
+   return @locs;
 
-       if ($file =~ /(.*)\.gz/ ) {
-         my $localname = $1;
+} # end CDCOpenData_radolan_locations
 
-         if (! -e $tmpDir . $localname ) {
+# cache of the values read from the files: $c->{product}{file time}{key} = mm
+############################################
+sub CDCOpenData_rcache_file {
 
-           # get handle to the remote file:
-           if( my $retr_fh = $ftp->retr($file)) {
+   my ($hash) = @_;
+   my $name = $hash->{NAME};
+   return AttrVal($name, "tmpRadolanData", $hash->{helper}{baseTMPDIR}) . "/radolan_values.cache";
 
-             # use this handle to unzip the remote file 'on-the-fly':
-             if (my $status = gunzip $retr_fh => $tmpDir . $localname, AutoClose => 1) {
-               CDCOpenData_Log $name, 4,  "Rain_Since_Midnight - Loaded new local file $tmpDir$localname: $status";
-             } else {
-               CDCOpenData_Log $name, 3, "Rain_Since_Midnight - $GunzipError";
-               next;
-             }
-           } else {
-             CDCOpenData_Log $name, 2, "Rain_Since_Midnight - error getting $file";
-             next;
-           }
+}
 
-         }
+sub CDCOpenData_rcache_load {
 
-         # read value at index matching the geo-position:
-         my $twobytes = get_2bytes_from_binfile($tmpDir . $localname, $index);
+   my ($hash) = @_;
+   my %c;
 
-         # unpack the little-endian number and mask out bits 13..16:
-         my $upMenge = (unpack( 'v*', $twobytes ) & 0xFFF);
+   if ( open(my $in, '<', CDCOpenData_rcache_file($hash)) ) {
+     while (my $line = <$in>) {
+       chomp $line;
+       next if $line =~ /^#/;
+       my ($prod, $stamp, $key, $val) = split(/\t/, $line);
+       next unless defined $val && $stamp =~ /^\d+$/ && $val =~ /^-?[\d.]+$/;
+       $c{$prod}{$stamp}{$key} = $val;
+     }
+     close($in);
+   }
 
-         # A value of 2500 in the file marks invalid data.
-         # It is reset to -1 in order to keep the y-axis scale small when plotting.
+   return \%c;
 
-         if ($upMenge == 2500) {
-           CDCOpenData_Log $name, 4, "Rain_Since_Midnight: error in value";
-         } else {
-           $regenmenge += 0.1 * $upMenge;
+}
+
+sub CDCOpenData_rcache_store {
+
+   my ($hash, $c) = @_;
+   my $name = $hash->{NAME};
+
+   my $file    = CDCOpenData_rcache_file($hash);
+   my $days    = AttrVal($name, "numberOfDays", 5);
+   my %horizon = ( sf => time() - ($days + 3) * 86400, rw => time() - 3 * 86400, yw => time() - 3 * 86400 );
+
+   if ( open(my $out, '>', "$file.$$") ) {
+     print $out "# CDCOpenData RADOLAN values: product, file time (UTC), location, mm\n";
+     foreach my $prod (sort keys %$c) {
+       foreach my $stamp (sort { $a <=> $b } keys %{ $c->{$prod} }) {
+         next if $stamp < ($horizon{$prod} // 0);
+         foreach my $key (sort keys %{ $c->{$prod}{$stamp} }) {
+           print $out join("\t", $prod, $stamp, $key, $c->{$prod}{$stamp}{$key}), "\n";
          }
        }
-
-       # if old files in the directory
-       last if ( $filetime <= $targettime_0050);
      }
-
-     $geoName .= ":" . strftime("%Y-%m-%d_%H:%M:%S",localtime($most_recent_filetime));
-     CDCOpenData_Readout_Add_Reading $hash, \@roReadings, $geoName, $regenmenge;
-     CDCOpenData_Log $name, 5, "Regenmenge: " . $geoName . " Menge: " . $regenmenge;
-     $returnStr .= $geoName . ": " . $regenmenge . "|";
-
-     $geoCnt++;
+     close($out);
+     rename("$file.$$", $file) or unlink "$file.$$";
+   } else {
+     CDCOpenData_Log $name, 3, "cannot write cache file $file: $!";
    }
 
-   # close ftp session:
-   $ftp->quit;
-	
-   # remove old files from tmp_ftp/
-   @files = glob($tmpDir . "*");
-   foreach my $file (@files) {
-     if ((-M $file > 3)) { 
-       unlink $file;
-       CDCOpenData_Log $hash, 4, "old local file: $file removed";
+}
+
+# make sure that the values of all locations for one file are in the cache; download only if needed.
+# Returns an error text or "" (existing values in the cache are kept in case of an error)
+############################################
+sub CDCOpenData_radolan_ensure {
+
+   my ($hash, $cache, $product, $stamp, $entry, $locs) = @_;
+   my $name = $hash->{NAME};
+
+   my @todo = grep { !defined $cache->{$product}{$stamp}{ $_->{key} } } @$locs;
+   return "" unless @todo;
+
+   my ($err, $content) = CDCOpenData_radolan_fetch($hash, $entry);
+   if ($err) {
+     CDCOpenData_Log $name, 3, "$product file $entry->[1]: $err";
+     return $err;
+   }
+   CDCOpenData_Log $name, 4, "$product: loaded $entry->[0]$entry->[1] (" . length($content) . " bytes)";
+   CDCOpenData_Log $name, 5, "$product: reading values out of HDF5 file $entry->[1]" . (ref $entry->[2] ? " (from archive " . substr($entry->[0], rindex($entry->[0], "/") + 1, -1) . ")" : "");
+
+   my ($err2, $val) = CDCOpenData_radolan_values($hash, $product, $content, \@todo);
+   if ($err2) {
+     CDCOpenData_Log $name, 3, "$product file $entry->[1]: $err2";
+     return $err2;
+   }
+
+   $cache->{$product}{$stamp}{$_} = $val->{$_} foreach keys %$val;
+   CDCOpenData_rcache_store($hash, $cache);        # store at once, a timeout must not lose the work done so far
+
+   return "";
+
+} # end CDCOpenData_radolan_ensure
+
+# get rain data since midnight for a location
+#
+# Since midnight: the radolan hourly sums (RW, calibrated, files hh:50 UTC) added up since 23:50 local time.
+# These data end at the last full hour (hh:50) - reading <location>_since_midnight.
+# rainLastHour: the gap up to now is closed with the radolan 5-minute sums (YW, not calibrated) -
+# reading <location>_since_midnight_now - and the rain of the last 60 minutes is reported -
+# reading <location>_rain_last_1h, <location>_rain_last_1h_minutes = covered minutes (60 = complete)
+#######################################################################
+sub CDCOpenData_Readout_Run_Rain_Since_Midnight ($@) {
+
+   my ($name, $time, $latlong, $fromGet, $doMidnight, $doLastHour) = @_;
+   my $hash = $defs{$name};
+
+   $fromGet = $fromGet ||= 0;
+   $doMidnight = 1 unless defined $doMidnight;
+   $doLastHour = 1 unless defined $doLastHour;
+
+   my @roReadings;
+   my $returnStr = "";
+
+   my $fail = sub {
+     my $msg = shift;
+     return "ERROR: " . $msg if $fromGet;
+     return "Error|" . $msg . (@roReadings ? "|" . join('|', @roReadings) : "");
+   };
+
+   my $add = sub {
+     my ($rName, $value, $stamp) = @_;
+     $rName .= ":" . strftime("%Y-%m-%d_%H:%M:%S", localtime($stamp));
+     CDCOpenData_Readout_Add_Reading $hash, \@roReadings, $rName, $value;
+     $returnStr .= $rName . ": " . $value . "|";
+   };
+
+   CDCOpenData_Log $name, 5, "################ get_rain_since_midnight called ################";
+
+   my $now      = time();
+   my @lt       = localtime($now);
+   my $midnight = timelocal(0, 0, 0, $lt[3], $lt[4], $lt[5] + 1900);
+   my $boundary = $midnight - 600;                  # 23:50 local time: end of the last daily sum
+
+   CDCOpenData_Log $name, 4, "boundary (23:50) is " . strftime("%Y-%m-%d %H:%M:%S", localtime($boundary));
+
+   my @locs = CDCOpenData_radolan_locations($hash, $latlong);
+   return $fail->("no valid location") unless @locs;
+
+   my $cache = CDCOpenData_rcache_load($hash);
+
+   # ---- hourly sums (RW) ----
+   my $rwFiles = CDCOpenData_radolan_list($hash, 'rw');
+   my @rwStamps = sort { $a <=> $b } grep { $_ > $boundary && $_ <= $now && $_ % 3600 == 3000 } keys %$rwFiles;
+
+   my $rwError = "";
+   foreach my $stamp (@rwStamps) {
+     my $e = CDCOpenData_radolan_ensure($hash, $cache, 'rw', $stamp, $rwFiles->{$stamp}, \@locs);
+     $rwError = $e if $e;
+   }
+
+   if (!@rwStamps && !%$rwFiles) {
+     return $fail->($CDCOpenData_listErr ? "reading the hourly radolan directory failed ($CDCOpenData_listErr)"
+                                         : "no hourly radolan hdf5 files found on $hash->{DWDHOST}");
+   }
+
+   # the last hh:50 file that is really complete in the cache for all locations
+   my @rwOk = grep { my $s = $_; !grep { !defined $cache->{rw}{$s}{ $_->{key} } } @locs } @rwStamps;
+   my $rwEnd = @rwOk ? $rwOk[-1] : $boundary;
+
+   my %rwSum;
+   foreach my $loc (@locs) {
+     my ($sum, $valid) = (0, 0);
+     foreach my $s (@rwOk) {
+       my $v = $cache->{rw}{$s}{ $loc->{key} };
+       if ($v >= 0) { $sum += $v; $valid++ }
+     }
+     $rwSum{ $loc->{key} } = (@rwOk && !$valid) ? -1 : 0 + sprintf("%.3f", $sum);
+   }
+
+   if ($doMidnight) {
+     foreach my $loc (@locs) {
+       $add->($loc->{base} . "_since_midnight", $rwSum{ $loc->{key} }, $rwEnd);
      }
    }
+
+   # ---- 5 minute sums (YW) ----
+   if ($doLastHour) {
+
+     my $ywFiles  = CDCOpenData_radolan_list($hash, 'yw');
+     my @ywStamps = sort { $a <=> $b } grep { $_ <= $now && $_ % 300 == 0 } keys %$ywFiles;     # the last hour may reach back before midnight
+
+     if (!@ywStamps) {
+       CDCOpenData_Log $name, 3, "no 5 minute radolan hdf5 files (yw) found";
+     } else {
+       my $latest   = $ywStamps[-1];
+       my @lastHour = grep { $_ > $latest - 3600 } @ywStamps;          # up to 12 files
+       my @gap      = grep { $_ > $rwEnd } @ywStamps;                         # rwEnd >= 23:50
+       my %need     = map { $_ => 1 } (@lastHour, ($doMidnight ? @gap : ()));
+
+       CDCOpenData_Log $name, 4, "yw: latest file " . strftime("%H:%M", localtime($latest)) . ", "
+                               . scalar(@lastHour) . " files for the last hour, " . scalar(@gap) . " files for the gap since "
+                               . strftime("%H:%M", localtime($rwEnd));
+       CDCOpenData_Log $name, 3, "yw: latest file is " . int(($now - $latest) / 60) . " minutes old" if $now - $latest > 1200;
+
+       foreach my $stamp (sort { $a <=> $b } keys %need) {
+         CDCOpenData_radolan_ensure($hash, $cache, 'yw', $stamp, $ywFiles->{$stamp}, \@locs);
+       }
+
+       foreach my $loc (@locs) {
+         my $key = $loc->{key};
+
+         # last 60 minutes
+         my ($sum, $n, $valid) = (0, 0, 0);
+         foreach my $s (@lastHour) {
+           my $v = $cache->{yw}{$s}{$key};
+           next unless defined $v;
+           $n++;
+           if ($v >= 0) { $sum += $v; $valid++ }
+         }
+         $add->($loc->{base} . "_rain_last_1h",         $valid ? 0 + sprintf("%.3f", $sum) : -1, $latest);
+         $add->($loc->{base} . "_rain_last_1h_minutes", 5 * $n,                                   $latest);
+
+         # since midnight including the gap behind the last hourly file
+         if ($doMidnight) {
+           my ($gsum, $gn) = (0, 0);
+           foreach my $s (@gap) {
+             my $v = $cache->{yw}{$s}{$key};
+             next unless defined $v;
+             $gn++;
+             $gsum += $v if $v >= 0;
+           }
+           CDCOpenData_Log $name, 4, "yw gap for $loc->{base}: $gn of " . scalar(@gap) . " files" if $gn != @gap;
+           my $total = $rwSum{$key} < 0 ? -1 : 0 + sprintf("%.3f", $rwSum{$key} + $gsum);
+           $add->($loc->{base} . "_since_midnight_now", $total, $latest);
+         }
+       }
+     }
+   }
+
+   # the former binary files are no longer used
+   unlink glob(AttrVal($name, "tmpRadolanData", $hash->{helper}{baseTMPDIR}) . "/raa01-*-dwd---bin");
 
    CDCOpenData_Log $name, 5, "################ End get_rain_since_midnight ################";
 
@@ -1673,13 +2256,14 @@ sub CDCOpenData_Readout_Run_Rain_Since_Midnight ($@) {
    CDCOpenData_Log $hash, 4, "Captured " . @roReadings . " values";
    CDCOpenData_Log $hash, 5, "Handover to calling process (" . length ($returnStr) . "): " . $returnStr;
 
-   CDCOpenData_Log $name, 5, "returnStr: " . $returnStr;
-
    return join('|', @roReadings);
 
-}
+} # end CDCOpenData_Readout_Run_Rain_Since_Midnight
 
-# Starts the rain capturing via FTP and sets the new timer
+# Rain of one day: the 24 h sum of the radolan SF file with the time 23:50 local time
+# (= 22:50 UTC in winter, 21:50 UTC in summer). It is available some minutes after midnight.
+# If it is not (yet) available, the file of one hour earlier is used.
+# Reading <location>_day_rain[/nn]
 #######################################################################
 sub CDCOpenData_Readout_Run_getRain($@)
 {
@@ -1688,188 +2272,95 @@ sub CDCOpenData_Readout_Run_getRain($@)
 
    $fromGet = $fromGet ||= 0;
 
-   my $result;
-   my $rName;
    my @roReadings;
-   my $startTime = time();
-   my $numberOfDays = AttrVal($hash, "numberOfDays", 0);
-   my $returnStr;
+   my $returnStr = "";
+
+   my $fail = sub {
+     my $msg = shift;
+     return "ERROR: " . $msg if $fromGet;
+     return "Error|" . $msg;
+   };
 
    CDCOpenData_Log $name, 5, "################ get_Regenmenge called ################";
 
-   my $targettime;
-
-   if (!defined $time) { 
-     # time is not provided and will be set to yesterday midnight:
-     $targettime = strftime("%Y-%m-%d 23:50:00",localtime(time-DAYSECONDS));
+   # target day (default: yesterday)
+   my ($y, $m, $d);
+   if (!defined $time) {
+     my @t = localtime(timelocal(0, 0, 12, (localtime())[3,4,5]) - 86400);
+     ($y, $m, $d) = ($t[5] + 1900, $t[4] + 1, $t[3]);
+   } elsif ($time =~ /(\d{4}).(\d\d).(\d\d)/) {
+     ($y, $m, $d) = ($1, $2, $3);
    } else {
-     if ($time =~ /(\d{4}).(\d\d).(\d\d)/) {
-       # if a target date is provided, the target time will be set to midnight of that day:
-       $targettime = "$1-$2-$3 23:50:00";
+     return $fail->("invalid date: $time");
+   }
+
+   my $T0 = eval { timelocal(0, 50, 23, $d, $m - 1, $y) };
+   return $fail->("invalid date: $y-$m-$d") unless defined $T0;
+
+   CDCOpenData_Log $name, 5, "targettime is " . strftime("%Y-%m-%d %H:%M:%S", localtime($T0));
+
+   my @locs = CDCOpenData_radolan_locations($hash, $latlong);
+   return $fail->("no valid location") unless @locs;
+
+   my $cache = CDCOpenData_rcache_load($hash);
+   my $now   = time();
+
+   # the value of a location: from file T0 or, if that does not exist, from the file one hour earlier.
+   my $fallbackOk = ($now - $T0 > 6 * 3600);     # no more hope for the file T0
+
+   my $have = sub {
+     my $loc = shift;
+     return $T0        if defined $cache->{sf}{$T0}{ $loc->{key} };
+     return $T0 - 3600 if $fallbackOk && defined $cache->{sf}{$T0 - 3600}{ $loc->{key} };
+     return undef;
+   };
+
+   my @need = grep { !defined $have->($_) } @locs;
+   my %need_keys = map { $_->{key} => 1 } @need;
+
+   CDCOpenData_Log $name, 5, "day rain $y-$m-$d: all values already in the cache, nothing to read" unless @need;
+
+   if (@need && $T0 < $now) {
+     my $files = CDCOpenData_radolan_list($hash, 'sf', [$T0, $T0 - 3600]);
+     my $stamp = exists $files->{$T0} ? $T0 : exists $files->{$T0 - 3600} ? $T0 - 3600 : undef;
+     my $entry = defined $stamp ? $files->{$stamp} : undef;
+
+     # no longer in the directory of the last 3 days: take the file out of the daily archive
+     unless (defined $stamp) {
+       CDCOpenData_Log $name, 4, "day rain $y-$m-$d: not in " . $CDCOpenData_radolanDirs{sf}[0] . ", trying the daily archive";
+       ($stamp, $entry) = CDCOpenData_sf_archive($hash, [$T0, $T0 - 3600]);
+     }
+
+     if (defined $stamp) {
+       CDCOpenData_Log $name, 4, "day rain $y-$m-$d: using file of " . strftime("%Y-%m-%d %H:%M", gmtime($stamp)) . " UTC" if $stamp != $T0;
+       CDCOpenData_radolan_ensure($hash, $cache, 'sf', $stamp, $entry, \@need);
+     } else {
+       CDCOpenData_Log $name, 3, "day rain $y-$m-$d: no radolan sf file found";
      }
    }
 
-   my ($sec,$min,$hour,$mday,$mon,$year,$wday,$yday) = gmtime(time_str2num($targettime));
-   my $localname = sprintf("raa01-sf_10000-%02d%02d%02d%02d%02d-dwd---bin",$year-100,$mon+1,$mday,$hour,$min);
-   my $filetime  = time_str2num($targettime);
-   
-   CDCOpenData_Log $name, 5, "targettime is ". $targettime;
-   
-   my $tmpDir     = AttrVal($name, "tmpRadolanData", $hash->{helper}{baseTMPDIR}) . "/";
-   my $remotename = $localname . ".gz";; 
-	
-   CDCOpenData_Log $name, 5, "file $remotename on CDC ftp-server is nearest to targettime";
-   CDCOpenData_Log $name, 5, "localname $localname";
-	
-   # ftp-download only if file $localname does not exist:
-   if (! -e $tmpDir . $localname ) {
+   foreach my $loc (@locs) {
 
-     my $HOST    = $hash->{DWDHOST};
-     my $DWDpath = "/climate_environment/CDC/grids_germany/daily/radolan/recent/bin/";
+     my $stamp = $have->($loc);
+     $stamp = $T0 - 3600 if !defined $stamp && defined $cache->{sf}{$T0 - 3600}{ $loc->{key} };    # preliminary
 
-     # create ftp instance to DWD opendata server:
-
-     my $passive = AttrVal($name, "sFTP_Passive", 0);
-     my $timeout = AttrVal($name, "sFTP_TimeOut", 10);
-     my %args = (
-        Debug => 0,
-        Timeout => $timeout,
-        Passive => $passive
-     );
-     my $ftp = Net::FTP->new($HOST, %args);
-
-     if (defined($ftp)) {
-
-       unless ($ftp->login()) {
-
-         CDCOpenData_Log $name, 3, "ftp login failed: $ftp->message";
-
-         if ($fromGet) {
-           $ftp->quit;
-           $returnStr = "ERROR: ftp login failed: $ftp->message";
-           return $returnStr;
-         } else {
-           $ftp->quit;
-           $returnStr = "Error|ftp login failed: " . $ftp->message;
-           $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-           return $returnStr;
-         }
-       }
-     } else {
-       CDCOpenData_Log $name, 3, "no ftp instance available";
-
-       if ($fromGet) {
-         $returnStr = "ERROR: no ftp instance available";
-         return $returnStr;
-       } else {
-         $returnStr = "Error|no ftp instance available";
-         $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-         return $returnStr;
-       }
+     unless (defined $stamp) {
+       return $fail->("no daily radolan file for $y-$m-$d") if $fromGet;
+       next;
      }
 
-     $ftp->cwd($DWDpath);
-     $ftp->binary;
+     my $regenmenge = $cache->{sf}{$stamp}{ $loc->{key} };
+     CDCOpenData_Log $name, 4, "day rain: $loc->{base} $y-$m-$d: error in rain value" if $regenmenge < 0;
+     CDCOpenData_Log $name, 5, "day rain $y-$m-$d $loc->{base}: value from SF file raa01-sf_10000-"
+                             . strftime("%y%m%d%H%M", gmtime($stamp)) . "-dwd---bin.hdf5 (" . ($need_keys{ $loc->{key} } ? "read now" : "already in cache, no download") . ")";
 
-     # get handle to the remote file:
-     my $retr_fh = $ftp->retr($remotename); 
+     my $geoName = $loc->{base} . "_day_rain";
+     $geoName .= "/" . substr("00" . ($cnt - 1), -2) if $cnt;
+     $geoName .= ":" . strftime("%Y-%m-%d_%H:%M:%S", localtime($stamp));
 
-     if (defined $retr_fh) {
-       CDCOpenData_Log $name, 4, "Trying to load new local file $tmpDir$localname " . $retr_fh
-     } else {
-       $ftp->quit;
-       CDCOpenData_Log $name, 4, "ftp $tmpDir$remotename not found";
-       if ($fromGet) {
-         $returnStr = "ERROR: $tmpDir$remotename not found";
-         $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-         return $returnStr;
-       } else {
-         CDCOpenData_Log $name, 4, "$tmpDir$remotename not found";
-         $returnStr = "Error|$tmpDir$remotename not found";
-         $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-         return $returnStr;
-       }
-     }
-
-     # use this handle to unzip the remote file 'on-the-fly':
-     if (my $status = gunzip $retr_fh => $tmpDir . $localname, AutoClose => 1) {
-       CDCOpenData_Log $name, 4,  "getRain - Loaded new local file $tmpDir$localname: $status";
-     } else {
-       $ftp->quit;
-       CDCOpenData_Log $name, 3, "getRain - $GunzipError";
-       $returnStr = "Error|$tmpDir$remotename -> error while unpacking file";
-       $returnStr .= "|" . join('|', @roReadings ) if int @roReadings;
-       return $returnStr;
-     }
-
-     # close ftp session:
-     $ftp->quit;
-   }
-	
-   my $geoRef;
-   if ($latlong) {
-     $geoRef = $latlong;
-   } else {
-     # calculate index of rainfall data for the given geo position:
-     $geoRef = $hash->{LOCATION};
-
-     my $geoRefAttr = AttrVal($name, "locations", undef);
-     $geoRef .= " " . $geoRefAttr if $geoRefAttr;
-   }
-
-   CDCOpenData_Log $name, 5, "geoRefsAttr: " . $geoRef;
-
-   my $geoCnt = 0;
-   my $geoName = "";
-   my $regenmenge = -1;
-   my $index;
-
-   foreach my $location (split / /, $geoRef) {
-
-     CDCOpenData_Log $name, 5, "geoLocation: " . $location;
-
-     if ($location =~ /(.*?):/) {
-       $geoName = $1;
-       $location =~ s/.*?://;
-     } else {
-       $geoName = "loc" . $geoCnt;
-     }
-
-     $geoName .= "_day_rain";
-
-     CDCOpenData_Log $name, 5, "geoName: " . $geoName;
-
-     $index = CDCOpenData_index_for_geo_position( (split(/,/,$location))[0], (split(/,/,$location))[1], "" );
-
-     CDCOpenData_Log $name, 5, "geoIndex: " . $index;
-
-     # read value at index matching the geo-position:
-     $regenmenge = get_2bytes_from_binfile($tmpDir . $localname, $index);
-
-     # unpack the little-endian number and mask out bits 13..16
-     # unit of precipitation is 0.1 ltr/m²:
-
-     $regenmenge = unpack( 'v*', $regenmenge ) & 0xFFF;
-
-     # A value of 2500 in the file marks invalid data.
-     # It is reset to -1 in order to keep the y-axis scale small when plotting.
-     if ($regenmenge == 2500) {
-       $regenmenge = -1 ;
-       CDCOpenData_Log $name, 4, "day rain: " . $tmpDir . $localname . ": error in rain value";
-     } else {
-       $regenmenge *= 0.1;
-     }
-
-     CDCOpenData_Log $name, 5, "Regenmenge extracted from: " . $tmpDir . $localname;
-
-     $geoName .= "/" . substr( "00" . ($cnt - 1), -2) if $cnt;
-     $geoName .= ":" . strftime("%Y-%m-%d_%H:%M:%S",localtime($filetime));
      CDCOpenData_Readout_Add_Reading $hash, \@roReadings, $geoName, $regenmenge;
      CDCOpenData_Log $name, 5, "Regenmenge: " . $geoName . " Menge: " . $regenmenge;
      $returnStr .= $geoName . ": " . $regenmenge . "|";
-   
-     $geoCnt++;
-
    }
 
    CDCOpenData_Log $name, 5, "################ End get_Regenmenge ################";
@@ -1879,8 +2370,6 @@ sub CDCOpenData_Readout_Run_getRain($@)
 
    CDCOpenData_Log $hash, 4, "Captured " . @roReadings . " values";
    CDCOpenData_Log $hash, 5, "Handover to calling process (" . length ($returnStr) . "): " . $returnStr;
-
-   CDCOpenData_Log $name, 5, "returnStr: " . $returnStr;
 
    return join('|', @roReadings );
 
@@ -1946,7 +2435,7 @@ sub CDCOpenData_Readout_Process($$)
       readingsBulkUpdate( $hash, "state", $values{Error} );
    } else {
      foreach (keys %{ $hash->{READINGS} }) {
-       if ( $_ =~ /^.*?_since_midnight.*?/ ) {
+       if ( $_ =~ /^.*?_since_midnight.*?|_rain_last_1h/ ) {
          if (exists $hash->{READINGS}{$_}{VAL}) {
            delete $hash->{READINGS}{$_};
            CDCOpenData_Log $hash, 4, "delete old readings: $_";
@@ -2002,9 +2491,9 @@ sub CDCOpenData_Readout_Process($$)
          $TS =~ s/_/ /;
          $newName =~ s/:\d\d\d\d-\d\d-\d\d_\d\d:\d\d:\d\d//;
 
-         if ($newName =~ /_since_midnight|_day_rain/) {
+         if ($newName =~ /_since_midnight|_day_rain|_rain_last_1h/) {
            my $vTS = ReadingsTimestamp($name, $newName, "");
-           readingsBulkUpdate($hash, $newName, $rValue, undef, $TS) if $vTS ne $TS;
+           readingsBulkUpdate($hash, $newName, $rValue, undef, $TS) if $vTS ne $TS || ReadingsVal($name, $newName, "") ne $rValue;
 
          } else {
 
@@ -2034,7 +2523,7 @@ sub CDCOpenData_Readout_Process($$)
        }
 
        # writing all other readings
-       if ($rName !~ /->|readoutTime|_rain_radar|_since_midnight|_day_rain/) {
+       if ($rName !~ /->|readoutTime|_rain_radar|_since_midnight|_day_rain|_rain_last_1h/) {
           if ($rValue ne "") {
              readingsBulkUpdate( $hash, $rName, $rValue );
              CDCOpenData_Log $hash, 5, "SET $rName = '$rValue'";
@@ -2544,33 +3033,41 @@ sub CDCOpenData_mk_subdirs{
 
 } # end CDCOpenData_mk_subdirs
 
+
 ############################################
-# This is for htmlCode {radar2html('CDC','loc0_rain_radar')} Niederschlagsvorhersage (CDCOpenData)
-# to create a HTML bar table with raincolors for the radarvalues
+# This is for htmlCode {CDCOpenData_radar2html('CDC','loc0_rain_radar')} Niederschlagsvorhersage (CDCOpenData)
+# to create a HTML bar table with raincolors for the radarvalues.
+# The colours follow the scale of the DWD WarnWetter app (rain intensity in mm/h). The readings are
+# converted to mm/h with the attribute rainRadarFactor (reading = mm per 5 min * rainRadarFactor).
 sub CDCOpenData_radar2html {
 
-  my $name           = shift // 'CDC';                # return "Error, sub color2html: we need name as parameter!";
-  my $reading        = shift // 'loc0_rain_radar';    # return "Error, sub color2html: we need reading as parameter!";
+  my $name           = shift // 'CDC';
+  my $reading        = shift // 'loc0_rain_radar';
   my $headline       = shift // 1;
+
+  # factor from the reading values to mm/h
+  my $factor = AttrVal($name, 'rainRadarFactor', 1);
+  $factor = 1 unless $factor =~ /^\d+(?:\.\d+)?$/ && $factor > 0;
+  my $toMMH = 12 / $factor;
 
   my $as_htmlBarhead = '<tr style="font-size:x-small">';
   my $as_htmlTitel   = '';
   my $as_htmlBar     = '';
   my $count          = 1;
   my $num            = 25;
-  my $i2;
 
   for (my $i = 0; $i < $num; $i++) {
-    if ($i <= 9) {
-      $i2 = '0'.$i
-    } else { 
-      $i2 = $i
-    }
-    my $radarvalue = ReadingsNum ($name,$reading.'/'.$i2,'-1');
-    my $timestamp  = substr(ReadingsTimestamp($name,$reading.'/'.$i2,'2000-01-01 00:00:00'),11,5);
-    my $color      = CDCOpenData_myColor2RGB($radarvalue);
+    my $i2         = sprintf("%02d", $i);
+    my $radarvalue = ReadingsNum($name, $reading . '/' . $i2, -1);
+    my $timestamp  = substr(ReadingsTimestamp($name, $reading . '/' . $i2, '2000-01-01 00:00:00'), 11, 5);
 
-    #Log 3, "[radar2html] i2=$i2, radarvalue=$radarvalue, color=$color, count=$count, timestamp=$timestamp"; #starttime=$starttime,
+    my $mmh   = $radarvalue < 0 ? -1 : $radarvalue * $toMMH;
+    my $color = CDCOpenData_rain2color($mmh);
+
+    my $bg  = $color eq 'nodata' ? 'background-color:#D0D0D0;'
+            : $color ne ''       ? 'background-color:' . $color . ';'
+            :                      '';
+    my $tip = $mmh < 0 ? "$timestamp: keine Daten" : sprintf($mmh < 1 ? "%s: %.2f mm/h" : "%s: %.1f mm/h", $timestamp, $mmh);
 
     if ($count > 1) {
       if ( ( ($count+2) % 4 ) == 0 || $i == 24) {
@@ -2578,12 +3075,12 @@ sub CDCOpenData_radar2html {
       } else {
         $as_htmlBarhead .= '<td style="padding-left: 0; padding-right: 0">&nbsp;&nbsp;&nbsp;&nbsp;</td>';
       }
-      $as_htmlBar .= '<td style="padding-left: 0; padding-right: 0" bgcolor="' . $color . '">&nbsp;&nbsp;&nbsp;</td>';
+      $as_htmlBar .= '<td style="padding-left: 0; padding-right: 0;' . $bg . '" title="' . $tip . '">&nbsp;&nbsp;&nbsp;</td>';
     }
     $count++;
   }
 
-  my $location  = '<b>' . AttrVal($name,'alias','MeineLocation') . '</b>'; # "<font color='red'>" . $body. "</font>"
+  my $location  = '<b>' . AttrVal($name,'alias','MeineLocation') . '</b>';
 
   $as_htmlTitel = "Niederschlagsvorhersage f&uuml;r $location (<a href=./fhem?detail=$name>$name</a>)<br>" if $headline;
   $as_htmlBar = $as_htmlTitel . "<table>" . $as_htmlBarhead . "</tr><tr style='border:2pt solid black'>" . $as_htmlBar . '</tr></table>';
@@ -2592,42 +3089,34 @@ sub CDCOpenData_radar2html {
 
 } # end CDCOpenData_radar2html
 
+# colour scale of the DWD WarnWetter app: [lower limit in mm/h (exclusive), colour], from the top down
+my @CDCOpenData_rainColors = (
+   [ 150, '#0000FF' ],   # blau
+   [  75, '#A000FF' ],   # violett
+   [  30, '#FF0000' ],   # rot
+   [  10, '#FF8C00' ],   # orange
+   [   5, '#FFFF00' ],   # gelb
+   [   2, '#BEFF00' ],   # gruen-gelb
+   [ 0.4, '#00C800' ],   # gruen
+   [ 0.1, '#00FFFF' ],   # cyan
+);
 
 ############################################
-sub CDCOpenData_myColor2RGB {
+# colour of a rain intensity in mm/h
+# returns '#rrggbb', '' (no rain, <= 0.1 mm/h) or 'nodata' (negative value = no valid value)
+sub CDCOpenData_rain2color {
 
-  my $value = shift // return "Error, sub CDCOpenData_myColor2RGB: we need value as parameter!";
-  my $a     = $value*4;
-  my $b     = ($value-int($value))*2;
-  my $RGB1  = CDCOpenData_myCalcColor($a);
-  my $RGB2  = CDCOpenData_myCalcColor($b);
-  return $RGB1.$RGB2.$RGB1.$RGB2.'FF';
+  my $mmh = shift;
 
-} # end CDCOpenData_myColor2RGB
+  return 'nodata' if !defined $mmh || $mmh !~ /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/ || $mmh < 0;
 
-############################################
-sub CDCOpenData_myCalcColor {
+  foreach my $c (@CDCOpenData_rainColors) {
+    return $c->[1] if $mmh > $c->[0];
+  }
 
-  my $a = shift // return "Error, sub CDCOpenData_myCalcColor: we need a as parameter!";
-  if    ($a == 0)      {return 'F'} #transparent
-  elsif ($a <= 0.0625) {return 'E'} #transparent
-  elsif ($a <= 0.125)  {return 'D'}
-  elsif ($a <= 0.1875) {return 'C'}
-  elsif ($a <= 0.25)   {return 'B'}
-  elsif ($a <= 0.3125) {return 'A'}
-  elsif ($a <= 0.375)  {return '9'}
-  elsif ($a <= 0.4375) {return '8'}
-  elsif ($a <= 0.5)    {return '7'}
-  elsif ($a <= 0.5625) {return '6'}
-  elsif ($a <= 0.625)  {return '5'}
-  elsif ($a <= 0.6875) {return '4'}
-  elsif ($a <= 0.75)   {return '3'}
-  elsif ($a <= 0.8125) {return '2'}
-  elsif ($a <= 0.875)  {return '1'}
-  elsif ($a <= 0.9375) {return '0'}
-  else                 {return '0'}
+  return '';
 
-} # end CDCOpenData_myCalcColor
+} # end CDCOpenData_rain2color
 
 ###############################################################################
 
@@ -2686,6 +3175,10 @@ sub CDCOpenData_myCalcColor {
          In order to persist the change, it must be saved by clicking on 'Save config'.<br>
          The generation function can also be used to define a weblink device.
          <dt><code>defmod &lt;barName&gt; weblink htmlCode {CDCOpenData_radar2html('&lt;nameCDCDevice&gt;', '&lt;readingName_rain_radar&gt;')}</code></dt>
+         <br>
+         The colours follow the scale of the DWD WarnWetter app (rain intensity in mm/h, independent of rainRadarFactor):<br>
+         &gt; 0.1 cyan, &gt; 0.4 green, &gt; 2 green-yellow, &gt; 5 yellow, &gt; 10 orange, &gt; 30 red, &gt; 75 violet, &gt; 150 blue.
+         Grey: no valid value. The tooltip of a field shows time and intensity.		 
       </li><br>
 
    </ul>
@@ -2773,9 +3266,29 @@ sub CDCOpenData_myCalcColor {
       </li><br>
 
       <li><a name="enableDWDdata"></a>
-         <dt><code>attr &lt;name&gt; enableDWDdata &lt;rainByDay, rainSinceMidnight, rainRadarbyLocation&gt;</code></dt>
+         <dt><code>attr &lt;name&gt; enableDWDdata &lt;rainByDay, rainSinceMidnight, rainLastHour, rainRadarbyLocation&gt;</code></dt>
          <br>
-         Select which data will be collected periodically. In the standard setting, no data is fetched from the DWD.
+         Select which data will be collected periodically. In the standard setting, no data is fetched from the DWD.<br>
+         <ul>
+           <li><b>rainByDay</b>: rain amount of the last <a href="#numberOfDays">numberOfDays</a> days (RADOLAN daily sums, calibrated),
+               readings &lt;location&gt;_day_rain/nn (nn=00: yesterday). Each daily file is read only once, the older days are kept.</li>
+           <li><b>rainSinceMidnight</b>: rain amount since midnight from the RADOLAN hourly sums (calibrated),
+               reading &lt;location&gt;_since_midnight. The value ends at the last full hour (hh:50 UTC); its time stamp shows the end.</li>
+           <li><b>rainLastHour</b>: uses the RADOLAN 5 minute sums (not calibrated). Reading &lt;location&gt;_rain_last_1h is the rain of the last 60 minutes,
+               &lt;location&gt;_rain_last_1h_minutes the covered time (60 = complete). Together with rainSinceMidnight the reading
+               &lt;location&gt;_since_midnight_now is created: hourly sums plus the 5 minute sums since the last full hour.</li>
+           <li><b>rainRadarbyLocation</b>: radar forecast (see get rainRadar).</li>
+         </ul>
+         All these data are read from HDF5 files via http, the tool 'h5dump' is needed. The values of the files that have been read are
+         kept in the file radolan_values.cache in the temp directory (see attribute tmpRadolanData).
+      </li><br>
+
+      <li><a name="rainRadarFactor"></a>
+         <dt><code>attr &lt;name&gt; rainRadarFactor &lt;number&gt;</code></dt>
+         <br>
+         Factor for the readings &lt;location&gt;_rain_radar. The radar forecast files contain the rain of 5 minutes (mm per 5 min).<br>
+         Default is 1 (mm per 5 min). 12 converts to the rain intensity in mm/h, the unit of the colour scale of the DWD WarnWetter app.<br>
+         The change takes effect with the next update.
       </li><br>
 
       <li><a name="locations"></a>
@@ -2789,18 +3302,6 @@ sub CDCOpenData_myCalcColor {
          <dt><code>attr &lt;name&gt; nonblockingTimeOut &lt;50|75|100|125&gt;</code></dt>
          <br>
          Timeout for fetching data. Default is 55 (seconds).
-      </li><br>
-
-      <li><a name="sFTP_Passive"></a>
-         <dt><code>attr &lt;name&gt; sFTP_Passive &lt;0 | 1&gt;</code></dt>
-         <br>
-         When set, sFTP runs in passive mode.
-      </li><br>
-
-      <li><a name="sFTP_TimeOut"></a>
-         <dt><code>attr &lt;name&gt; sFTP_TimeOut &lt;10 .. 50&gt;</code></dt>
-         <br>
-         Sets the timeout to a value between 10 and 50 seconds. The default is 10 seconds.
       </li><br>
 
       <li><a name="numberOfDays"></a>
@@ -2888,6 +3389,10 @@ sub CDCOpenData_myCalcColor {
          Um die Änderung zu persistieren muss sie durch klicken auf 'Save config' gesichert werden.<br>
          Die Funktion zur Generierung kann auch für die Defintion eines weblink Device genutzt werden.
          <dt><code>defmod &lt;barName&gt; weblink htmlCode {CDCOpenData_radar2html('&lt;nameCDCDevice&gt;', '&lt;readingName_rain_radar&gt;')}</code></dt>
+         <br>
+         Die Farben entsprechen der Skala der DWD WarnWetter App (Regenintensität in mm/h, unabhängig von rainRadarFactor):<br>
+         &gt; 0,1 cyan, &gt; 0,4 grün, &gt; 2 grün-gelb, &gt; 5 gelb, &gt; 10 orange, &gt; 30 rot, &gt; 75 violett, &gt; 150 blau.
+         Grau: kein gültiger Wert. Der Tooltip eines Feldes zeigt Uhrzeit und Intensität.
       </li><br>
 
    </ul>
@@ -2975,9 +3480,29 @@ sub CDCOpenData_myCalcColor {
       </li><br>
 
       <li><a name="enableDWDdata"></a>
-         <dt><code>attr &lt;name&gt; enableDWDdata &lt;rainByDay, rainSinceMidnight, rainRadarbyLocation&gt;</code></dt>
+         <dt><code>attr &lt;name&gt; enableDWDdata &lt;rainByDay, rainSinceMidnight, rainLastHour, rainRadarbyLocation&gt;</code></dt>
          <br>
-         Anwählen, welche Daten periodisch abgeholt werden. In der Standardeinstellung werden keine Daten vom DWD abgeholt.
+         Anwählen, welche Daten periodisch abgeholt werden. In der Standardeinstellung werden keine Daten vom DWD abgeholt.<br>
+         <ul>
+           <li><b>rainByDay</b>: Regenmenge der letzten <a href="#numberOfDays">numberOfDays</a> Tage (RADOLAN-Tagessummen, angeeicht),
+               Readings &lt;Lokation&gt;_day_rain/nn (nn=00: gestern). Jede Tagesdatei wird nur einmal gelesen, die älteren Tage bleiben erhalten.</li>
+           <li><b>rainSinceMidnight</b>: Regenmenge seit Mitternacht aus den RADOLAN-Stundensummen (angeeicht),
+               Reading &lt;Lokation&gt;_since_midnight. Der Wert reicht bis zur letzten vollen Stunde (hh:50 UTC), der Zeitstempel zeigt das Ende.</li>
+           <li><b>rainLastHour</b>: nutzt die RADOLAN-5-Minuten-Summen (nicht angeeicht). Reading &lt;Lokation&gt;_rain_last_1h ist die Regenmenge der
+               letzten 60 Minuten, &lt;Lokation&gt;_rain_last_1h_minutes die abgedeckte Zeit (60 = vollständig). Zusammen mit rainSinceMidnight entsteht das Reading
+               &lt;Lokation&gt;_since_midnight_now: Stundensummen plus 5-Minuten-Summen seit der letzten vollen Stunde.</li>
+           <li><b>rainRadarbyLocation</b>: Radarvorhersage (siehe get rainRadar).</li>
+         </ul>
+         Alle Daten werden als HDF5-Dateien per http gelesen, das Programm 'h5dump' wird benötigt. Die aus den Dateien gelesenen Werte
+         werden in der Datei radolan_values.cache im temporären Verzeichnis (siehe Attribut tmpRadolanData) aufbewahrt.
+      </li><br>
+
+      <li><a name="rainRadarFactor"></a>
+         <dt><code>attr &lt;name&gt; rainRadarFactor &lt;Zahl&gt;</code></dt>
+         <br>
+         Faktor für die Readings &lt;Lokation&gt;_rain_radar. Die Dateien der Radarvorhersage enthalten die Regenmenge von 5 Minuten (mm pro 5 min).<br>
+         Standard ist 1 (mm pro 5 min). 12 rechnet auf die Regenintensität in mm/h um, die Einheit der Farbskala der DWD WarnWetter App.<br>
+         Die Änderung wirkt ab der nächsten Aktualisierung.
       </li><br>
 
       <li><a name="locations"></a>
@@ -2997,18 +3522,6 @@ sub CDCOpenData_myCalcColor {
          <dt><code>attr &lt;name&gt; numberOfDays &lt;0..9&gt;</code></dt>
          <br>
          Anzahl der Tage, für die Daten *_day_rain als Reading vorgehalten werden. Standard sind 5 Readings.
-      </li><br>
-
-      <li><a name="sFTP_Passive"></a>
-         <dt><code>attr &lt;name&gt; sFTP_Passive &lt;0 | 1&gt;</code></dt>
-         <br>
-         Wenn gesetzt wird sFTP im Modus: Passive ausgeführt.
-      </li><br>
-
-      <li><a name="sFTP_TimeOut"></a>
-         <dt><code>attr &lt;name&gt; sFTP_TimeOut &lt;10 .. 50&gt;</code></dt>
-         <br>
-         Setzt den Timeout auf einen Wert zwischen 10 und 50 Sekunden. Standard sind 10 Sekunden.
       </li><br>
 
       <li><a name="tmpRadolanData"></a>
