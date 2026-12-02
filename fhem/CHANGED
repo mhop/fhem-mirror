@@ -1,5 +1,9 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - feature: 98_CDCOpenData.pm:
+            - Vollständige Umstellung auf ODIM-HDF5 files.
+            - Rengenmenge der letzten Stunde
+            - HTMLBar auf DWD App 'Warnwetter' Farben umgestellt
  - bugfix: lib/OWNet: Patches aus Forum: #146019
  - bugfix: 98_vitoconnect: Perl 5.28, memleak if Val is no UTF-8-String
  - feature: 93_Log2Syslog: neues Attribut 'msgReadingName'
