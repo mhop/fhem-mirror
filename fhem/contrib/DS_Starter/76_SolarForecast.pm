@@ -920,7 +920,9 @@ my %hqtxt = (                                                                   
   lupt   => { EN => qq{last&nbsp;update:},
               DE => qq{Stand:}                                                                                              },
   fchor  => { EN => qq{Forecast horizon},
-              DE => qq{Vorhersagehorizont}                                                                                  },   
+              DE => qq{Vorhersagehorizont}                                                                                  },
+  fchort => { EN => qq{Forecast horizon: %d h from the start of today (00:00), i.e. until the end of day +%d (plantControl: forecastHorizon=%d)},
+              DE => qq{Vorhersagehorizont: %d h ab Tagesbeginn (00:00 Uhr), d.h. bis Ende Tag +%d (plantControl: forecastHorizon=%d)}                },		  
   object => { EN => qq{Object},
               DE => qq{Pr&uuml;fobjekt}                                                                                     },
   swonnm => { EN => qq{swoncond not met},
@@ -16248,8 +16250,8 @@ sub _batChargeMgmt {
       $batinitval->{$bn}{tomconfc_raw}   = ReadingsNum ($name, 'Tomorrow_CONforecast',  0);                 # Verbrauchsprognose nächster Tag
       $batinitval->{$bn}{datompvfc_raw}  = CurrentVal  ($name, 'dayAfterTomorrowPVfc',  0);                 # PV Prognose übernächster Tag
       $batinitval->{$bn}{datomconfc_raw} = CurrentVal  ($name, 'dayAfterTomorrowConfc', 0);                 # Verbrauchsprognose übernächster Tag
-	  $batinitval->{$bn}{dp3pvfc_raw}    = CurrentVal  ($name, 'dayPlus3PVfc',          0);
-	  $batinitval->{$bn}{dp3confc_raw}   = CurrentVal  ($name, 'dayPlus3Confc',         0);  
+      $batinitval->{$bn}{dp3pvfc_raw}    = CurrentVal  ($name, 'dayPlus3PVfc',          0);
+      $batinitval->{$bn}{dp3confc_raw}   = CurrentVal  ($name, 'dayPlus3Confc',         0);  
   }
 
   ## Per-Batterie Zustandsvariablen initialisieren
@@ -16453,16 +16455,16 @@ sub _batChargeMgmt {
               $bs->{tompvfc}         = round0 ($sf_charge * $bs->{tompvfc_raw});                # PV → Ladedefizit
               $bs->{tomconfc}        = round0 ($sf_con    * $bs->{tomconfc_raw});               # Verbrauch -> Ladestand
           }
-		  
-		  # --- Tagwechsel auf Tag +3: Akkumulatoren umschalten
-		  if ($fd == 3 && $fh == 0) {
-			  $bs->{tompvfc_raw}    = $batinitval->{$bn}{dp3pvfc_raw};
-			  $bs->{tomconfc_raw}   = $batinitval->{$bn}{dp3confc_raw};
-			  $bs->{tompvfc_spent}  = 0;
-			  $bs->{tomconfc_spent} = 0;
-			  $bs->{tompvfc}        = round0 ($sf_charge * $bs->{tompvfc_raw});
-			  $bs->{tomconfc}       = round0 ($sf_con    * $bs->{tomconfc_raw});
-		  }
+          
+          # --- Tagwechsel auf Tag +3: Akkumulatoren umschalten
+          if ($fd == 3 && $fh == 0) {
+              $bs->{tompvfc_raw}    = $batinitval->{$bn}{dp3pvfc_raw};
+              $bs->{tomconfc_raw}   = $batinitval->{$bn}{dp3confc_raw};
+              $bs->{tompvfc_spent}  = 0;
+              $bs->{tomconfc_spent} = 0;
+              $bs->{tompvfc}        = round0 ($sf_charge * $bs->{tompvfc_raw});
+              $bs->{tomconfc}       = round0 ($sf_con    * $bs->{tomconfc_raw});
+          }
 
           # --- Stundenwerte skaliert: pvfc mit sf_charge, confc mit sf_con
           my $confc = round0 ($sf_con    * $confc_raw);                                         # Entladung proportional zur Kapazität
@@ -23128,10 +23130,10 @@ sub _graphicHeader {
       my $cont2 = join '', map { $_->[0] . ('&nbsp;' x $_->[1]) } @parts2;
 
       my $version = $hash->{HELPER}{VERSION} // '-';
-	  
-      my $fchd   = forecastHorizon ($name);                                                   		# Horizont in Tagen
+      
+      my $fchd   = forecastHorizon ($name);                                                         # Horizont in Tagen
       my $fchtxt = $hqtxt{fchor}{$lang}.':&nbsp;'.($fchd * 24).'&nbsp;h';
-      my $fchttl = $hqtxt{fchor}{$lang}.' -> plantControl: forecastHorizon='.$fchd;
+	  my $fchttl = sprintf $hqtxt{fchort}{$lang}, $fchd * 24, $fchd - 1, $fchd;
 
       # --- erste Headerzeile
       $header  .= qq{<tr>};
@@ -23160,8 +23162,7 @@ sub _graphicHeader {
       # --- dritte Headerzeile
       $header  .= qq{<tr>};
       $header  .= qq{<td colspan="3" align="left"  $dstyle>     </td>};
-      #$header  .= qq{<td colspan="3" align="left"  $dstyle>     </td>};
-	  $header  .= qq{<td colspan="3" align="left" title="$fchttl" $dstyle> $fchtxt </td>};
+      $header  .= qq{<td colspan="3" align="left" title="$fchttl" $dstyle> $fchtxt </td>};
       $header  .= qq{<td colspan="3" align="right" title="$rampcontxt" $dstyle> $dcontxt};
       $header  .= qq{<span title="$text_tdayConDvtn">};
       $header  .= qq{$tdaycontxt};
@@ -29471,7 +29472,7 @@ sub aiFannConInfer {
       ####################################
       my $hist_ref    = _aiFannGetHistoricalReference ($name, $fanntyp, $hod, $t);
       my $blend_alpha = $hist_ref > 0
-                        ? min (0.8, $num / $mnh)          	                    	        # maximal 80% historisch
+                        ? min (0.8, $num / $mnh)                                            # maximal 80% historisch
                       : 0;                                                                  # kein Blending ohne Referenz
 
       my $forward_val = (1 - $blend_alpha) * $prediction
@@ -43369,12 +43370,13 @@ to ensure that the system configuration is correct.
             <tr><td>                                  </td><td>within the battery charge management to avoid system curtailment.                                                                                                        </td></tr>
             <tr><td>                                  </td><td>Value: <b>Integer</b>, default: unlimited                                                                                                                                </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                         </td></tr>
-            <tr><td> <b>forecastHorizon</b>           </td><td>Defines the forecast horizon of PV generation and consumption in days.                                                                                                   </td></tr>
-            <tr><td>                                  </td><td>The horizon begins at the current hour and ends at the end of the last day.                                                                                              </td></tr>
-            <tr><td>                                  </td><td>2 = today and tomorrow (48 h), 3 = until the day after tomorrow (72 h), 4 = until day +3 (96 h).                                                                         </td></tr>
-            <tr><td>                                  </td><td>If a DWD device is used as weather source, its attribute <b>forecastDays</b> must be at least                                                                            </td></tr>
-            <tr><td>                                  </td><td>forecastHorizon - 1. Whether the full horizon is available also depends on the data source                                                                               </td></tr>
-            <tr><td>                                  </td><td>(e.g. DWD ICON-D2 provides about 48 h, ForecastSolar depends on the plan).                                                                                               </td></tr>
+            <tr><td> <b>forecastHorizon</b>           </td><td>Sets the forecast horizon for PV generation and consumption in days.                                                                                                     </td></tr>
+            <tr><td>                                  </td><td>The horizon is counted starting at the beginning of the day (12:00 a.m.) and always ends at the end of the last day.                                                     </td></tr>
+            <tr><td>                                  </td><td>The remaining forecast duration therefore shortens as the day progresses (for 3 days: 72 hours at 12:00 a.m., 52 hours at 8:00 p.m.).                                    </td></tr>
+            <tr><td>                                  </td><td><b>2</b> = until the end of tomorrow (48 h), <b>3</b> = until the end of the day after tomorrow (72 h), <b>4</b> = until the end of day +3 (96 h).                       </td></tr>
+			<tr><td>                                  </td><td>If a DWD device is used as the weather source, its <b>forecastDays</b> attribute must be at least                                                                        </td></tr>
+            <tr><td>                                  </td><td>forecastHorizon - 1. Whether the full forecast horizon is available also depends on the data source                                                                      </td></tr>
+            <tr><td>                                  </td><td>(e.g., DWD ICON-D2 provides approx. 48 h; ForecastSolar depends on the plan).                                                                                            </td></tr>
             <tr><td>                                  </td><td>Value: <b>2 | 3 | 4</b>, default: 3                                                                                                                                      </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                         </td></tr>
             <tr><td> <b>genPVdeviation</b>            </td><td>Defines the method for calculating the deviation between forecast and actual PV generation.                                                                              </td></tr>
@@ -46577,9 +46579,10 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
             <tr><td>                                  </td><td>Wert: <b>Ganzzahl</b>, default: unbegrent                                                                                                                            </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
             <tr><td> <b>forecastHorizon</b>           </td><td>Legt den Vorhersagehorizont für PV-Erzeugung und Verbrauch in Tagen fest.                                                                                            </td></tr>
-            <tr><td>                                  </td><td>Der Horizont beginnt mit der aktuellen Stunde und endet am Ende des letzten Tages.                                                                                   </td></tr>
-            <tr><td>                                  </td><td>2 = heute und morgen (48 h), 3 = bis übermorgen (72 h), 4 = bis Tag +3 (96 h).                                                                                       </td></tr>
-            <tr><td>                                  </td><td>Wird ein DWD-Device als Wetterquelle verwendet, muss dessen Attribut <b>forecastDays</b> mindestens                                                                  </td></tr>
+            <tr><td>                                  </td><td>Der Horizont wird ab Tagesbeginn (00:00 Uhr) gezählt und endet immer am Ende des letzten Tages.                                                                      </td></tr>
+            <tr><td>                                  </td><td>Die verbleibende Vorhersagedauer verkürzt sich daher im Tagesverlauf (bei 3 Tagen: 72 h um 00:00 Uhr, 52 h um 20:00 Uhr).                                            </td></tr>
+            <tr><td>                                  </td><td><b>2</b> = bis Ende morgen (48 h), <b>3</b> = bis Ende übermorgen (72 h), <b>4</b> = bis Ende Tag +3 (96 h).                                                         </td></tr>
+			<tr><td>                                  </td><td>Wird ein DWD-Device als Wetterquelle verwendet, muss dessen Attribut <b>forecastDays</b> mindestens                                                                  </td></tr>
             <tr><td>                                  </td><td>forecastHorizon - 1 betragen. Ob der volle Horizont verfügbar ist, hängt auch von der Datenquelle ab                                                                 </td></tr>
             <tr><td>                                  </td><td>(z. B. liefert DWD ICON-D2 ca. 48 h, ForecastSolar abhängig vom Tarif).                                                                                              </td></tr>
             <tr><td>                                  </td><td>Wert: <b>2 | 3 | 4</b>, default: 3                                                                                                                                   </td></tr>
