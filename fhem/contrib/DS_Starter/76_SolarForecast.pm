@@ -919,6 +919,8 @@ my %hqtxt = (                                                                   
               DE => qq{Auto}                                                                                                },
   lupt   => { EN => qq{last&nbsp;update:},
               DE => qq{Stand:}                                                                                              },
+  fchor  => { EN => qq{Forecast horizon},
+              DE => qq{Vorhersagehorizont}                                                                                  },   
   object => { EN => qq{Object},
               DE => qq{Pr&uuml;fobjekt}                                                                                     },
   swonnm => { EN => qq{swoncond not met},
@@ -23126,6 +23128,10 @@ sub _graphicHeader {
       my $cont2 = join '', map { $_->[0] . ('&nbsp;' x $_->[1]) } @parts2;
 
       my $version = $hash->{HELPER}{VERSION} // '-';
+	  
+      my $fchd   = forecastHorizon ($name);                                                   		# Horizont in Tagen
+      my $fchtxt = $hqtxt{fchor}{$lang}.':&nbsp;'.($fchd * 24).'&nbsp;h';
+      my $fchttl = $hqtxt{fchor}{$lang}.' -> plantControl: forecastHorizon='.$fchd;
 
       # --- erste Headerzeile
       $header  .= qq{<tr>};
@@ -23154,7 +23160,8 @@ sub _graphicHeader {
       # --- dritte Headerzeile
       $header  .= qq{<tr>};
       $header  .= qq{<td colspan="3" align="left"  $dstyle>     </td>};
-      $header  .= qq{<td colspan="3" align="left"  $dstyle>     </td>};
+      #$header  .= qq{<td colspan="3" align="left"  $dstyle>     </td>};
+	  $header  .= qq{<td colspan="3" align="left" title="$fchttl" $dstyle> $fchtxt </td>};
       $header  .= qq{<td colspan="3" align="right" title="$rampcontxt" $dstyle> $dcontxt};
       $header  .= qq{<span title="$text_tdayConDvtn">};
       $header  .= qq{$tdaycontxt};
@@ -46569,13 +46576,6 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
             <tr><td>                                  </td><td>innerhalb des Batterie-Lademanagements zur Vermeidung einer Anlagenabregelung.                                                                                       </td></tr>
             <tr><td>                                  </td><td>Wert: <b>Ganzzahl</b>, default: unbegrent                                                                                                                            </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
-            <tr><td> <b>genPVdeviation</b>            </td><td>Legt die Methode zur Berechnung der Abweichung von prognostizierter und realer PV Erzeugung fest.                                                                    </td></tr>
-            <tr><td>                                  </td><td>Das Reading <b>Today_PVdeviation</b> wird in Abhängigkeit dieser Einstellung erstellt.                                                                               </td></tr>
-            <tr><td>                                  </td><td>Der optionale Zusatz ':reverse' legt fest, dass PV-Erzeugung > Prognose als positiver statt negativer Wert gewertet wird (Perspektivwechsel).                        </td></tr>
-            <tr><td>                                  </td><td>Diese Einstellung gilt ebenfalls für die Anzeige Perspektive der Verbrauchsabweichung.                                                                               </td></tr>
-            <tr><td>                                  </td><td><b>daily[:reverse]</b>        - Berechnung und Erstellung von Today_PVdeviation erfolgt nach Sonnenuntergang (default)                                               </td></tr>
-            <tr><td>                                  </td><td><b>continuously[:reverse]</b> - Berechnung und Erstellung von Today_PVdeviation erfolgt fortlaufend                                                                  </td></tr>
-            <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
             <tr><td> <b>forecastHorizon</b>           </td><td>Legt den Vorhersagehorizont für PV-Erzeugung und Verbrauch in Tagen fest.                                                                                            </td></tr>
             <tr><td>                                  </td><td>Der Horizont beginnt mit der aktuellen Stunde und endet am Ende des letzten Tages.                                                                                   </td></tr>
             <tr><td>                                  </td><td>2 = heute und morgen (48 h), 3 = bis übermorgen (72 h), 4 = bis Tag +3 (96 h).                                                                                       </td></tr>
@@ -46583,6 +46583,13 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
             <tr><td>                                  </td><td>forecastHorizon - 1 betragen. Ob der volle Horizont verfügbar ist, hängt auch von der Datenquelle ab                                                                 </td></tr>
             <tr><td>                                  </td><td>(z. B. liefert DWD ICON-D2 ca. 48 h, ForecastSolar abhängig vom Tarif).                                                                                              </td></tr>
             <tr><td>                                  </td><td>Wert: <b>2 | 3 | 4</b>, default: 3                                                                                                                                   </td></tr>
+            <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
+            <tr><td> <b>genPVdeviation</b>            </td><td>Legt die Methode zur Berechnung der Abweichung von prognostizierter und realer PV Erzeugung fest.                                                                    </td></tr>
+            <tr><td>                                  </td><td>Das Reading <b>Today_PVdeviation</b> wird in Abhängigkeit dieser Einstellung erstellt.                                                                               </td></tr>
+            <tr><td>                                  </td><td>Der optionale Zusatz ':reverse' legt fest, dass PV-Erzeugung > Prognose als positiver statt negativer Wert gewertet wird (Perspektivwechsel).                        </td></tr>
+            <tr><td>                                  </td><td>Diese Einstellung gilt ebenfalls für die Anzeige Perspektive der Verbrauchsabweichung.                                                                               </td></tr>
+            <tr><td>                                  </td><td><b>daily[:reverse]</b>        - Berechnung und Erstellung von Today_PVdeviation erfolgt nach Sonnenuntergang (default)                                               </td></tr>
+            <tr><td>                                  </td><td><b>continuously[:reverse]</b> - Berechnung und Erstellung von Today_PVdeviation erfolgt fortlaufend                                                                  </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
             <tr><td> <b>genPVforecastsToEvent</b>     </td><td>Das Modul erzeugt täglich 'AllPVforecastsToEvent'-Events zur Visualisierung der PV Prognose.                                                                         </td></tr>
             <tr><td>                                  </td><td>Nähere Erläuterungen dazu sind im <a href='https://wiki.fhem.de/wiki/SolarForecast_-_Solare_Prognose_(PV_Erzeugung)_und_Verbrauchersteuerung#Visualisierung_solare_Vorhersage_und_reale_Erzeugung' target='_blank'>Wiki</a> beschrieben. </td></tr>
