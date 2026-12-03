@@ -72,7 +72,7 @@ use MIME::Base64;
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.14.0" => "30.11.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.14.0" => "03.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "0.1.0"  => "09.12.2020  initiale Version "
 );
 
@@ -187,7 +187,6 @@ use constant {
   AINUMTREES      => 10,                                                            # Anzahl der Entscheidungsbäume im Ensemble
   AITRBLTO        => 7200,                                                          # KI DecTree Training BlockingCall Timeout
   AIASPEAKSFAC    => 1.05,                                                          # Sicherheitsaufschlag auf installiertes PV Peak
-  #AICONBLENDHRS   => 71,                                                            # KI CON Inferenz: Horizont (Stunden) bis zur max. Gewichtung der historischen Referenz (unabhängig von MAXNEXTHOURS)
   AINUMEPOCHS     => 15000,                                                         # AI::FANN max. Anzahl Trainigs-Epochen
   AIIMPPATIENCE   => 300,                                                           # AI::FANN Training - Schwelle Anzahl Epochen ohne Verbesserung für Early Stopping
   AINNTRBLTO      => 86400,                                                         # Training neuronales Netz BlockingCall Timeout
@@ -252,7 +251,6 @@ use constant {
   DEFPOPERCENT    => 1.0,                                                           # Standard % aktuelle Leistung an nominaler Leistung gemäß Typenschild
   DEFHYST         => 0,                                                             # default Hysterese
   DRIFTHZN3TH     => 8,                                                             # Schwellenwert Stunden in DriftZone 3 - bei Erreichen/Überschreiten wird Rekalibrierung ausgeführt
-  DWDFCDAYSMIN    => 3,                                                             # Mindestwert Attr 'forecastDays' im DWD-Device
 
   EPIECMAXCYCLES  => 10,                                                            # Anzahl Einschaltzyklen für verbraucherspezifische Energiestück Ermittlung (EnergyPieces)
   EPIECMAXOPHRS   => 10,                                                            # max. Anzahl ununterbrochene Betriebsstunden für Verbraucher ohne Cycle Switch (EnergyPieces)
@@ -299,8 +297,9 @@ use constant {
   MAXPRODUCER     => 3,                                                             # maximale Anzahl der möglichen anderen Produzenten (Attribut)
   MAXINVERTER     => 5,                                                             # maximale Anzahl der möglichen Inverter
   MAXBEAMLEVEL    => 3,                                                             # maximale Anzahl der Balkengrafik Ebenen
-  MAXNEXTHOURS    => 95,                                                            # max. Anzahl Stunden der Wertebasis (Start mit 0 -> x h) z.B. in Nexthours
-  MAXNEXTDAYS     => 3,                                                             # max. Anzahl volle Tage in NextHours (Start mit 0 -> x d)
+  MAXNEXTHOURS    => 95,                                                            # ABSOLUTE Obergrenze Stundenindex in Nexthours (Start mit 0 -> 96h)
+  MAXNEXTDAYS     => 3,                                                             # ABSOLUTE Obergrenze Tagesindex in Nexthours (Start mit 0 -> 4d)
+  DEFFCHORIZON    => 3,                                                             # Default Vorhersagehorizont in Tagen (plantControl->forecastHorizon)
   MAXCONLIMIT     => 100000,                                                        # oberes Limit stündlicher Energieverbrauch des Hauses (Wh)
   MAXSOCDEF       => 95,                                                            # default Wert (%) auf den die Batterie maximal aufgeladen werden soll bzw. als aufgeladen gilt
   MULTICACHEMS    => 1000,                                                          # Multi_Cache max. Size
@@ -4284,13 +4283,13 @@ sub __solCast_ApiRequest {
   my $url = "https://api.solcast.com.au/rooftop_sites/".
             $roofid.
             "/forecasts?format=json".
-            "&hours=".(MAXNEXTHOURS + 1).                               # Forum: https://forum.fhem.de/index.php?msg=1371431 -> jetzt Vorhersagehorizont 96h
+            "&hours=".(maxNextHours ($name) + 1).                       # Vorhersagehorizont gemäß plantControl->forecastHorizon
             "&api_key=".
             $apikey;
 
   debugLog ($paref, "apiProcess|apiCall", qq{Request SolCast API for PV-String "$string": $url});
 
-  my $caller = (caller(0))[3];                                         # Rücksprungmarke
+  my $caller = (caller(0))[3];                                          # Rücksprungmarke
 
   my $param = {
       url        => $url,
@@ -5035,9 +5034,12 @@ sub __getDWDSolarData {
 
   debugLog ($paref, "apiCall", "DWD API - collect DWD Radiation data with start >$stime<- device: $raname =>");
 
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {                                                                           
       my ($fd, $fh) = calcDayHourMove (0, $num);                                                    # immer bei 0 = Taganfang starten
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $dt       = timestringsFromOffset ($name, $sts, $num * 3600);
       my $ddate    = $dt->{date};                                                                   # abzurufendes Datum
@@ -5509,7 +5511,7 @@ sub __VictronVRM_ApiRequestForecast {
 
   my $hash   = $defs{$name};
   my $tstart = timestringToTimestamp ($hash, "$date $chour:00:00");
-  my $tend   = $tstart + 259200;
+  my $tend   = $tstart + (maxNextHours ($name) + 1) * 3600;
 
   my $url = "https://vrmapi.victronenergy.com/v2/installations/$idsite/stats?type=forecast&interval=hours&start=$tstart&end=$tend";
 
@@ -6371,7 +6373,7 @@ sub ___createOpenMeteoURL {
       $url .= "&longitude=".$lon;
       $url .= "&hourly=temperature_2m,rain,weather_code,cloud_cover,is_day,global_tilted_irradiance,shortwave_radiation,wind_speed_10m";
       $url .= "&wind_speed_unit=ms";
-      $url .= "&forecast_hours=".(MAXNEXTHOURS + 1);
+      $url .= "&forecast_hours=".(maxNextHours ($name) + 1);
       $url .= "&forecast_days=2";
       $url .= "&tilt=".$tilt;
       $url .= "&azimuth=".$az;
@@ -6389,7 +6391,7 @@ sub ___createOpenMeteoURL {
       $url .= "&minutely_15=rain,global_tilted_irradiance,shortwave_radiation";
       $url .= "&daily=sunrise,sunset";
       $url .= "&wind_speed_unit=ms";
-      $url .= "&forecast_hours=72";
+      $url .= "&forecast_hours=".(maxNextHours ($name) + 1);
       $url .= "&forecast_days=2";
       $url .= "&tilt=".$tilt;
       $url .= "&azimuth=".$az;
@@ -9608,6 +9610,7 @@ sub _attrplantControl {                  ## no critic "not used"
       consForecastInPlanning    => { comp => '(0|1)',                                             act => 0 },
       cycleInterval             => { comp => '\d+',                                               act => 1 },
       feedinPowerLimit          => { comp => '\d+',                                               act => 0 },
+      forecastHorizon           => { comp => '[2-4]',                                             act => 0 },
       conEnergyHourLimit        => { comp => '\d+',                                               act => 0 },
       genPVdeviation            => { comp => '^(?:daily|continuously)(?::(?:default|reverse))?$', act => 1 },
       genPVforecastsToEvent     => { comp => '(adapt4(?:f)?Steps)',                               act => 0 },
@@ -13296,11 +13299,13 @@ sub _specialActivities {
 
   ## überhängende Daten in Nexthours löschen
   ############################################
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnd = maxNextDays ($name);
+
+  for my $num (0..MAXNEXTHOURS) {                                                   # bewusst ABSOLUTE Obergrenze
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
       my $nhtstr    = 'NextHour'.(sprintf "%02d", $num);
 
-      if ($fd > MAXNEXTDAYS && exists $data{$name}{nexthours}{$nhtstr}) {
+      if ($fd > $mnd && exists $data{$name}{nexthours}{$nhtstr}) {
          delete $data{$name}{nexthours}{$nhtstr};
          next;
       }
@@ -13741,9 +13746,12 @@ sub _collectAstronomyData {
   my $hash  = $defs{$name};
 
   # --- Sonnenposition berechnen
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $wantts = (timestringToTimestamp ($hash, $date.' '.$chour.':00:00')) + ($num * 3600);
       my $nhtstr = 'NextHour'.(sprintf "%02d", $num);
@@ -13989,9 +13997,12 @@ sub _transferWeatherValues {
 
   __mergeDataWeather ($paref);                                                              # Wetterdaten zusammenfügen
 
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $hod = sprintf "%02d", ($fh + 1);
 
@@ -14158,7 +14169,7 @@ sub __readDataWeather {
 
   for my $num (0..$end) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > maxNextDays ($name));
 
       my $wid       = ReadingsNum ($fcname, "fc${fd}_${fh}_ww",   undef);                      # Signifikantes Wetter zum Vorhersagezeitpunkt
       my $wwd       = ReadingsVal ($fcname, "fc${fd}_${fh}_wwd",     '');                      # Wetter Beschreibung
@@ -14695,10 +14706,13 @@ sub _transferAPIRadiationValues {
       $invcapsum += InverterVal ($name, $in, 'invertercap', 0);                                             # Limit Leistungssumme aller Inverters
   }
 
-  for my $num (0..MAXNEXTHOURS) {
-      my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
 
+  for my $num (0..$mnh) {
+      my ($fd, $fh) = calcDayHourMove ($chour, $num);
+      last if($fd > $mnd);
+      
       my $wantts = (timestringToTimestamp ($hash, $date.' '.$chour.':00:00')) + ($num * 3600);
       my $wantdt = (timestampToTimestring ($name, $wantts, $lang))[1];
       my $nhtstr = 'NextHour'.(sprintf "%02d", $num);
@@ -15815,9 +15829,12 @@ sub _transferHolidayValues {
 
   my $hash  = $defs{$name};
 
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $nhtstr  = 'NextHour'.(sprintf "%02d", $num);
       my $sttime  = NexthoursVal ($name, $nhtstr, 'starttime', undef);
@@ -16385,9 +16402,12 @@ sub _batChargeMgmt {
 
   ## Äußere STUNDENSCHLEIFE
   ##########################
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $nhr   = sprintf "%02d", $num;
       my $hod   = NexthoursVal ($name, 'NextHour'.$nhr, 'hourofday', undef);
@@ -17393,10 +17413,13 @@ sub _createSummaries {
 
   # --- Werte aus NextHours
   ###########################
-  for my $h (0..MAXNEXTHOURS) {
-      my ($fd, $fh) = calcDayHourMove ($chour, $h);
-      last if($fd > MAXNEXTDAYS);
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
 
+  for my $h (0..$mnh) {
+      my ($fd, $fh) = calcDayHourMove ($chour, $h);
+      last if($fd > $mnd);
+      
       my $idx   = sprintf "%02d", $h;                                                                   # Start bei Nexthour00
       my $slot  = $data{$name}{nexthours}{'NextHour'.$idx} // {};
 
@@ -20748,9 +20771,12 @@ sub _corrPVforecast4ZeroFeedIn {
 
   # Stundenschleife über NextHours (analog zu _batChargeMgmt)
   # ----------------------------------------------------------------
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $nhr = sprintf "%02d", $num;
       my $hod = NexthoursVal ($name, 'NextHour'.$nhr, 'hourofday', undef);
@@ -26737,7 +26763,7 @@ sub checkdwdattr {
 
   for my $am (@$amref) {
       next if(grep /^$am$/, @fcprop);
-      if ($am eq 'FF') {push @ashould, $am;}                # fehlende Windgeschwindigkeit nur als Warnung
+      if ($am eq 'FF') {push @ashould, $am;}                    # fehlende Windgeschwindigkeit nur als Warnung
       else             {push @aneeded, $am;}
   }
 
@@ -26754,8 +26780,11 @@ sub checkdwdattr {
       $err .= qq{ERROR - device "$dwddev" -> attribute "forecastResolution" must be set to "1"};
   }
 
-  if ($fcd < DWDFCDAYSMIN) {
-      $warn = qq{WARNING - device "$dwddev" -> attribute "forecastDays" is not set to the minimum value of: }.DWDFCDAYSMIN;
+  my $fcdmin = maxNextDays ($name);                             # forecastDays muss mindestens Horizont - 1 sein
+
+  if ($fcd < $fcdmin) {
+      $warn = qq{WARNING - device "$dwddev" -> attribute "forecastDays" is not set to the minimum value of: $fcdmin }.
+              qq{(required for plantControl->forecastHorizon=}.forecastHorizon ($name).qq{)};
   }
 
   Log3 ($name, 2, "$name - $warn") if($warn && askLogtime ($name, $warn));
@@ -29102,9 +29131,12 @@ sub aiFannConInfer {
 
   # Rohdaten in Reihenfolge extrahieren und vorbereiten
   #######################################################
-  for my $num (0..MAXNEXTHOURS) {
+  my $mnh = maxNextHours ($name);
+  my $mnd = maxNextDays  ($name);
+
+  for my $num (0..$mnh) {
       my ($fd, $fh) = calcDayHourMove ($chour, $num);
-      last if($fd > MAXNEXTDAYS);
+      last if($fd > $mnd);
 
       my $nhstr = 'NextHour'.(sprintf "%02d", $num);
 
@@ -29432,7 +29464,7 @@ sub aiFannConInfer {
       ####################################
       my $hist_ref    = _aiFannGetHistoricalReference ($name, $fanntyp, $hod, $t);
       my $blend_alpha = $hist_ref > 0
-                        ? min (0.8, $num / MAXNEXTHOURS)          	                    	# maximal 80% historisch
+                        ? min (0.8, $num / $mnh)          	                    	        # maximal 80% historisch
                       : 0;                                                                  # kein Blending ohne Referenz
 
       my $forward_val = (1 - $blend_alpha) * $prediction
@@ -39324,6 +39356,24 @@ sub userExit {
 return $result;
 }
 
+################################################################
+#   Vorhersagehorizont des Users (plantControl->forecastHorizon)
+#   in Tagen, Werte außerhalb 2..MAXNEXTDAYS+1 -> Default
+################################################################
+sub forecastHorizon {
+  my $name = shift;
+
+  my $fch = CurrentVal ($name, 'forecastHorizon', DEFFCHORIZON);
+
+return ($fch =~ /^\d+$/xs && $fch >= 2 && $fch <= MAXNEXTDAYS + 1) ? $fch : DEFFCHORIZON;
+}
+
+# höchster Tagesindex ($fd) im aktuellen Horizont: 2 -> 1, 3 -> 2, 4 -> 3
+sub maxNextDays  { return forecastHorizon ($_[0]) - 1; }
+
+# höchster Stundenindex ($num) im aktuellen Horizont: 2 -> 47, 3 -> 71, 4 -> 95
+sub maxNextHours { return forecastHorizon ($_[0]) * 24 - 1; }
+
 ###############################################################################
 #    Wert des pvhist-Hash zurückliefern
 #    Usage:
@@ -43312,6 +43362,14 @@ to ensure that the system configuration is correct.
             <tr><td>                                  </td><td>within the battery charge management to avoid system curtailment.                                                                                                        </td></tr>
             <tr><td>                                  </td><td>Value: <b>Integer</b>, default: unlimited                                                                                                                                </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                         </td></tr>
+            <tr><td> <b>forecastHorizon</b>           </td><td>Defines the forecast horizon of PV generation and consumption in days.                                                                                                   </td></tr>
+            <tr><td>                                  </td><td>The horizon begins at the current hour and ends at the end of the last day.                                                                                              </td></tr>
+            <tr><td>                                  </td><td>2 = today and tomorrow (48 h), 3 = until the day after tomorrow (72 h), 4 = until day +3 (96 h).                                                                         </td></tr>
+            <tr><td>                                  </td><td>If a DWD device is used as weather source, its attribute <b>forecastDays</b> must be at least                                                                            </td></tr>
+            <tr><td>                                  </td><td>forecastHorizon - 1. Whether the full horizon is available also depends on the data source                                                                               </td></tr>
+            <tr><td>                                  </td><td>(e.g. DWD ICON-D2 provides about 48 h, ForecastSolar depends on the plan).                                                                                               </td></tr>
+            <tr><td>                                  </td><td>Value: <b>2 | 3 | 4</b>, default: 3                                                                                                                                      </td></tr>
+            <tr><td>                                  </td><td>                                                                                                                                                                         </td></tr>
             <tr><td> <b>genPVdeviation</b>            </td><td>Defines the method for calculating the deviation between forecast and actual PV generation.                                                                              </td></tr>
             <tr><td>                                  </td><td>The reading <b>Today_PVdeviation</b> is created depending on this setting.                                                                                               </td></tr>
             <tr><td>                                  </td><td>The optional addition ':reverse' specifies that PV generation > forecast is evaluated as a positive value instead of a negative value (change of perspective).           </td></tr>
@@ -46517,6 +46575,14 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
             <tr><td>                                  </td><td>Diese Einstellung gilt ebenfalls für die Anzeige Perspektive der Verbrauchsabweichung.                                                                               </td></tr>
             <tr><td>                                  </td><td><b>daily[:reverse]</b>        - Berechnung und Erstellung von Today_PVdeviation erfolgt nach Sonnenuntergang (default)                                               </td></tr>
             <tr><td>                                  </td><td><b>continuously[:reverse]</b> - Berechnung und Erstellung von Today_PVdeviation erfolgt fortlaufend                                                                  </td></tr>
+            <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
+            <tr><td> <b>forecastHorizon</b>           </td><td>Legt den Vorhersagehorizont für PV-Erzeugung und Verbrauch in Tagen fest.                                                                                            </td></tr>
+            <tr><td>                                  </td><td>Der Horizont beginnt mit der aktuellen Stunde und endet am Ende des letzten Tages.                                                                                   </td></tr>
+            <tr><td>                                  </td><td>2 = heute und morgen (48 h), 3 = bis übermorgen (72 h), 4 = bis Tag +3 (96 h).                                                                                       </td></tr>
+            <tr><td>                                  </td><td>Wird ein DWD-Device als Wetterquelle verwendet, muss dessen Attribut <b>forecastDays</b> mindestens                                                                  </td></tr>
+            <tr><td>                                  </td><td>forecastHorizon - 1 betragen. Ob der volle Horizont verfügbar ist, hängt auch von der Datenquelle ab                                                                 </td></tr>
+            <tr><td>                                  </td><td>(z. B. liefert DWD ICON-D2 ca. 48 h, ForecastSolar abhängig vom Tarif).                                                                                              </td></tr>
+            <tr><td>                                  </td><td>Wert: <b>2 | 3 | 4</b>, default: 3                                                                                                                                   </td></tr>
             <tr><td>                                  </td><td>                                                                                                                                                                     </td></tr>
             <tr><td> <b>genPVforecastsToEvent</b>     </td><td>Das Modul erzeugt täglich 'AllPVforecastsToEvent'-Events zur Visualisierung der PV Prognose.                                                                         </td></tr>
             <tr><td>                                  </td><td>Nähere Erläuterungen dazu sind im <a href='https://wiki.fhem.de/wiki/SolarForecast_-_Solare_Prognose_(PV_Erzeugung)_und_Verbrauchersteuerung#Visualisierung_solare_Vorhersage_und_reale_Erzeugung' target='_blank'>Wiki</a> beschrieben. </td></tr>
