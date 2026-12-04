@@ -2,7 +2,7 @@
 #
 #  73_EventCollector.pm
 #
-#  $Id: 73_EventCollector.pm 0401 2026-12-04 00:00:00Z schwatter $
+#  $Id: 73_EventCollector.pm 0402 2026-12-04 00:00:00Z schwatter $
 #
 #  Collects numeric events of any devices and shows them in FHEMWEB as an
 #  ECharts mini card (live sparkline) or full diagram.
@@ -54,7 +54,7 @@ use Time::Local qw(timelocal timegm);
 
 use vars qw($FW_ME %data);
 
-my $EventCollector_Version = '4.01';
+my $EventCollector_Version = '4.02';
 my $EventCollector_Echarts = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
 my $EventCollector_Num     = qr/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/;
 my $EventCollector_LineRe  = qr/^(\d{4})-(\d\d)-(\d\d)_(\d\d):(\d\d):(\d\d)\s+(\S+)\s+([^:\s]+):\s*($EventCollector_Num)/;
@@ -164,7 +164,7 @@ sub EventCollector_On($$) {
 sub EventCollector_AttrListFor($) {
     my ($mode) = @_;
     my $common = "disable:0,1 watchList:textField-long storageMode:fast,log logDir interval graphWidth graphHeight "
-               . "seriesColors:textField-long positiveNegativeColors hideSeries deviceLabels echartsUrl ecDebug:on,off ";
+               . "seriesColors:textField-long positiveNegativeColors hideSeries deviceLabels seriesLabel:auto,reading,device,full echartsUrl ecDebug:on,off ";
     my $card   = "cardStyle:gradient,line,neon,dark,pastel,sunset,ocean,mono,glass,bars cardLayout:stacked,side "
                . "cardBackground:on,off cardTitle cardReadings:textField-long cardHours cardMaxPoints "
                . "cardBufferSaveInterval cardShowExtremes:on,off ";
@@ -1201,6 +1201,9 @@ sub EventCollector_Attr($$$$) {
     elsif ($attr =~ /^(ecDebug|cardShowExtremes|cardBackground|chartMinMaxBand)$/ && $cmd eq "set") {
         return "$attr: on oder off erwartet" if ($val !~ /^(on|off|0|1)$/);
     }
+    elsif ($attr eq "seriesLabel" && $cmd eq "set") {
+        return "$attr: auto, reading, device oder full erwartet" if ($val !~ /^(auto|reading|device|full)$/);
+    }
     elsif ($attr eq "chartShowHeaderValues" && $cmd eq "set") {
         return "$attr: top, left, right oder off erwartet" if ($val !~ /^(top|left|right|off|0|1)$/);
     }
@@ -1299,6 +1302,7 @@ sub EventCollector_BuildHTML($$) {
         showHeader     => EventCollector_HeaderMode(AttrVal($name, "chartShowHeaderValues", "top")),
         showBand       => EventCollector_On($name, "chartMinMaxBand"),
         deviceLabels   => AttrVal($name, "deviceLabels", ""),
+        seriesLabel    => AttrVal($name, "seriesLabel", "auto"),
         defaultView    => AttrVal($name, "chartDefaultView", "raw"),
         chartHours     => 0 + AttrVal($name, "chartHours", 24),
         lineMode       => AttrVal($name, "chartLineMode", "step"),
@@ -1469,6 +1473,13 @@ sub EventCollector_BuildHTML($$) {
     <li><b>deviceLabels</b> &lt;key&gt;=&lt;label&gt;, ...<br>
       Display names, separated by comma or semicolon. Key can be <code>device:reading</code>, the series key or a device name.<br>
       Example: <code>attr ec deviceLabels Meter:power=Now, OpenDTU=Solar</code></li>
+    <a id="EventCollector-attr-seriesLabel"></a>
+    <li><b>seriesLabel</b> auto|reading|device|full<br>
+      How series are named in legend, header and tooltip (default <code>auto</code>).<br>
+      <code>auto</code>: device name, plus reading when a device has several series &middot;
+      <code>reading</code>: reading name only (device is added only if two devices have the same reading) &middot;
+      <code>device</code>: device name only &middot; <code>full</code>: always device &middot; reading.<br>
+      Entries in <code>deviceLabels</code> always take precedence.</li>
     <a id="EventCollector-attr-echartsUrl"></a>
     <li><b>echartsUrl</b> &lt;URL&gt;<br>
       Source of the ECharts library. Default: jsDelivr CDN. For FHEM without internet copy <code>echarts.min.js</code> to <code>www/pgm2</code>
@@ -1712,6 +1723,13 @@ sub EventCollector_BuildHTML($$) {
     <li><b>deviceLabels</b> &lt;Schl&uuml;ssel&gt;=&lt;Beschriftung&gt;, ...<br>
       Anzeigenamen, getrennt durch Komma oder Semikolon. Schl&uuml;ssel kann <code>Device:Reading</code>, der Serienschl&uuml;ssel oder ein Device-Name sein.<br>
       Beispiel: <code>attr ec deviceLabels Zaehler:power=Jetzt, OpenDTU=Solar</code></li>
+    <a id="EventCollector-attr-seriesLabel"></a>
+    <li><b>seriesLabel</b> auto|reading|device|full<br>
+      Benennung der Serien in Legende, Kopfzeile und Tooltip (Standard <code>auto</code>).<br>
+      <code>auto</code>: Ger&auml;tename, bei mehreren Serien eines Ger&auml;ts plus Reading &middot;
+      <code>reading</code>: nur der Readingname (Ger&auml;t wird nur erg&auml;nzt, wenn zwei Ger&auml;te dasselbe Reading haben) &middot;
+      <code>device</code>: nur der Ger&auml;tename &middot; <code>full</code>: immer Ger&auml;t &middot; Reading.<br>
+      Eintr&auml;ge in <code>deviceLabels</code> haben immer Vorrang.</li>
     <a id="EventCollector-attr-echartsUrl"></a>
     <li><b>echartsUrl</b> &lt;URL&gt;<br>
       Quelle der ECharts-Bibliothek. Standard: jsDelivr-CDN. F&uuml;r FHEM ohne Internet <code>echarts.min.js</code> nach <code>www/pgm2</code> kopieren

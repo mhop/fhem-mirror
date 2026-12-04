@@ -2,7 +2,7 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0401 2026-12-04 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0402 2026-12-04 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
  *   fast-Modus : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.01';
+  var VERSION = '4.02';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -179,13 +179,22 @@
     return map;
   }
 
-  function buildNames(series, labelStr) {
-    var labels = parseLabels(labelStr), cnt = {}, used = {}, names = {};
-    series.forEach(function (s) { cnt[s.dev] = (cnt[s.dev] || 0) + 1; });
+  // mode: auto | reading | device | full (Attribut seriesLabel)
+  function buildNames(series, labelStr, mode) {
+    var labels = parseLabels(labelStr), cnt = {}, rcnt = {}, used = {}, names = {};
+    mode = mode || 'auto';
+    series.forEach(function (s) {
+      cnt[s.dev] = (cnt[s.dev] || 0) + 1;
+      rcnt[s.reading] = (rcnt[s.reading] || 0) + 1;
+    });
     series.forEach(function (s) {
       var own = labels[s.key] || labels[s.dev + ':' + s.reading];
-      var n = own || labels[s.dev] || s.dev;
-      if (!own && cnt[s.dev] > 1) n += ' · ' + s.reading;
+      var dev = labels[s.dev] || s.dev, n;
+      if (own) n = own;
+      else if (mode === 'reading') n = rcnt[s.reading] > 1 ? dev + ' · ' + s.reading : s.reading;
+      else if (mode === 'device') n = dev;
+      else if (mode === 'full') n = dev + ' · ' + s.reading;
+      else n = cnt[s.dev] > 1 ? dev + ' · ' + s.reading : dev;
       var base = n, i = 2;
       while (used[n]) n = base + ' (' + (i++) + ')';
       used[n] = true;
@@ -373,7 +382,7 @@
     var maxLen = cfg.maxLen || 60;
     var hidden = hiddenSet(cfg.hideSeries);
     var series = (cfg.series || []).filter(function (s) { return !hidden[s.key] && !hidden[s.dev]; });
-    var names = buildNames(series, cfg.deviceLabels);
+    var names = buildNames(series, cfg.deviceLabels, cfg.seriesLabel);
     var ownLabels = parseLabels(cfg.deviceLabels);
     var info = (cfg.info || []).map(function (x) { return { label: x.label, unit: x.unit || '', value: x.value }; });
     var buf = {}, muted = {};
@@ -658,7 +667,7 @@
     var pal = PALETTES[st.pal];
     var hidden = hiddenSet(cfg.hideSeries);
     var allSeries = cfg.series || [];
-    var names = buildNames(allSeries, cfg.deviceLabels);
+    var names = buildNames(allSeries, cfg.deviceLabels, cfg.seriesLabel);
     var meta = {};
     applyColors(allSeries, pal, cfg.seriesColors);
     allSeries.forEach(function (s) { meta[s.key] = s; });
@@ -984,8 +993,10 @@
         animation: freshLoad,
         color: allSeries.map(function (s) { return s.color; }),
         tooltip: tooltipBase(),
-        legend: { show: srs.length > 1, bottom: 0, data: legendNames, selected: legendSel, icon: 'roundRect',
-                  itemWidth: 12, itemHeight: 8, textStyle: { color: tc, fontSize: 11 } },
+        // scroll: Legende bleibt einzeilig (blättert bei Platzmangel) und überdeckt die Zeitachse nicht
+        legend: { show: srs.length > 1, type: 'scroll', bottom: 0, left: 6, right: 6, data: legendNames, selected: legendSel, icon: 'roundRect',
+                  itemWidth: 12, itemHeight: 8, itemGap: 14, textStyle: { color: tc, fontSize: 11 },
+                  pageIconColor: tc, pageIconInactiveColor: alpha(tc, 0.3), pageIconSize: 10, pageTextStyle: { color: tc, fontSize: 10 } },
         // containLabel berücksichtigt den Versatz (offset) zusätzlicher Achsen nicht -> Platz selbst reservieren
         grid: { left: 6, right: Math.min(units.length, MAX_AX) > 2 ? (Math.min(units.length, MAX_AX) - 2) * AX_GAP + 6 : (units.length > 1 ? 6 : 14),
                 top: units.some(function (u) { return u; }) ? 30 : 16,
