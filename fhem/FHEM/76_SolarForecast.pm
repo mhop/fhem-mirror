@@ -23131,9 +23131,9 @@ sub _graphicHeader {
 
       my $version = $hash->{HELPER}{VERSION} // '-';
       
-      my $fchd   = forecastHorizon ($name);                                                         # Horizont in Tagen
-      my $fchtxt = $hqtxt{fchor}{$lang}.':&nbsp;'.($fchd * 24).'&nbsp;h';
-	  my $fchttl = sprintf $hqtxt{fchort}{$lang}, $fchd * 24, $fchd - 1, $fchd;
+      my $fchd   = forecastHorizon ($name);                                                         # Horizont in Tagen      
+      my $fchtxt = encodeFhem  ($hqtxt{fchor}{$lang}).':&nbsp;'.($fchd * 24).'&nbsp;h';
+      my $fchttl = sprintf (encodeFhem ($hqtxt{fchort}{$lang}), $fchd * 24, $fchd - 1, $fchd);
 
       # --- erste Headerzeile
       $header  .= qq{<tr>};
