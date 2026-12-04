@@ -661,6 +661,7 @@ lib/FHEM/Utility/CTZ.pm          DS_Starter       Sonstiges
 contrib/sacha_gloor/*        rudolfkoenig/orphan  Sonstiges
 contrib/39_VALVES.pm         Beta-User            Heizungssteuerung/Raumklima https://forum.fhem.de/index.php/topic,131849.0.html
 contrib/70_ONKYO_AVR_PULL.pm rudolfkoenig/orphan  (deprecated)
+contrib/73_EventCollector.pm schwatter            Frontends / Datensammlung und Visualisierung
 contrib/DS_Starter/*         DS_Starter           Sonstiges
 contrib/98_EDIPLUG.pm        Wzut                 Sonstige Systeme
 contrib/98_exportdevice.pm   rudolfkoenig/orphan  (deprecated)
@@ -680,6 +681,7 @@ contrib/deprecated/20_FRM_LCD.pm ntruchsess       (deprecated)
 contrib/deprecated/70_Pushalot.pm Talkabout       (deprecated)
 contrib/deprecated/95_PachLog.pm  rudolfkoenig/orphan (deprecated)
 contrib/DoorPi/70_DoorPi.pm  pahenning            Automatisierung
+contrib/fhem_eventcollector.js    schwatter       Frontends / Datensammlung und Visualisierung
 contrib/fhemweb_gauge.js          schwatter       Frontends
 contrib/fhemweb_iconAnimated.js   schwatter       Frontends
 contrib/fhemweb_minichart.js      schwatter       Frontends

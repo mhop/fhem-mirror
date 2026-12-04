@@ -1,0 +1,1832 @@
+##############################################################################
+#
+#  73_EventCollector.pm
+#
+#  $Id: 73_EventCollector.pm 0401 2026-12-04 00:00:00Z schwatter $
+#
+#  Collects numeric events of any devices and shows them in FHEMWEB as an
+#  ECharts mini card (live sparkline) or full diagram.
+#  Requires www/pgm2/fhem_eventcollector.js.
+#
+#     This file is part of fhem.
+#
+#     Fhem is free software: you can redistribute it and/or modify
+#     it under the terms of the GNU General Public License as published by
+#     the Free Software Foundation, either version 2 of the License, or
+#     (at your option) any later version.
+#
+#     Fhem is distributed in the hope that it will be useful,
+#     but WITHOUT ANY WARRANTY; without even the implied warranty of
+#     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#     GNU General Public License for more details.
+#
+#     You should have received a copy of the GNU General Public License
+#     along with fhem.  If not, see <http://www.gnu.org/licenses/>.
+#
+#  (c) 2026 by schwatter
+#
+##############################################################################
+#
+# Architektur:
+#  storageMode fast : Mini-Card (Live-Sparkline). Daten im RAM,
+#                     Sicherung als JSON-Bufferfile (keine Readings).
+#  storageMode log  : Vollständiges Diagramm: Verlauf / Stunden / Tage /
+#                     Monate / Jahre. Daten in Monats-Logfiles, Auswertungen
+#                     in Monats-Statistikdateien.
+#  Live-Werte gehen als Event "tick_<key>: <ts>|<wert>" per Longpoll an
+#  fhem_eventcollector.js, das Diagramm wird dort fortgeschrieben.
+#
+#  watchList:  <device>:<reading>[:<einheit>[:<aggregation>]] ...
+#     aggregation = mean (Standard, zeitgewichtet) | min | max | last
+#                   | sum (Summe der Werte) | delta (Zählerstand -> Verbrauch)
+#     Beispiel:  WZ_Thermo:temperature:°C  Strom:energy:kWh:delta  Tuer:state::last
+##############################################################################
+package main;
+
+use strict;
+use warnings;
+no warnings 'redefine';      # reload lädt die Datei neu -> sonst eine Warnung je Funktion
+use utf8;                        # Texte in diesem Modul sind echte Zeichen
+use Encode qw(encode_utf8 decode_utf8);
+use JSON;
+use POSIX qw(strftime);
+use Time::Local qw(timelocal timegm);
+
+use vars qw($FW_ME %data);
+
+my $EventCollector_Version = '4.01';
+my $EventCollector_Echarts = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
+my $EventCollector_Num     = qr/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/;
+my $EventCollector_LineRe  = qr/^(\d{4})-(\d\d)-(\d\d)_(\d\d):(\d\d):(\d\d)\s+(\S+)\s+([^:\s]+):\s*($EventCollector_Num)/;
+my %EventCollector_Bool    = (on => 1, off => 0, open => 1, closed => 0, true => 1, false => 0,
+                              present => 1, absent => 0, yes => 1, no => 0);
+my %EventCollector_Aggs    = map { $_ => 1 } qw(mean min max last sum delta);
+my %EventCollector_Periods = map { $_ => 1 } qw(raw hour day month year);
+my $EventCollector_TzMod;
+
+# Bucket-Layout (Stunden- und Tages-Buckets):
+#   [0] wsum  Summe Wert*Sekunden (zeitgewichtet, Wert gilt bis zum nächsten Event)
+#   [1] wdur  Sekunden mit bekanntem Wert
+#   [2] min   [3] max
+#   [4] inc   Zählerzuwachs (delta, Reset: Wert < vorher = neuer Zyklus)
+#   [5] sum   Summe der Event-Werte   [6] cnt  Anzahl Events
+#   [7] last  letzter gültiger Wert   [8] Zeitstempel des letzten Werts (nur beim Mergen)
+
+##############################################################################
+# Initialisierung
+##############################################################################
+sub EventCollector_Initialize($) {
+    my ($hash) = @_;
+
+    $hash->{DefFn}        = "EventCollector_Define";
+    $hash->{UndefFn}      = "EventCollector_Undef";
+    $hash->{RenameFn}     = "EventCollector_Rename";
+    $hash->{ShutdownFn}   = "EventCollector_Shutdown";
+    $hash->{NotifyFn}     = "EventCollector_Notify";
+    $hash->{AttrFn}       = "EventCollector_Attr";
+    $hash->{SetFn}        = "EventCollector_Set";
+    $hash->{GetFn}        = "EventCollector_Get";
+    $hash->{FW_detailFn}  = "EventCollector_FW_detailFn";
+    $hash->{FW_summaryFn} = "EventCollector_FW_summaryFn";
+    $hash->{AttrList}     = EventCollector_AttrListFor('all');   # beim Start alles zulassen (fhem.cfg)
+
+    EventCollector_RegisterScript();
+    InternalTimer(gettimeofday() + 1, "EventCollector_MigrateAll", "EventCollector", 0);
+    return;
+}
+
+# Alte Attributnamen (bis v4.00) -> neue Namen; undef = entfällt
+my %EventCollector_Renamed = (
+    maxArrayLength     => 'cardMaxPoints',
+    bufferSaveInterval => 'cardBufferSaveInterval',
+    showExtremes       => 'cardShowExtremes',
+    defaultView        => 'chartDefaultView',
+    lineMode           => 'chartLineMode',
+    gridLines          => 'chartGridLines',
+    showHeaderValues   => 'chartShowHeaderValues',
+    showMinMaxBand     => 'chartMinMaxBand',
+    cardIcon           => undef,
+    showSidePanel      => undef,
+);
+
+# Alte chartStyle-Werte (bis v4.00) -> gemeinsame Stilnamen
+my %EventCollector_StyleRenamed = ('modern-area' => 'gradient', 'clean-line' => 'line', 'dark-neon' => 'neon',
+                                   'soft-pastel' => 'pastel', 'soft-pastel-clean' => 'pastel');
+
+# Attribute mit on/off und ihr Standardwert
+my %EventCollector_OnOffAttrs = (ecDebug => 'off', cardShowExtremes => 'off', cardBackground => 'off', chartMinMaxBand => 'on',
+                                 chartShowHeaderValues => 'top');
+
+sub EventCollector_MigrateAll($) {
+    foreach my $d (sort keys %defs) {
+        next unless (($defs{$d}{TYPE} // '') eq 'EventCollector');
+        $attr{$d} ||= {};
+        my $cs = $attr{$d}{chartStyle};
+        if (defined $cs && $EventCollector_StyleRenamed{$cs}) {
+            $attr{$d}{chartStyle} = $EventCollector_StyleRenamed{$cs};
+            Log3 $d, 2, EventCollector_Out("EventCollector $d: chartStyle $cs -> $attr{$d}{chartStyle} (bitte 'save' ausführen)");
+        }
+        foreach my $old (sort keys %EventCollector_Renamed) {
+            next unless (defined $attr{$d}{$old});
+            my $new = $EventCollector_Renamed{$old};
+            my $val = $attr{$d}{$old};
+            if ($new) {
+                $attr{$d}{$new} //= $val;
+                Log3 $d, 2, EventCollector_Out("EventCollector $d: Attribut $old -> $new umbenannt (bitte 'save' ausführen)");
+            } else {
+                Log3 $d, 2, EventCollector_Out("EventCollector $d: Attribut $old entfällt (bitte 'save' ausführen)");
+            }
+            delete $attr{$d}{$old};
+        }
+        foreach my $a (sort keys %EventCollector_OnOffAttrs) {      # 0/1 (bis v4.00) -> on/off bzw. top/off
+            my $v = $attr{$d}{$a};
+            next unless (defined $v && $v =~ /^[01]$/);
+            my $nv = $a eq 'chartShowHeaderValues' ? ($v ? 'top' : 'off') : ($v ? 'on' : 'off');
+            $attr{$d}{$a} = $nv;
+            Log3 $d, 2, EventCollector_Out("EventCollector $d: $a $v -> $nv (bitte 'save' ausführen)");
+        }
+        EventCollector_SetAttrList($defs{$d});
+        # nach reload: NOTIFYDEV neu setzen (ältere Versionen hatten dort "global")
+        EventCollector_UpdateNotifyDev($defs{$d}) if ($init_done && $defs{$d}{helper}{series});
+    }
+}
+
+# on/off-Attribute: liefert 1/0, akzeptiert auch alte Werte 1/0
+sub EventCollector_On($$) {
+    my ($name, $attr) = @_;
+    my $v = lc AttrVal($name, $attr, $EventCollector_OnOffAttrs{$attr});
+    return ($v eq 'on' || $v eq '1') ? 1 : 0;
+}
+
+##############################################################################
+# Attributlisten: je nach storageMode nur die passenden Attribute anbieten
+##############################################################################
+sub EventCollector_AttrListFor($) {
+    my ($mode) = @_;
+    my $common = "disable:0,1 watchList:textField-long storageMode:fast,log logDir interval graphWidth graphHeight "
+               . "seriesColors:textField-long positiveNegativeColors hideSeries deviceLabels echartsUrl ecDebug:on,off ";
+    my $card   = "cardStyle:gradient,line,neon,dark,pastel,sunset,ocean,mono,glass,bars cardLayout:stacked,side "
+               . "cardBackground:on,off cardTitle cardReadings:textField-long cardHours cardMaxPoints "
+               . "cardBufferSaveInterval cardShowExtremes:on,off ";
+    my $chart  = "chartStyle:gradient,line,neon,dark,pastel,sunset,ocean,mono,glass chartDefaultView:raw,hour,day,month,year chartHours "
+               . "chartType:auto,line,bar,stacked chartLineMode:step,line,smooth chartGridLines:none,x,y,both "
+               . "chartShowHeaderValues:top,left,right,off chartMinMaxBand:on,off chartRawKeepMonths chartRawArchive:gzip,delete ";
+    my $list = $common . ($mode eq 'fast' ? $card : $mode eq 'log' ? $chart : $card . $chart);
+    return $list . ($readingFnAttributes // "");
+}
+
+# Geräteeigene Liste setzen. Erst nach dem Start: FHEM lehnt unbekannte Attribute
+# auch beim Einlesen der fhem.cfg ab, und dort stehen card*/chart* vor storageMode.
+sub EventCollector_SetAttrList($;$) {
+    my ($hash, $mode) = @_;
+    my $name = $hash->{NAME};
+    if (!$init_done) { delete $hash->{'.AttrList'}; return; }
+    $mode //= EventCollector_Mode($name);
+    my $list = EventCollector_AttrListFor($mode);
+    if (defined &setDevAttrList) { setDevAttrList($name, $list); }
+    else                         { $hash->{'.AttrList'} = $list; }
+}
+
+sub EventCollector_JsFile() {
+    return AttrVal('global', 'modpath', '.') . '/www/pgm2/fhem_eventcollector.js';
+}
+
+sub EventCollector_JsParam() {
+    my $mtime = (stat(EventCollector_JsFile()))[9] // 0;
+    return "$EventCollector_Version-$mtime";
+}
+
+sub EventCollector_RegisterScript() {
+    $data{FWEXT}{'/EventCollector'}{SCRIPT} = 'fhem_eventcollector.js?v=' . EventCollector_JsParam();
+}
+
+sub EventCollector_Define($$) {
+    my ($hash, $def) = @_;
+    my @a = split(/\s+/, $def);
+    return "wrong syntax: define <name> EventCollector [card|chart]"
+        if (@a > 3 || (@a == 3 && $a[2] !~ /^(card|chart)$/));
+    # card/chart beim Anlegen -> storageMode setzen; das Argument bleibt nicht im DEF stehen
+    if (@a == 3) {
+        $hash->{helper}{initMode} = $a[2] eq 'chart' ? 'log' : 'fast';
+        $hash->{DEF} = "";
+    }
+
+    $hash->{VERSION}   = $EventCollector_Version;
+    $hash->{NOTIFYDEV} = $hash->{NAME};     # vorläufig: keine fremden Events, bis die watchList steht
+    $hash->{helper}{buffer} ||= {};
+    $hash->{helper}{last}   ||= {};
+    $hash->{helper}{stats}    = {};
+
+    EventCollector_CleanOldReadings($hash);
+    readingsSingleUpdate($hash, "state", "defined", 0);
+
+    RemoveInternalTimer($hash, "EventCollector_Timer");
+    InternalTimer(gettimeofday() + 10, "EventCollector_Timer", $hash, 0);
+
+    if ($init_done) {   # define zur Laufzeit / modify
+        EventCollector_Startup($hash);
+    } else {            # FHEM-Start / rereadcfg: Timer läuft erst, wenn die fhem.cfg komplett eingelesen ist
+        RemoveInternalTimer($hash, "EventCollector_Startup");
+        InternalTimer(gettimeofday(), "EventCollector_Startup", $hash, 0);
+    }
+    return undef;
+}
+
+# Nach dem Start (oder bei define zur Laufzeit): watchList, Puffer, Logfile, Attributliste
+sub EventCollector_Startup($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    RemoveInternalTimer($hash, "EventCollector_Startup");
+    if (my $m = delete $hash->{helper}{initMode}) {      # define ... card|chart
+        CommandAttr(undef, "$name storageMode $m") unless (defined $attr{$name}{storageMode});
+    }
+    EventCollector_ApplyWatchList($hash, AttrVal($name, "watchList", ""));
+    EventCollector_ApplyCardReadings($hash, AttrVal($name, "cardReadings", ""));
+    EventCollector_LoadBuffer($hash);
+    EventCollector_UpdateLogfileReading($hash);
+    EventCollector_SetAttrList($hash);
+}
+
+sub EventCollector_Undef($$) {
+    my ($hash, $arg) = @_;
+    RemoveInternalTimer($hash);
+    EventCollector_SaveBuffer($hash);
+    my $others = grep { $_ ne $hash->{NAME} && ($defs{$_}{TYPE} // '') eq 'EventCollector' } keys %defs;
+    delete $data{FWEXT}{'/EventCollector'} unless $others;
+    return undef;
+}
+
+# delete löscht absichtlich keine Dateien (wie FileLog). Dateien nur über "set <name> deleteLog all".
+
+# rename: eigene Dateien (Monatslogs, .gz, Statistik, Buffer) auf den neuen Namen umbenennen
+sub EventCollector_Rename($$) {
+    my ($new, $old) = @_;
+    my $hash = $defs{$new} or return undef;
+    my $dir  = EventCollector_GetLogDir($hash);
+    my ($n, @err) = (0);
+    foreach my $f (glob("$dir/$old-*")) {
+        next unless ($f =~ /^\Q$dir\E\/\Q$old\E-(\d{4}-\d\d\.(?:log|log\.gz|stats\.json)|buffer\.json)$/);
+        my $t = "$dir/$new-$1";
+        if (-e $t)              { push @err, "$t existiert bereits"; next; }
+        if (rename($f, $t))     { $n++; }
+        else                    { push @err, "$f: $!"; }
+    }
+    $hash->{helper}{stats} = {};
+    EventCollector_UpdateLogfileReading($hash);
+    Log3 $new, 3, EventCollector_Out("EventCollector $new: umbenannt von $old, $n Datei(en) mitgenommen") if ($n);
+    Log3 $new, 2, EventCollector_Out("EventCollector $new: nicht umbenannt: " . EventCollector_In(join("; ", @err))) if (@err);
+    return undef;
+}
+
+sub EventCollector_Shutdown($) {
+    my ($hash) = @_;
+    EventCollector_SaveBuffer($hash);
+    return undef;
+}
+
+sub EventCollector_Timer($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    RemoveInternalTimer($hash, "EventCollector_Timer");
+    my $iv = AttrVal($name, "cardBufferSaveInterval", 300);
+    EventCollector_SaveBuffer($hash) if ($iv > 0 && EventCollector_Mode($name) eq 'fast');
+    if (EventCollector_Mode($name) eq 'log' && AttrVal($name, "chartRawKeepMonths", 0) > 0) {
+        my @lt = localtime();
+        my $today = strftime("%Y-%m-%d", @lt);
+        if ($lt[2] >= 3 && ($hash->{helper}{archiveDay} // '') ne $today) {
+            $hash->{helper}{archiveDay} = $today;
+            InternalTimer(gettimeofday() + 5, "EventCollector_ArchiveStep", $hash, 0);
+        }
+    }
+    InternalTimer(gettimeofday() + ($iv > 0 ? $iv : 300), "EventCollector_Timer", $hash, 0);
+}
+
+##############################################################################
+# Zeichenkodierung: FHEM arbeitet entweder mit UTF-8-Bytes (Standard, bytestream)
+# oder mit Zeichen (attr global encoding unicode). Intern rechnet das Modul mit
+# Zeichen: Eingaben von FHEM -> _In, Ausgaben an FHEM (return, Readings, Log) -> _Out.
+##############################################################################
+sub EventCollector_Unicode() {
+    no warnings 'once';
+    return $main::unicodeEncoding ? 1 : 0 if (defined $main::unicodeEncoding);
+    return AttrVal("global", "encoding", "bytestream") eq "unicode" ? 1 : 0;
+}
+
+sub EventCollector_In($) {
+    my ($s) = @_;
+    return $s if (!defined $s || utf8::is_utf8($s) || EventCollector_Unicode());
+    return decode_utf8($s);
+}
+
+sub EventCollector_Out($) {
+    my ($s) = @_;
+    return $s if (!defined $s || EventCollector_Unicode() || !utf8::is_utf8($s));
+    return encode_utf8($s);
+}
+
+##############################################################################
+# Hilfsfunktionen
+##############################################################################
+sub EventCollector_Mode($) {
+    return AttrVal($_[0], "storageMode", "fast") eq "log" ? "log" : "fast";   # "array" (alt) = fast
+}
+
+sub EventCollector_Key($$) {
+    my ($dev, $rd) = @_;
+    (my $s = $dev) =~ s/[^a-zA-Z0-9._]/_/g;
+    return "${s}_${rd}";
+}
+
+sub EventCollector_R($) {
+    my ($v) = @_;
+    return undef unless defined $v;
+    my $r = 0 + sprintf("%.3f", $v);
+    return $r == 0 ? 0 : $r;
+}
+
+sub EventCollector_CleanOldReadings($) {
+    my ($hash) = @_;
+    return unless ($hash->{READINGS});
+    foreach my $r (keys %{$hash->{READINGS}}) {
+        delete $hash->{READINGS}{$r} if ($r =~ /^(array_|time_|count_|live_|tick_)/ || $r eq 'activeMonth');
+    }
+}
+
+sub EventCollector_GetLogDir($) {
+    my ($hash) = @_;
+    my $dir = AttrVal($hash->{NAME}, "logDir", AttrVal("global", "logdir", "./log"));
+    $dir =~ s/%.*$//;      # global logdir kann Platzhalter enthalten
+    $dir =~ s/\/+$//;
+    $dir = "./log" if ($dir eq "");
+    return $dir;
+}
+
+sub EventCollector_GetLogFile($$) {
+    my ($hash, $ym) = @_;
+    $ym //= strftime("%Y-%m", localtime());
+    return EventCollector_GetLogDir($hash) . "/$hash->{NAME}-$ym.log";
+}
+
+sub EventCollector_BufferFile($) {
+    my ($hash) = @_;
+    return EventCollector_GetLogDir($hash) . "/$hash->{NAME}-buffer.json";
+}
+
+sub EventCollector_UpdateLogfileReading($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    my $ym = strftime("%Y-%m", localtime());
+    $hash->{helper}{logYm} = $ym;
+    my $file = EventCollector_Mode($name) eq 'log'
+             ? EventCollector_GetLogFile($hash, $ym)
+             : EventCollector_BufferFile($hash);
+    readingsSingleUpdate($hash, "logfile", $file, 1) if (ReadingsVal($name, "logfile", "") ne $file);
+    return $file;
+}
+
+sub EventCollector_ShiftMonth($$) {
+    my ($ym, $delta) = @_;
+    my ($y, $m) = split('-', $ym);
+    $m = int($m) + $delta;
+    $y = int($y);
+    while ($m > 12) { $m -= 12; $y++; }
+    while ($m < 1)  { $m += 12; $y--; }
+    return sprintf("%04d-%02d", $y, $m);
+}
+
+sub EventCollector_MonthStart($) {
+    my ($y, $m) = split('-', $_[0]);
+    return timelocal(0, 0, 0, 1, $m - 1, $y);
+}
+
+sub EventCollector_HourStart($) {
+    my ($t) = @_;
+    if (!defined $EventCollector_TzMod) {
+        my $n = int(time());
+        $EventCollector_TzMod = (timegm(localtime($n)) - $n) % 3600;
+    }
+    return $t - (($t + $EventCollector_TzMod) % 3600);
+}
+
+sub EventCollector_SlotStart($$) {
+    my ($period, $ts) = @_;
+    return EventCollector_HourStart($ts) if ($period eq 'hour' || $period eq 'raw');
+    my @lt = localtime($ts);
+    return timelocal(0, 0, 0, $lt[3], $lt[4], $lt[5] + 1900) if ($period eq 'day');
+    return timelocal(0, 0, 0, 1, $lt[4], $lt[5] + 1900)      if ($period eq 'month');
+    return timelocal(0, 0, 0, 1, 0, $lt[5] + 1900);
+}
+
+sub EventCollector_NextSlot($$) {
+    my ($period, $ts) = @_;
+    return $ts + 3600 if ($period eq 'hour');
+    my @lt = localtime($ts);
+    if ($period eq 'day') {
+        my @n = localtime($ts + 86400 + 7200);     # DST-sicher
+        return timelocal(0, 0, 0, $n[3], $n[4], $n[5] + 1900);
+    }
+    if ($period eq 'month') {
+        my ($y, $m) = ($lt[5] + 1900, $lt[4] + 1);
+        $m++; if ($m > 12) { $m = 1; $y++; }
+        return timelocal(0, 0, 0, 1, $m - 1, $y);
+    }
+    return timelocal(0, 0, 0, 1, 0, $lt[5] + 1901);
+}
+
+sub EventCollector_ApplyWatchList($$) {
+    my ($hash, $val) = @_;
+    my (%map, %series, %devs);
+    my $idx = 0;
+    foreach my $entry (split(/\s+/, $val // "")) {
+        next if ($entry eq "");
+        my ($dev, $rd, $unit, $agg) = split(/:/, $entry, 4);
+        next unless (defined $rd && $dev ne "" && $rd ne "");
+        $agg = (defined $agg && $EventCollector_Aggs{$agg}) ? $agg : "mean";
+        my $k = EventCollector_Key($dev, $rd);
+        next if ($series{$k});
+        $map{"$dev:$rd"} = $k;
+        $series{$k} = { key => $k, dev => $dev, reading => $rd, unit => $unit // "", agg => $agg, idx => $idx++ };
+        $devs{$dev} = 1;
+    }
+    $hash->{helper}{watch}  = \%map;
+    $hash->{helper}{series} = \%series;
+    $hash->{helper}{stats}  = {};
+
+    foreach my $k (keys %{$hash->{helper}{buffer} || {}}) {
+        delete $hash->{helper}{buffer}{$k} unless ($series{$k});
+    }
+
+    EventCollector_UpdateNotifyDev($hash);
+
+    my $n = scalar keys %series;
+    readingsSingleUpdate($hash, "state", $n ? "$n Serie(n)" : "keine Serien", 1);
+}
+
+# cardReadings: <dev>:<reading>[:<einheit>[:<Beschriftung_mit_Unterstrich>]] ...
+sub EventCollector_ApplyCardReadings($$) {
+    my ($hash, $val) = @_;
+    my (@list, %map);
+    foreach my $entry (split(/\s+/, $val // "")) {
+        next if ($entry eq "");
+        my ($dev, $rd, $unit, $label) = split(/:/, $entry, 4);
+        next unless (defined $rd && $dev ne "" && $rd ne "");
+        $label = (defined $label && $label ne "") ? $label : $rd;
+        $label =~ s/_/ /g;
+        push @{$map{"$dev:$rd"}}, scalar(@list);
+        push @list, { dev => $dev, reading => $rd, unit => $unit // "", label => $label };
+    }
+    $hash->{helper}{info}    = \@list;
+    $hash->{helper}{infoMap} = \%map;
+    EventCollector_UpdateNotifyDev($hash);
+}
+
+sub EventCollector_UpdateNotifyDev($) {
+    my ($hash) = @_;
+    my %devs;
+    $devs{$_->{dev}} = 1 foreach (values %{$hash->{helper}{series} || {}});
+    $devs{$_->{dev}} = 1 foreach (@{$hash->{helper}{info} || []});
+    my $nd = join(",", sort keys %devs) || $hash->{NAME};   # leer hieße: alle Events -> eigener Name
+    if (defined &setNotifyDev) {
+        setNotifyDev($hash, $nd);
+    } else {
+        $hash->{NOTIFYDEV} = $nd;
+        %main::ntfyHash = ();
+    }
+}
+
+sub EventCollector_SeriesList($) {
+    my ($hash) = @_;
+    my $s = $hash->{helper}{series} || {};
+    return map { $s->{$_} } sort { $s->{$a}{idx} <=> $s->{$b}{idx} } keys %$s;
+}
+
+##############################################################################
+# fast-Modus: RAM-Puffer + JSON-Bufferfile
+##############################################################################
+sub EventCollector_SaveBuffer($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    return unless ($hash->{helper}{bufferDirty});
+    my $file = EventCollector_BufferFile($hash);
+    my $json = eval { JSON->new->canonical->encode({ version => 1, saved => time(), data => $hash->{helper}{buffer} || {} }) };
+    if (!defined $json) { Log3 $name, 2, "EventCollector $name: Buffer nicht serialisierbar: $@"; return; }
+    my $tmp = "$file.tmp";
+    if (open(my $fh, ">", $tmp)) {
+        print $fh $json;
+        close($fh);
+        if (rename($tmp, $file)) { $hash->{helper}{bufferDirty} = 0; }
+        else { Log3 $name, 2, "EventCollector $name: rename $tmp -> $file fehlgeschlagen: $!"; }
+    } else {
+        Log3 $name, 2, "EventCollector $name: kann $tmp nicht schreiben: $!";
+    }
+}
+
+sub EventCollector_LoadBuffer($) {
+    my ($hash) = @_;
+    return if ($hash->{helper}{bufferLoaded});
+    $hash->{helper}{bufferLoaded} = 1;
+    my $name = $hash->{NAME};
+    my $file = EventCollector_BufferFile($hash);
+    return unless (-e $file);
+    open(my $fh, "<", $file) or return;
+    my $content = do { local $/; <$fh> };
+    close($fh);
+    my $d = eval { JSON->new->decode($content) };
+    return unless (ref($d) eq 'HASH' && ref($d->{data}) eq 'HASH');
+
+    my $series = $hash->{helper}{series} || {};
+    my $max    = AttrVal($name, "cardMaxPoints", 60);
+    foreach my $k (keys %{$d->{data}}) {
+        next unless ($series->{$k} && ref($d->{data}{$k}) eq 'ARRAY');
+        my @arr = grep { ref($_) eq 'ARRAY' && @$_ == 2 } @{$d->{data}{$k}};
+        push @arr, @{$hash->{helper}{buffer}{$k} || []};
+        splice(@arr, 0, @arr - $max) if (@arr > $max);
+        $hash->{helper}{buffer}{$k} = \@arr;
+        $hash->{helper}{last}{$k} = $arr[-1] if (@arr);
+    }
+}
+
+##############################################################################
+# Notify
+##############################################################################
+sub EventCollector_Notify($$) {
+    my ($hash, $dev) = @_;
+    my $name    = $hash->{NAME};
+    my $devName = $dev->{NAME};
+    return undef if ($devName eq $name);
+
+    my $events = deviceEvents($dev, 1);
+    return undef unless ($events && @$events);
+
+    return undef if (IsDisabled($name));
+    my $watch   = $hash->{helper}{watch}   || {};
+    my $infoMap = $hash->{helper}{infoMap} || {};
+    return undef unless (%$watch || %$infoMap);
+    EventCollector_LoadBuffer($hash) if ($init_done && !$hash->{helper}{bufferLoaded});
+
+    my $mode     = EventCollector_Mode($name);
+    my $interval = AttrVal($name, "interval", 0);
+    my $maxLen   = AttrVal($name, "cardMaxPoints", 60);
+    my ($sec, $usec) = gettimeofday();
+    my $tsMs  = $mode eq 'log' ? $sec * 1000 : int($sec * 1000 + $usec / 1000);
+    my $stamp = strftime("%Y-%m-%d_%H:%M:%S", localtime($sec));
+
+    my (@lines, @ticks);
+    foreach my $ev (@$events) {
+        next unless (defined $ev && $ev =~ /^([A-Za-z\d_\.\-\/]+):\s*(\S+)/);
+        my ($rd, $raw) = ($1, $2);
+        if (my $idx = $infoMap->{"$devName:$rd"}) {
+            my ($full) = $ev =~ /^[^:]+:\s*(.*)$/;
+            push @ticks, "info_$_: $full" foreach (@$idx);
+        }
+        my $k = $watch->{"$devName:$rd"} or next;
+
+        my $val;
+        if    ($raw =~ /^($EventCollector_Num)$/)          { $val = 0 + $1; }
+        elsif ($ev  =~ /^[^:]+:\s*($EventCollector_Num)\s/) { $val = 0 + $1; }   # "21.5 °C"
+        elsif (exists $EventCollector_Bool{lc $raw})        { $val = $EventCollector_Bool{lc $raw}; }
+        else  { next; }
+
+        if ($interval > 0) {
+            my $lastT = $hash->{helper}{lastRec}{$k} // 0;
+            next if (($sec - $lastT) < $interval);
+            $hash->{helper}{lastRec}{$k} = $sec;
+        }
+
+        if ($mode eq 'log') {
+            push @lines, "$stamp $devName $rd: $val\n";
+        } else {
+            my $buf = $hash->{helper}{buffer}{$k} ||= [];
+            push @$buf, [$tsMs, $val];
+            splice(@$buf, 0, @$buf - $maxLen) if (@$buf > $maxLen);
+            $hash->{helper}{bufferDirty} = 1;
+        }
+        $hash->{helper}{last}{$k} = [$tsMs, $val];
+        push @ticks, "tick_$k: $tsMs|$val";
+    }
+
+    if (@lines) {
+        my $ym = substr($stamp, 0, 7);
+        EventCollector_UpdateLogfileReading($hash) if (($hash->{helper}{logYm} // "") ne $ym);
+        my $file = EventCollector_GetLogFile($hash, $ym);
+        if (open(my $fh, ">>", $file)) {
+            print $fh @lines;
+            close($fh);
+        } else {
+            Log3 $name, 2, "EventCollector $name: kann $file nicht schreiben: $!";
+        }
+    }
+    DoTrigger($name, $_, 1) foreach (@ticks);
+    return undef;
+}
+
+##############################################################################
+# log-Modus: Statistik-Cache (inkrementell, pro Monat)
+##############################################################################
+sub EventCollector_Spread($$$$) {
+    my ($hb, $t0, $t1, $v) = @_;
+    my $t = $t0;
+    while ($t < $t1) {
+        my $hs  = EventCollector_HourStart($t);
+        my $he  = $hs + 3600;
+        my $seg = ($t1 < $he ? $t1 : $he) - $t;
+        my $b   = $hb->{$hs} ||= [0, 0, $v, $v, 0, 0, 0, $v];
+        $b->[0] += $v * $seg;
+        $b->[1] += $seg;
+        $b->[2] = $v if ($v < $b->[2]);
+        $b->[3] = $v if ($v > $b->[3]);
+        $t = $he;
+    }
+}
+
+sub EventCollector_AddPoint($$$$) {
+    my ($c, $k, $ts, $v) = @_;
+    my $hb  = $c->{h}{$k} ||= {};
+    my $p   = $c->{prev}{$k};
+    my $inc = 0;
+    if ($p) {
+        EventCollector_Spread($hb, $p->[0], $ts, $p->[1]);
+        $inc = ($v >= $p->[1]) ? $v - $p->[1] : $v;
+    }
+    my $hs = EventCollector_HourStart($ts);
+    my $b  = $hb->{$hs} ||= [0, 0, $v, $v, 0, 0, 0, $v];
+    $b->[2] = $v if ($v < $b->[2]);
+    $b->[3] = $v if ($v > $b->[3]);
+    $b->[4] += $inc;
+    $b->[5] += $v;
+    $b->[6]++;
+    $b->[7] = $v;
+    $c->{prev}{$k} = [$ts, $v];
+}
+
+sub EventCollector_MergeBucket($$$$) {
+    my ($slots, $st, $b, $srcTs) = @_;
+    my $a = $slots->{$st};
+    if (!$a) { $slots->{$st} = [ @{$b}[0 .. 7], $srcTs ]; return; }
+    $a->[0] += $b->[0];
+    $a->[1] += $b->[1];
+    $a->[2] = $b->[2] if ($b->[2] < $a->[2]);
+    $a->[3] = $b->[3] if ($b->[3] > $a->[3]);
+    $a->[4] += $b->[4];
+    $a->[5] += $b->[5];
+    $a->[6] += $b->[6];
+    if ($srcTs >= $a->[8]) { $a->[7] = $b->[7]; $a->[8] = $srcTs; }
+}
+
+sub EventCollector_StatsFile($$) {
+    my ($hash, $ym) = @_;
+    return EventCollector_GetLogDir($hash) . "/$hash->{NAME}-$ym.stats.json";
+}
+
+# Rohdaten eines Monats: .log, sonst gepacktes .log.gz, sonst undef
+sub EventCollector_RawSource($$) {
+    my ($hash, $ym) = @_;
+    my $f = EventCollector_GetLogFile($hash, $ym);
+    return $f if (-e $f);
+    return "$f.gz" if (-e "$f.gz");
+    return undef;
+}
+
+sub EventCollector_OpenLog($) {
+    my ($f) = @_;
+    if ($f =~ /\.gz$/) {
+        require IO::Uncompress::Gunzip;
+        return IO::Uncompress::Gunzip->new($f);
+    }
+    open(my $fh, "<:raw", $f) or return undef;
+    return $fh;
+}
+
+sub EventCollector_WriteStats($$$) {
+    my ($hash, $ym, $c) = @_;
+    my $name = $hash->{NAME};
+    my $file = EventCollector_StatsFile($hash, $ym);
+    my $json = eval { JSON->new->canonical->encode({
+        version => 1, ym => $ym, keys => [ sort keys %{$hash->{helper}{series} || {}} ],
+        prev => $c->{prev} || {}, d => $c->{d} || {} }) };
+    if (!defined $json) { Log3 $name, 2, "EventCollector $name: Statistik $ym nicht serialisierbar: $@"; return; }
+    if (open(my $fh, ">", "$file.tmp")) {
+        print $fh $json;
+        close($fh);
+        rename("$file.tmp", $file) or Log3 $name, 2, "EventCollector $name: rename $file fehlgeschlagen: $!";
+    } else {
+        Log3 $name, 2, "EventCollector $name: kann $file nicht schreiben: $!";
+    }
+}
+
+sub EventCollector_LoadStats($$) {
+    my ($hash, $ym) = @_;
+    my $file = EventCollector_StatsFile($hash, $ym);
+    return undef unless (-e $file);
+    open(my $fh, "<", $file) or return undef;
+    my $content = do { local $/; <$fh> };
+    close($fh);
+    my $d = eval { JSON->new->decode($content) };
+    return undef unless (ref($d) eq 'HASH' && ref($d->{d}) eq 'HASH');
+    return { final => 1, offset => 0, d => $d->{d}, prev => (ref($d->{prev}) eq 'HASH' ? $d->{prev} : {}),
+             keys => { map { $_ => 1 } @{$d->{keys} || []} } };
+}
+
+# Letzte Werte eines Monats (für den Übergang in den Folgemonat)
+sub EventCollector_LastValues($$) {
+    my ($hash, $ym) = @_;
+    my $c = $hash->{helper}{stats}{$ym};
+    $c = EventCollector_LoadStats($hash, $ym) unless ($c && $c->{prev});
+    return { map { $_ => $c->{prev}{$_}[1] } keys %{$c->{prev}} } if ($c && $c->{prev});
+
+    my $src = EventCollector_RawSource($hash, $ym) or return {};
+    my $fh  = EventCollector_OpenLog($src) or return {};
+    if ($src !~ /\.gz$/) {
+        my $size = -s $src;
+        if ($size > 262144) { seek($fh, $size - 262144, 0); my $skip = <$fh>; }
+    }
+    my $watch = $hash->{helper}{watch} || {};
+    my %last;
+    while (my $line = <$fh>) {
+        next unless ($line =~ $EventCollector_LineRe);
+        my ($dv, $rd, $v) = ($7, $8, $9);
+        my $k = $watch->{"$dv:$rd"} or next;
+        $last{$k} = 0 + $v;
+    }
+    close($fh);
+    return \%last;
+}
+
+sub EventCollector_MonthStats($$$) {
+    my ($hash, $ym, $needHourly) = @_;
+    my $stats = $hash->{helper}{stats} ||= {};
+    my $curYm = strftime("%Y-%m", localtime());
+    my $raw   = EventCollector_RawSource($hash, $ym);
+    my $c     = $stats->{$ym};
+
+    if ($c && $c->{final}) {
+        if (!$needHourly || $c->{h} || !$raw) { $c->{used} = time(); return $c; }
+        $c = undef;   # Stundenwerte verdrängt -> aus Rohdaten neu aufbauen
+    }
+    # abgeschlossener Monat: Statistikdatei reicht, wenn keine Stundenwerte gebraucht werden
+    if (!$c && $ym lt $curYm && (!$needHourly || !$raw)) {
+        my $sc = EventCollector_LoadStats($hash, $ym);
+        if ($sc) {
+            my $complete = !grep { !$sc->{keys}{$_} } keys %{$hash->{helper}{series} || {}};
+            if ($complete || !$raw) { $sc->{used} = time(); return $stats->{$ym} = $sc; }
+        }
+    }
+    if (!$raw) { delete $stats->{$ym}; return undef; }
+
+    my $isGz = ($raw =~ /\.gz$/);
+    my $size = $isGz ? 0 : (-s $raw // 0);
+    if (!$c || $isGz || $size < $c->{offset}) {
+        $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0 };
+        my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1));
+        my $ms   = EventCollector_MonthStart($ym);
+        $c->{prev}{$_} = [$ms, $seed->{$_}] foreach (keys %$seed);
+    }
+
+    if ($isGz || $size > $c->{offset}) {
+        my $fh = EventCollector_OpenLog($raw);
+        if ($fh) {
+            seek($fh, $c->{offset}, 0) unless ($isGz);
+            my $watch = $hash->{helper}{watch} || {};
+            my %tc;
+            while (defined(my $line = <$fh>)) {
+                last if (substr($line, -1) ne "\n");     # unvollständige Zeile
+                $c->{offset} += length($line) unless ($isGz);
+                next unless ($line =~ $EventCollector_LineRe);
+                my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+                my $k = $watch->{"$dv:$rd"} or next;
+                my $hts = $tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y);
+                EventCollector_AddPoint($c, $k, $hts + $mi * 60 + $s, 0 + $v);
+            }
+            close($fh);
+        }
+    }
+
+    if ($ym lt $curYm) {    # Monat abgeschlossen: letzten Wert bis Monatsende halten, Tageswerte bilden
+        my $mEnd = EventCollector_MonthStart(EventCollector_ShiftMonth($ym, 1));
+        foreach my $k (keys %{$c->{prev}}) {
+            my $p = $c->{prev}{$k};
+            EventCollector_Spread($c->{h}{$k} ||= {}, $p->[0], $mEnd, $p->[1]);
+            $p->[0] = $mEnd;
+        }
+        my (%d, %dayOf);
+        foreach my $k (keys %{$c->{h}}) {
+            my $hb = $c->{h}{$k};
+            foreach my $hs (keys %$hb) {
+                my $ds = $dayOf{$hs} //= EventCollector_SlotStart('day', $hs);
+                EventCollector_MergeBucket($d{$k} ||= {}, $ds, $hb->{$hs}, $hs);
+            }
+        }
+        $c->{d}     = \%d;
+        $c->{final} = 1;
+        EventCollector_WriteStats($hash, $ym, $c);
+    }
+    $c->{used} = time();
+    return $c;
+}
+
+sub EventCollector_EvictHourly($) {
+    my ($hash) = @_;
+    my $st  = $hash->{helper}{stats} || {};
+    my @hot = sort { $st->{$b}{used} <=> $st->{$a}{used} } grep { $st->{$_}{final} && $st->{$_}{h} } keys %$st;
+    delete $st->{$_}{h} foreach (@hot[2 .. $#hot]);
+}
+
+sub EventCollector_Aggregate($$$$) {
+    my ($hash, $period, $start, $end) = @_;
+    my $now    = int(time());
+    my $stop   = $end < $now ? $end : $now;
+    my $series = $hash->{helper}{series} || {};
+    my $curYm  = strftime("%Y-%m", localtime($now));
+    my (%slots, %slotOf);
+
+    my @months;
+    if ($stop > $start) {
+        my $ym     = strftime("%Y-%m", localtime($start));
+        my $lastYm = strftime("%Y-%m", localtime($stop - 1));
+        while ($ym le $lastYm) { push @months, $ym; $ym = EventCollector_ShiftMonth($ym, 1); }
+    }
+
+    my $merge = sub {
+        my ($k, $src) = @_;
+        my $sl = $slots{$k} ||= {};
+        foreach my $ts (keys %$src) {
+            next if ($ts < $start || $ts >= $stop);
+            my $st = $slotOf{$ts} //= EventCollector_SlotStart($period, $ts);
+            EventCollector_MergeBucket($sl, $st, $src->{$ts}, $ts);
+        }
+    };
+
+    foreach my $m (@months) {
+        my $c = EventCollector_MonthStats($hash, $m, $period eq 'hour');
+        if ($c) {
+            my $src = ($c->{final} && $period ne 'hour') ? $c->{d} : $c->{h};
+            if ($src) { foreach my $k (keys %$src) { $merge->($k, $src->{$k}) if ($series->{$k}); } }
+            else      { $hash->{helper}{lastArchived} = 1; }
+        }
+        if ($m eq $curYm) {     # offener Wert bis jetzt (Wert gilt bis zum nächsten Event)
+            my $prev = $c ? $c->{prev} : do {
+                my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($m, -1));
+                my $ms   = EventCollector_MonthStart($m);
+                +{ map { $_ => [$ms, $seed->{$_}] } keys %$seed };
+            };
+            foreach my $k (keys %$prev) {
+                next unless ($series->{$k});
+                my %ov;
+                EventCollector_Spread(\%ov, $prev->{$k}[0], $now, $prev->{$k}[1]);
+                $merge->($k, \%ov);
+            }
+        }
+    }
+    EventCollector_EvictHourly($hash);
+
+    my @slotList;
+    for (my $t = EventCollector_SlotStart($period, $start); $t < $stop; $t = EventCollector_NextSlot($period, $t)) {
+        push @slotList, $t;
+    }
+
+    my @out;
+    foreach my $s (EventCollector_SeriesList($hash)) {
+        my $k = $s->{key};
+        my $agg = $s->{agg};
+        my @d;
+        foreach my $t (@slotList) {
+            my $a = $slots{$k}{$t};
+            if ($agg eq 'delta' || $agg eq 'sum') {      # kein Event = 0 Verbrauch
+                push @d, [$t * 1000, EventCollector_R($a ? ($agg eq 'delta' ? $a->[4] : $a->[5]) : 0)];
+                next;
+            }
+            if (!$a) { push @d, [$t * 1000, undef]; next; }   # vor dem ersten Wert: Lücke
+            my $mean = $a->[1] > 0 ? $a->[0] / $a->[1] : $a->[7];
+            my $v = $agg eq 'min' ? $a->[2] : $agg eq 'max' ? $a->[3] : $agg eq 'last' ? $a->[7] : $mean;
+            push @d, [$t * 1000, EventCollector_R($v), EventCollector_R($a->[2]), EventCollector_R($a->[3])];
+        }
+        push @out, { key => $k, dev => $s->{dev}, reading => $s->{reading}, unit => $s->{unit}, agg => $agg, data => \@d };
+    }
+    return \@out;
+}
+
+# Rohdaten (Verlauf): echte Event-Zeitpunkte, Startwert + Haltewert bis jetzt
+sub EventCollector_RawData($$$) {
+    my ($hash, $start, $end) = @_;
+    my $now   = int(time());
+    my $stop  = $end < $now ? $end : $now;
+    my $watch = $hash->{helper}{watch} || {};
+    my $lim   = $end >= $now ? $now + 1 : $stop;    # live: Events der laufenden Sekunde mitnehmen
+
+    my $ym     = strftime("%Y-%m", localtime($start));
+    my $lastYm = strftime("%Y-%m", localtime(($stop > $start ? $stop : $start + 1) - 1));
+    my %seed   = %{ EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1)) };
+    my (%pts, %tc);
+    my $archived = 0;
+
+    while ($ym le $lastYm) {
+        my $src = EventCollector_RawSource($hash, $ym);
+        $archived = 1 if (!$src && -e EventCollector_StatsFile($hash, $ym));
+        my $fh = $src ? EventCollector_OpenLog($src) : undef;
+        if ($fh) {
+            while (my $line = <$fh>) {
+                next unless ($line =~ $EventCollector_LineRe);
+                my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+                my $k = $watch->{"$dv:$rd"} or next;
+                my $ts = ($tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y)) + $mi * 60 + $s;
+                last if ($ts >= $lim);
+                if ($ts < $start) { $seed{$k} = 0 + $v; next; }
+                push @{$pts{$k}}, [$ts * 1000, 0 + $v];
+            }
+            close($fh);
+        }
+        $ym = EventCollector_ShiftMonth($ym, 1);
+    }
+
+    my @out;
+    foreach my $s (EventCollector_SeriesList($hash)) {
+        my $k = $s->{key};
+        my @d;
+        if ($archived && !$pts{$k}) {      # Rohdaten gelöscht: nichts vortäuschen
+            push @out, { key => $k, dev => $s->{dev}, reading => $s->{reading}, unit => $s->{unit},
+                         agg => $s->{agg}, ext => 0, data => [] };
+            next;
+        }
+        push @d, [$start * 1000, $seed{$k}] if (defined $seed{$k});
+        push @d, @{$pts{$k} || []};
+        my $ext = 0;
+        if (@d && $stop > $start && $d[-1][0] < $stop * 1000) {
+            push @d, [$stop * 1000, $d[-1][1]];
+            $ext = 1;
+        }
+        push @out, { key => $k, dev => $s->{dev}, reading => $s->{reading}, unit => $s->{unit},
+                     agg => $s->{agg}, ext => $ext, data => \@d };
+    }
+    return wantarray ? (\@out, $archived) : \@out;
+}
+
+# Rohdaten älter als chartRawKeepMonths archivieren (gzip) oder löschen.
+# Eine Datei pro Schritt, damit FHEM nicht blockiert. Nie ohne Statistikdatei.
+sub EventCollector_ArchiveStep($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    RemoveInternalTimer($hash, "EventCollector_ArchiveStep");
+    my $keep = AttrVal($name, "chartRawKeepMonths", 0);
+    return "chartRawKeepMonths ist nicht gesetzt" unless ($keep > 0);
+    my $how   = AttrVal($name, "chartRawArchive", "gzip");
+    my $limit = EventCollector_ShiftMonth(strftime("%Y-%m", localtime()), -$keep);
+    my $dir   = EventCollector_GetLogDir($hash);
+    my $pat   = $how eq 'delete' ? qr/-(\d{4}-\d\d)\.log(?:\.gz)?$/ : qr/-(\d{4}-\d\d)\.log$/;
+    my @cand  = sort grep { /$pat/ && $1 lt $limit } glob("$dir/$name-*.log"), glob("$dir/$name-*.log.gz");
+    return "nichts zu archivieren" unless (@cand);
+
+    my $f = shift @cand;
+    my ($ym) = $f =~ $pat;
+    EventCollector_MonthStats($hash, $ym, 0);
+    if (!-e EventCollector_StatsFile($hash, $ym)) {
+        Log3 $name, 2, EventCollector_Out("EventCollector $name: keine Statistik für $ym, Rohdaten bleiben erhalten");
+        return "Fehler: Statistik $ym fehlt";
+    }
+    if ($how eq 'delete') {
+        unlink($f) and Log3 $name, 3, EventCollector_Out("EventCollector $name: Rohdaten " . EventCollector_In($f) . " gelöscht (Statistik bleibt)");
+    } else {
+        require IO::Compress::Gzip;
+        if (IO::Compress::Gzip::gzip($f => "$f.gz") && -s "$f.gz") {
+            unlink($f);
+            Log3 $name, 3, "EventCollector $name: $f gepackt";
+        } else {
+            unlink("$f.gz");
+            Log3 $name, 2, "EventCollector $name: gzip $f fehlgeschlagen: $IO::Compress::Gzip::GzipError";
+            return "Fehler beim Packen von $f";
+        }
+    }
+    InternalTimer(gettimeofday() + 30, "EventCollector_ArchiveStep", $hash, 0) if (@cand);
+    return "$f archiviert" . (@cand ? ", " . scalar(@cand) . " weitere folgen" : "");
+}
+
+sub EventCollector_EarliestYear($) {
+    my ($hash) = @_;
+    my $dir = EventCollector_GetLogDir($hash);
+    my $min;
+    foreach my $f (glob("$dir/$hash->{NAME}-*")) {
+        next unless ($f =~ /-(\d{4})-\d\d\.(?:log|log\.gz|stats\.json)$/);
+        $min = $1 if (!defined $min || $1 < $min);
+    }
+    return $min;
+}
+
+sub EventCollector_ChartData($$$;$) {
+    my ($hash, $period, $anchor, $hours) = @_;
+    # Verlauf heute: letzte <hours> Stunden (Parameter, sonst Attribut chartHours, sonst 24), max. 7 Tage
+    $hours = AttrVal($hash->{NAME}, "chartHours", 24) unless (defined $hours && $hours =~ /^\d+(\.\d+)?$/);
+    $hours = 24 unless ($hours =~ /^\d+(\.\d+)?$/ && $hours > 0);
+    $hours = 168 if ($hours > 168);
+    $period = 'raw' unless (defined $period && $EventCollector_Periods{$period});
+    my $now = int(time());
+    my @lt  = localtime($now);
+    my ($y, $m, $d) = ($lt[5] + 1900, $lt[4] + 1, $lt[3]);
+    my $today = sprintf("%04d-%02d-%02d", $y, $m, $d);
+    if (defined $anchor && $anchor =~ /^(\d{4})-(\d\d)(?:-(\d\d))?$/) { ($y, $m, $d) = ($1, $2, $3 // 1); }
+
+    my ($start, $end, $live) = (0, 0, 0);
+    if ($period eq 'raw' && sprintf("%04d-%02d-%02d", $y, $m, $d) eq $today) {
+        ($start, $end, $live) = ($now - int($hours * 3600), $now, 1);   # heute: letzte <hours> h
+    } elsif ($period eq 'raw' || $period eq 'hour') {
+        $start = timelocal(0, 0, 0, $d, $m - 1, $y);
+        $end   = EventCollector_NextSlot('day', $start);
+    } elsif ($period eq 'day') {
+        $start = timelocal(0, 0, 0, 1, $m - 1, $y);
+        $end   = EventCollector_NextSlot('month', $start);
+    } elsif ($period eq 'month') {
+        $start = timelocal(0, 0, 0, 1, 0, $y);
+        $end   = EventCollector_NextSlot('year', $start);
+    } else {
+        my $fy = EventCollector_EarliestYear($hash) // ($lt[5] + 1900);
+        $start = timelocal(0, 0, 0, 1, 0, $fy);
+        $end   = timelocal(0, 0, 0, 1, 0, $lt[5] + 1901);
+    }
+
+    my ($series, $archived) = (undef, 0);
+    $hash->{helper}{lastArchived} = 0;
+    if ($period eq 'raw') { ($series, $archived) = EventCollector_RawData($hash, $start, $end); }
+    else { $series = EventCollector_Aggregate($hash, $period, $start, $end); $archived = $hash->{helper}{lastArchived}; }
+
+    return JSON->new->canonical->encode({
+        period => $period, start => $start * 1000, end => $end * 1000,
+        now => $now * 1000, live => $live, archived => $archived ? 1 : 0, series => $series
+    });
+}
+
+sub EventCollector_YearlyReport($$) {
+    my ($hash, $year) = @_;
+    my $name  = $hash->{NAME};
+    my $res   = EventCollector_Aggregate($hash, 'month', timelocal(0, 0, 0, 1, 0, $year), timelocal(0, 0, 0, 1, 0, $year + 1));
+    my @lines = ("=== Jahresbericht $year ($name) ===");
+    for (my $i = 0; $i < 12; $i++) {
+        push @lines, "", sprintf("Monat %04d-%02d:", $year, $i + 1);
+        my $any = 0;
+        foreach my $s (@$res) {
+            my $p = $s->{data}[$i] or next;
+            next unless (defined $p->[1]);
+            next if (($s->{agg} eq 'delta' || $s->{agg} eq 'sum') && $p->[1] == 0);
+            $any = 1;
+            my $u = $s->{unit} ne "" ? " " . EventCollector_In($s->{unit}) : "";
+            if ($s->{agg} eq 'delta' || $s->{agg} eq 'sum') {
+                push @lines, sprintf("  %-28s | %s: %10.3f%s", $s->{key}, ($s->{agg} eq 'delta' ? 'Verbrauch' : 'Summe'), $p->[1], $u);
+            } else {
+                push @lines, sprintf("  %-28s | Ø %9.2f | Min %9.2f | Max %9.2f%s", $s->{key}, $p->[1], $p->[2] // 0, $p->[3] // 0, $u);
+            }
+        }
+        push @lines, "  keine Daten" unless ($any);
+    }
+    readingsSingleUpdate($hash, "yearlyReport_$year", "erstellt " . strftime("%Y-%m-%d %H:%M", localtime()), 1);
+    return EventCollector_Out(join("\n", @lines));
+}
+
+##############################################################################
+# Set / Get / Attr
+##############################################################################
+sub EventCollector_Get($@) {
+    my ($hash, $name, $cmd, @args) = @_;
+    return "\"get $name\" needs at least one argument" unless (defined $cmd);
+
+    if ($cmd eq "chartData") {
+        my $res = eval { EventCollector_ChartData($hash, $args[0], $args[1], $args[2]) };
+        return $res if (defined $res);
+        (my $err = $@ || 'unbekannter Fehler') =~ s/ at \S+ line \d+.*//s;
+        return JSON->new->encode({ error => "$err" });
+    }
+    if ($cmd eq "logContent") {
+        my $maxLines = (defined $args[0] && $args[0] =~ /^\d+$/) ? int($args[0]) : 30;
+        my $ym = (defined $args[1] && $args[1] =~ /^\d{4}-\d\d$/) ? $args[1] : strftime("%Y-%m", localtime());
+        my $file = EventCollector_RawSource($hash, $ym)
+            or return EventCollector_Out("Keine Rohdaten für $ym (" . EventCollector_In(EventCollector_GetLogFile($hash, $ym)) . ")");
+        my $fh = EventCollector_OpenLog($file)
+            or return EventCollector_Out("Kann Logdatei nicht öffnen (" . EventCollector_In($file) . "): $!");
+        my @lines = <$fh>;
+        close($fh);
+        @lines = @lines[-$maxLines .. -1] if ($maxLines > 0 && @lines > $maxLines);
+        @lines = reverse @lines;
+        return EventCollector_Out("=== " . EventCollector_In($file) . " (letzte " . scalar(@lines) . " Einträge, neueste oben) ===\n"
+                                . join("", map { EventCollector_In($_) } @lines));
+    }
+    if ($cmd eq "readings") {
+        my $t = $args[0] // "";
+        return "" unless ($t ne "" && $defs{$t});
+        return join(" ", "state", grep { $_ ne 'state' } sort keys %{ $defs{$t}{READINGS} || {} });
+    }
+    return "Unknown argument $cmd, choose one of logContent";
+}
+
+sub EventCollector_Set($@) {
+    my ($hash, $name, $cmd, @args) = @_;
+    return "\"set $name\" needs at least one argument" unless (defined $cmd);
+
+    if ($cmd eq "deleteLog") {
+        my $arg = $args[0] // "current";
+        my $dir = EventCollector_GetLogDir($hash);
+        $hash->{helper}{stats} = {};
+        if ($arg eq "all") {
+            my $n = 0;
+            foreach my $f (glob("$dir/$name-*")) {
+                next unless ($f =~ /-(?:\d{4}-\d\d\.(?:log|log\.gz|stats\.json)|buffer\.json)$/);
+                $n++ if (unlink($f));
+            }
+            $hash->{helper}{buffer} = {};      # Mini-Card-Puffer im RAM ebenfalls leeren
+            $hash->{helper}{last}   = {};
+            $hash->{helper}{bufferDirty} = 0;
+            return EventCollector_Out("Alle Log-, Statistik- und Bufferdateien gelöscht ($n Dateien).");
+        }
+        if ($arg eq "current" || $arg =~ /^\d{4}-\d\d$/) {
+            my $ym = $arg eq "current" ? strftime("%Y-%m", localtime()) : $arg;
+            my $file = EventCollector_GetLogFile($hash, $ym);
+            my @del = grep { -e $_ } ($file, "$file.gz", EventCollector_StatsFile($hash, $ym));
+            return EventCollector_Out("Keine Dateien für $ym (" . EventCollector_In($file) . ").") unless (@del);
+            unlink(@del);
+            return EventCollector_Out("Gelöscht: " . join(", ", map { EventCollector_In($_) } @del));
+        }
+        return "Usage: set $name deleteLog [current|all|YYYY-MM]";
+    }
+    if ($cmd eq "yearlyReport") {
+        my $year = $args[0] // strftime("%Y", localtime());
+        return EventCollector_Out("Bitte gültiges Jahr angeben (z.B. 2026)") if ($year !~ /^\d{4}$/);
+        return EventCollector_YearlyReport($hash, $year);
+    }
+    if ($cmd eq "clear") {
+        $hash->{helper}{buffer} = {};
+        $hash->{helper}{last}   = {};
+        $hash->{helper}{stats}  = {};
+        $hash->{helper}{bufferDirty} = 1;
+        EventCollector_SaveBuffer($hash);
+        EventCollector_CleanOldReadings($hash);
+        return undef;
+    }
+    if ($cmd eq "archiveNow") {
+        return EventCollector_ArchiveStep($hash);
+    }
+    if ($cmd eq "saveBuffer") {
+        $hash->{helper}{bufferDirty} = 1;
+        EventCollector_SaveBuffer($hash);
+        return undef;
+    }
+    return "Unknown argument $cmd, choose one of deleteLog:current,all yearlyReport clear:noArg saveBuffer:noArg archiveNow:noArg";
+}
+
+sub EventCollector_Attr($$$$) {
+    my ($cmd, $name, $attr, $val) = @_;
+    my $hash = $defs{$name};
+
+    if ($attr eq "watchList") {
+        EventCollector_ApplyWatchList($hash, $cmd eq "set" ? $val : "");
+        EventCollector_LoadBuffer($hash) if ($init_done);
+    }
+    elsif ($attr eq "cardReadings") {
+        EventCollector_ApplyCardReadings($hash, $cmd eq "set" ? $val : "");
+    }
+    elsif ($attr eq "seriesColors" && $cmd eq "set") {
+        foreach my $e (split(/\s+/, $val)) {
+            return "seriesColors: <dev>:<reading>=#rrggbb[|#rrggbb] erwartet, nicht '$e'"
+                unless ($e =~ /^[^=]+:[^=]+=#[0-9a-fA-F]{3,8}(\|#[0-9a-fA-F]{3,8})?$/);
+        }
+    }
+    elsif ($attr eq "storageMode") {
+        return "storageMode: fast oder log" if ($cmd eq "set" && $val !~ /^(fast|log|array)$/);
+        $hash->{helper}{stats} = {};
+        EventCollector_SetAttrList($hash, ($cmd eq "set" && $val eq "log") ? "log" : "fast");
+        InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0) if ($init_done);
+    }
+    elsif ($attr eq "logDir") {
+        return "logDir: Verzeichnis $val existiert nicht" if ($cmd eq "set" && $init_done && !-d $val);
+        $hash->{helper}{stats} = {};
+        InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0) if ($init_done);
+    }
+    elsif ($attr =~ /^(cardMaxPoints|interval|cardBufferSaveInterval|graphHeight)$/ && $cmd eq "set") {
+        return "$attr: ganze Zahl erwartet" if ($val !~ /^\d+$/);
+    }
+    elsif ($attr =~ /^(ecDebug|cardShowExtremes|cardBackground|chartMinMaxBand)$/ && $cmd eq "set") {
+        return "$attr: on oder off erwartet" if ($val !~ /^(on|off|0|1)$/);
+    }
+    elsif ($attr eq "chartShowHeaderValues" && $cmd eq "set") {
+        return "$attr: top, left, right oder off erwartet" if ($val !~ /^(top|left|right|off|0|1)$/);
+    }
+    elsif ($attr eq "chartRawKeepMonths" && $cmd eq "set") {
+        return "chartRawKeepMonths: ganze Zahl >= 1 (Monate) erwartet" if ($val !~ /^\d+$/ || $val < 1);
+    }
+    elsif ($attr eq "chartHours" && $cmd eq "set") {
+        return "chartHours: Zahl > 0 bis 168 erwartet (z.B. 2, 4, 48)" if ($val !~ /^\d+(\.\d+)?$/ || $val <= 0 || $val > 168);
+    }
+    elsif ($attr eq "cardHours" && $cmd eq "set") {
+        return "cardHours: Zahl > 0 erwartet (z.B. 1 oder 0.5)" if ($val !~ /^\d+(\.\d+)?$/ || $val <= 0);
+    }
+    return undef;
+}
+
+##############################################################################
+# FHEMWEB
+##############################################################################
+sub EventCollector_FW_detailFn {
+    my ($FW_wname, $d, $room, $pageHash) = @_;
+    my $hash = $defs{$d} or return '';
+    my $html = EventCollector_BuildHTML($hash, 1);
+    return $html unless (EventCollector_Mode($d) eq 'log');
+
+    my $fwme = $FW_ME // '/fhem';
+    $html .= qq{<script>(function(){
+  function csrf(){var t=window.FW_csrfToken||(document.body&&document.body.getAttribute('fwcsrf'))||'';return t?'&fwcsrf='+encodeURIComponent(t):'';}
+  function link(){var el=document.querySelector('[informId="$d-logfile"]');if(!el||el.querySelector('a'))return;
+    var txt=el.textContent.trim();if(!txt)return;
+    el.innerHTML='<a target="_blank" style="text-decoration:underline" href="$fwme?cmd='+encodeURIComponent('get $d logContent 50')+csrf()+'"></a>';
+    el.firstChild.textContent=txt;}
+  link();setTimeout(link,500);
+})();</script>};
+    return $html;
+}
+
+sub EventCollector_FW_summaryFn {
+    my ($FW_wname, $d, $room, $pageHash) = @_;
+    my $hash = $defs{$d} or return '';
+    return EventCollector_BuildHTML($hash, 0);
+}
+
+# chartShowHeaderValues: top (über dem Diagramm) | left | right | off; alte Werte 1/0
+sub EventCollector_HeaderMode($) {
+    my ($v) = @_;
+    $v = lc($v // 'top');
+    return $v if ($v eq 'left' || $v eq 'right');
+    return ($v eq 'off' || $v eq '0') ? 0 : 'top';
+}
+
+sub EventCollector_HtmlAttr($) {
+    my ($s) = @_;
+    $s =~ s/&/&amp;/g;
+    $s =~ s/"/&quot;/g;
+    $s =~ s/'/&#39;/g;
+    $s =~ s/</&lt;/g;
+    $s =~ s/>/&gt;/g;
+    return $s;
+}
+
+sub EventCollector_BuildHTML($$) {
+    my ($hash, $isDetail) = @_;
+    my $name = $hash->{NAME};
+    my $mode = EventCollector_Mode($name);
+
+    EventCollector_ApplyWatchList($hash, AttrVal($name, "watchList", "")) unless ($hash->{helper}{series});
+    EventCollector_ApplyCardReadings($hash, AttrVal($name, "cardReadings", "")) unless ($hash->{helper}{info});
+    EventCollector_LoadBuffer($hash) if ($init_done);
+
+    my $width = AttrVal($name, "graphWidth", $mode eq 'fast' ? "360" : "600");
+    $width .= "px" if ($width =~ /^\d+$/);
+
+    my @series = map { { key => $_->{key}, dev => $_->{dev}, reading => $_->{reading}, unit => $_->{unit}, agg => $_->{agg} } }
+                 EventCollector_SeriesList($hash);
+
+    my %cfg = (
+        dev            => $name,
+        version        => $EventCollector_Version,
+        mode           => $mode,
+        fw             => $FW_ME // '/fhem',
+        series         => \@series,
+        height         => 0 + AttrVal($name, "graphHeight", $mode eq 'fast' ? 110 : 280),
+        chartStyle     => AttrVal($name, "chartStyle", "gradient"),
+        cardStyle      => AttrVal($name, "cardStyle", "gradient"),
+        cardHours      => 0 + AttrVal($name, "cardHours", 0),
+        cardLayout     => AttrVal($name, "cardLayout", "stacked"),
+        cardBg         => EventCollector_On($name, "cardBackground"),
+        cardTitle      => AttrVal($name, "cardTitle", ""),
+        seriesColors   => AttrVal($name, "seriesColors", ""),
+        info           => [ map { { label => $_->{label}, unit => $_->{unit},
+                                    value => ReadingsVal($_->{dev}, $_->{reading}, "") } } @{$hash->{helper}{info} || []} ],
+        hideSeries     => AttrVal($name, "hideSeries", ""),
+        gridLines      => AttrVal($name, "chartGridLines", "y"),
+        posNeg         => AttrVal($name, "positiveNegativeColors", ""),
+        showExtremes   => EventCollector_On($name, "cardShowExtremes"),
+        showHeader     => EventCollector_HeaderMode(AttrVal($name, "chartShowHeaderValues", "top")),
+        showBand       => EventCollector_On($name, "chartMinMaxBand"),
+        deviceLabels   => AttrVal($name, "deviceLabels", ""),
+        defaultView    => AttrVal($name, "chartDefaultView", "raw"),
+        chartHours     => 0 + AttrVal($name, "chartHours", 24),
+        lineMode       => AttrVal($name, "chartLineMode", "step"),
+        chartType      => AttrVal($name, "chartType", "auto"),
+        maxLen         => 0 + AttrVal($name, "cardMaxPoints", 60),
+        echarts        => AttrVal($name, "echartsUrl", $EventCollector_Echarts),
+        isDetail       => $isDetail ? 1 : 0,
+        debug          => EventCollector_On($name, "ecDebug"),
+        last           => $hash->{helper}{last} || {},
+    );
+    $cfg{buffer} = $hash->{helper}{buffer} || {} if ($mode eq 'fast');
+    my $icon = AttrVal($name, "icon", "");     # Standard-FHEM-Attribut des Devices
+    $cfg{iconHtml} = ($icon ne "" && defined &FW_makeImage) ? (FW_makeImage($icon, $icon, "ecCardIcon") // "") : "";
+    # frisch angelegt (weder storageMode noch watchList): in der Detailansicht Card oder Chart wählen lassen
+    $cfg{chooseMode} = ($isDetail && !defined $attr{$name}{storageMode} && !defined $attr{$name}{watchList}) ? 1 : 0;
+    if ($isDetail) {
+        $cfg{watchList}    = AttrVal($name, "watchList", "");
+        $cfg{cardReadings} = AttrVal($name, "cardReadings", "");
+        $cfg{devices}   = [ sort grep { $_ ne $name && !$defs{$_}{TEMPORARY} } keys %defs ];
+    }
+
+    my $json  = EventCollector_HtmlAttr(JSON->new->canonical->encode(\%cfg));
+    my $fwme  = $FW_ME // '/fhem';
+    my $param = EventCollector_JsParam();
+    EventCollector_RegisterScript();
+
+    my $loader = "(function(){"
+               . "if(window.eventCollector&&window.eventCollector.version==='$EventCollector_Version'){window.eventCollector.init();return;}"
+               . "if(document.getElementById('ecJsLoader'))return;"
+               . "var s=document.createElement('script');s.id='ecJsLoader';"
+               . "s.src='$fwme/pgm2/fhem_eventcollector.js?v=$param';document.head.appendChild(s);"
+               . "})();";
+
+    return qq(<div class="eventCollectorWidget" data-ef-dev="$name" data-ec-cfg="$json" style="width:$width;max-width:100%;"></div>)
+         . "<script>$loader</script>";
+}
+
+1;
+
+=pod
+=item helper
+=item summary    collects numeric events and shows them as ECharts diagram or mini card
+=item summary_DE sammelt numerische Events und zeigt sie als ECharts-Diagramm oder Mini-Card
+
+=begin html
+
+<a id="EventCollector"></a>
+<h3>EventCollector</h3>
+<ul>
+  Collects numeric events of any devices and displays them as an ECharts diagram in FHEMWEB.<br>
+  Two modes (attribute <a href="#EventCollector-attr-storageMode">storageMode</a>):
+  <ul>
+    <li><b>fast</b> &ndash; mini card with live sparkline.
+        Values are kept in RAM and saved to a small JSON buffer file. No readings, no event flood.</li>
+    <li><b>log</b> &ndash; full diagram with buttons <i>History / Hours / Days / Months / Years</i>.
+        Values are written to monthly log files, aggregates to monthly statistics files.</li>
+  </ul>
+  <br>
+  <b>Data handling</b>
+  <ul>
+    <li>All series use a real time axis &ndash; events of different devices do not need to arrive at the same time.</li>
+    <li>A value is valid until the next event (FHEM usually only sends events on change). No artificial zeros are inserted.</li>
+    <li>Means are time-weighted. Counters (aggregation <code>delta</code>) are converted to consumption per period;
+        a decreasing value is treated as a new meter cycle. Periods without events count as 0.</li>
+    <li>Non-numeric values: <code>on/off, open/closed, true/false, yes/no, present/absent</code> become 1/0.
+        Values with unit (e.g. <code>21.5 &deg;C</code>) are recognised.</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-define"></a>
+  <b>Define</b>
+  <ul>
+    <code>define &lt;name&gt; EventCollector [card|chart]</code><br>
+    <code>card</code> sets <a href="#EventCollector-attr-storageMode">storageMode</a> <code>fast</code> (mini card), <code>chart</code> sets <code>log</code> (full diagram).
+    Without argument the detail view asks once which of the two should be shown.<br>
+    Then set the attribute <a href="#EventCollector-attr-watchList">watchList</a>, or use the menu below the diagram in the detail view.<br>
+    The attribute list only offers the attributes that fit the current <a href="#EventCollector-attr-storageMode">storageMode</a>:
+    <code>fast</code> the card* attributes, <code>log</code> the chart* attributes. Already set attributes of the other mode are kept.
+  </ul>
+  <br>
+
+  <a id="EventCollector-set"></a>
+  <b>Set</b>
+  <ul>
+    <a id="EventCollector-set-deleteLog"></a>
+    <li><b>deleteLog [current|all|YYYY-MM]</b><br>
+      Deletes the log, gz and statistics files of the current month or of a given month.
+      <code>all</code> deletes all files of the device including the buffer file and empties the RAM buffer of the mini card.<br>
+      <code>delete &lt;name&gt;</code> alone does not delete any files (like FileLog). To remove everything: first <code>set &lt;name&gt; deleteLog all</code>, then <code>delete &lt;name&gt;</code>.</li>
+    <a id="EventCollector-set-yearlyReport"></a>
+    <li><b>yearlyReport [YYYY]</b><br>
+      Shows a text report per month (mean/min/max or consumption) for the given year (default: current year).</li>
+    <a id="EventCollector-set-clear"></a>
+    <li><b>clear</b><br>
+      Clears the RAM buffer of the mini card, the buffer file and the statistics cache. Log files are not touched.</li>
+    <a id="EventCollector-set-saveBuffer"></a>
+    <li><b>saveBuffer</b><br>
+      Writes the RAM buffer of the mini card to the buffer file immediately.</li>
+    <a id="EventCollector-set-archiveNow"></a>
+    <li><b>archiveNow</b><br>
+      Starts archiving of raw data according to <a href="#EventCollector-attr-chartRawKeepMonths">chartRawKeepMonths</a> immediately
+      (one file per call, further files follow every 30 s).</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-get"></a>
+  <b>Get</b>
+  <ul>
+    <a id="EventCollector-get-logContent"></a>
+    <li><b>logContent [lines] [YYYY-MM]</b><br>
+      Shows the last lines (default 30, newest first) of the log file of the current or given month, also from .gz files.</li>
+    <a id="EventCollector-get-chartData"></a>
+    <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [hours]</b><br>
+      Returns the diagram data as JSON. Used internally by the frontend.</li>
+    <a id="EventCollector-get-readings"></a>
+    <li><b>readings &lt;device&gt;</b><br>
+      Returns the reading names of a device. Used internally by the menu.</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-readings"></a>
+  <b>Readings</b>
+  <ul>
+    <li><b>state</b> &ndash; number of configured series</li>
+    <li><b>logfile</b> &ndash; current log file (log) or buffer file (fast)</li>
+    <li><b>yearlyReport_YYYY</b> &ndash; time of the last yearly report</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-attr"></a>
+  <b>Attributes &ndash; common</b>
+  <ul>
+    <a id="EventCollector-attr-watchList"></a>
+    <li><b>watchList</b> &lt;device&gt;:&lt;reading&gt;[:&lt;unit&gt;[:&lt;aggregation&gt;]] ...<br>
+      Series to collect, separated by spaces. The unit must not contain spaces or colons.<br>
+      Aggregation for hours/days/months/years: <code>mean</code> (default, time-weighted), <code>min</code>, <code>max</code>,
+      <code>last</code>, <code>sum</code> (sum of values), <code>delta</code> (meter reading &rarr; consumption).<br>
+      Without unit but with aggregation: <code>device:reading::delta</code><br>
+      Example: <code>attr ec watchList WZ:temperature:&deg;C Meter:energy:kWh:delta</code></li>
+    <a id="EventCollector-attr-storageMode"></a>
+    <li><b>storageMode</b> fast|log<br>
+      <code>fast</code> (default): mini card, values in RAM + buffer file. <code>log</code>: full diagram, monthly log files.
+      The old value <code>array</code> is treated as <code>fast</code>.</li>
+    <a id="EventCollector-attr-logDir"></a>
+    <li><b>logDir</b> &lt;directory&gt;<br>
+      Directory for log, statistics and buffer files. Default: <code>logdir</code> of global, otherwise <code>./log</code>.</li>
+    <a id="EventCollector-attr-interval"></a>
+    <li><b>interval</b> &lt;seconds&gt;<br>
+      Minimum time between two stored values, separately for each series. The first value after the interval is stored, values in between are discarded (no averaging). Default 0 = every value.</li>
+    <a id="EventCollector-attr-graphWidth"></a>
+    <li><b>graphWidth</b> &lt;pixels or CSS value&gt;<br>
+      Width of the widget, e.g. <code>550</code> or <code>100%</code>. Default 360 (fast) / 600 (log).</li>
+    <a id="EventCollector-attr-graphHeight"></a>
+    <li><b>graphHeight</b> &lt;pixels&gt;<br>
+      Height of the diagram area. Default 110 (fast) / 280 (log).</li>
+    <a id="EventCollector-attr-seriesColors"></a>
+    <li><b>seriesColors</b> &lt;device&gt;:&lt;reading&gt;=#rrggbb[|#rrggbb] ...<br>
+      Colour per series, optionally a second colour for negative values (e.g. red for import, green for feed-in) with a dotted zero line.
+      Easiest via the colour picker in the menu of the detail view.<br>
+      Example: <code>attr ec seriesColors Meter:power=#e53935|#43a047</code></li>
+    <a id="EventCollector-attr-positiveNegativeColors"></a>
+    <li><b>positiveNegativeColors</b> &lt;colour positive&gt;,&lt;colour negative&gt;<br>
+      Global plus/minus colours. Card: first series; diagram: all series. Ignored for series that have a negative colour in seriesColors.</li>
+    <a id="EventCollector-attr-hideSeries"></a>
+    <li><b>hideSeries</b> &lt;key or device&gt; ...<br>
+      Hides series without removing them from the watchList. Key = device and reading joined by underscore (e.g. <code>WZ_temperature</code>) or a device name.</li>
+    <a id="EventCollector-attr-deviceLabels"></a>
+    <li><b>deviceLabels</b> &lt;key&gt;=&lt;label&gt;, ...<br>
+      Display names, separated by comma or semicolon. Key can be <code>device:reading</code>, the series key or a device name.<br>
+      Example: <code>attr ec deviceLabels Meter:power=Now, OpenDTU=Solar</code></li>
+    <a id="EventCollector-attr-echartsUrl"></a>
+    <li><b>echartsUrl</b> &lt;URL&gt;<br>
+      Source of the ECharts library. Default: jsDelivr CDN. For FHEM without internet copy <code>echarts.min.js</code> to <code>www/pgm2</code>
+      and set e.g. <code>/fhem/pgm2/echarts.min.js</code>.</li>
+    <a id="EventCollector-attr-ecDebug"></a>
+    <li><b>ecDebug</b> on|off<br>
+      <code>on</code> shows a small debug line (version, mode, number of series) below the widget.</li>
+    <a id="EventCollector-attr-disable"></a>
+    <li><b>disable</b> 0|1<br>
+      Stops collecting. Display continues.</li>
+    <li><b>icon</b> (standard FHEM attribute)<br>
+      Shown in the title of the mini card, e.g. <code>sani_solar@yellow</code>.</li>
+  </ul>
+  <br>
+
+  <b>Attributes &ndash; mini card (storageMode fast)</b>
+  <ul>
+    <a id="EventCollector-attr-cardStyle"></a>
+    <li><b>cardStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass|bars<br>
+      Same styles as <a href="#EventCollector-attr-chartStyle">chartStyle</a>:<br>
+      <code>gradient</code> (default) line with gradient area, <code>line</code> lines only (slightly thicker), <code>neon</code> dark background with glowing lines,
+      <code>dark</code> dark background with normal colours, <code>pastel</code> pastel colours, <code>sunset</code> warm colours (orange/pink/violet),
+      <code>ocean</code> blue/turquoise, <code>mono</code> shades of blue with thin lines, <code>glass</code> transparent background with border.<br>
+      Additionally <code>bars</code>: all series as bars.</li>
+    <a id="EventCollector-attr-cardBackground"></a>
+    <li><b>cardBackground</b> on|off<br>
+      Tile background of the card (default <code>off</code> = transparent, the card blends into the FHEM page). <code>on</code>: light grey tile with rounded corners.
+      The styles <code>neon</code> and <code>dark</code> always keep their dark background, <code>glass</code> its border.</li>
+    <a id="EventCollector-attr-cardLayout"></a>
+    <li><b>cardLayout</b> stacked|side<br>
+      <code>stacked</code> (default): large value on top, diagram below. <code>side</code>: title row, values listed on the left, diagram on the right.</li>
+    <a id="EventCollector-attr-cardTitle"></a>
+    <li><b>cardTitle</b> &lt;text&gt;<br>
+      Title of the card (layout side or together with icon). Default: device name of the first series.</li>
+    <a id="EventCollector-attr-cardReadings"></a>
+    <li><b>cardReadings</b> &lt;device&gt;:&lt;reading&gt;[:&lt;unit&gt;[:&lt;label&gt;]] ...<br>
+      Additional values shown in the card but not drawn (e.g. meter totals). Underscore in the label = space. Updated live.<br>
+      Example: <code>attr ec cardReadings Meter:total_in:kWh:Total_in Meter:total_out:kWh:Total_out</code></li>
+    <a id="EventCollector-attr-cardHours"></a>
+    <li><b>cardHours</b> &lt;hours&gt;<br>
+      Fixed time window, e.g. <code>1</code> or <code>0.5</code>. Default: automatic (window of the series with the shortest history,
+      so all series use the full width). Set <a href="#EventCollector-attr-cardMaxPoints">cardMaxPoints</a> large enough.</li>
+    <a id="EventCollector-attr-cardMaxPoints"></a>
+    <li><b>cardMaxPoints</b> &lt;number&gt;<br>
+      Number of stored values per series (default 60). Values are averaged into equal time slots before drawing, so more points do not make the line restless.</li>
+    <a id="EventCollector-attr-cardBufferSaveInterval"></a>
+    <li><b>cardBufferSaveInterval</b> &lt;seconds&gt;<br>
+      Interval for saving the RAM buffer to the buffer file (default 300). 0 = only on shutdown.</li>
+    <a id="EventCollector-attr-cardShowExtremes"></a>
+    <li><b>cardShowExtremes</b> on|off<br>
+      <code>on</code> shows minimum and maximum of the first series over the stored values below the large value (layout stacked only). Default off.</li>
+  </ul>
+  <br>
+
+  <b>Attributes &ndash; diagram (storageMode log)</b>
+  <ul>
+    <a id="EventCollector-attr-chartStyle"></a>
+    <li><b>chartStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass<br>
+      Colours, areas and background of the diagram, in all views (default <code>gradient</code>). Same styles as cardStyle:<br>
+      <code>gradient</code> (default) line with gradient area, <code>line</code> lines only (slightly thicker), <code>neon</code> dark background with glowing lines,
+      <code>dark</code> dark background with normal colours, <code>pastel</code> pastel colours, <code>sunset</code> warm colours (orange/pink/violet),
+      <code>ocean</code> blue/turquoise, <code>mono</code> shades of blue with thin lines, <code>glass</code> transparent background with border.<br>
+      Bars or stacked bars: see <a href="#EventCollector-attr-chartType">chartType</a>.
+      Old values (modern-area, clean-line, dark-neon, soft-pastel, soft-pastel-clean) are converted automatically.</li>
+    <a id="EventCollector-attr-chartDefaultView"></a>
+    <li><b>chartDefaultView</b> raw|hour|day|month|year<br>
+      View on first opening (default <code>raw</code> = history). Afterwards the browser remembers the last chosen view.</li>
+    <a id="EventCollector-attr-chartHours"></a>
+    <li><b>chartHours</b> &lt;hours&gt;<br>
+      Time window of the history view for today, e.g. <code>2</code>, <code>4</code> or <code>48</code> (default 24, max. 168 = 7 days).
+      Can also be changed in the diagram: click on &quot;Last 24 h&quot;; the browser remembers the choice.</li>
+    <a id="EventCollector-attr-chartType"></a>
+    <li><b>chartType</b> auto|line|bar|stacked<br>
+      Diagram type for hours/days/months/years. <code>auto</code> (default): series with aggregation <code>delta</code>/<code>sum</code> as bars, all others as lines.
+      <code>line</code>: all series as lines. <code>bar</code>: all series as bars side by side. <code>stacked</code>: all series as stacked bars
+      (per y axis, e.g. consumption of several meters). The history view always shows lines (see chartLineMode).</li>
+    <a id="EventCollector-attr-chartLineMode"></a>
+    <li><b>chartLineMode</b> step|line|smooth<br>
+      Line type. In the history view: <code>step</code> (default) shows the value valid until the next event, <code>line</code> connects points directly, <code>smooth</code> rounds the line.
+      In hours/days/months/years only <code>smooth</code> has an effect (rounded lines); bars are not affected.</li>
+    <a id="EventCollector-attr-chartGridLines"></a>
+    <li><b>chartGridLines</b> none|x|y|both<br>
+      Grid lines (default <code>y</code>).</li>
+    <a id="EventCollector-attr-chartShowHeaderValues"></a>
+    <li><b>chartShowHeaderValues</b> top|left|right|off<br>
+      Position of the current values: <code>top</code> (default) above the diagram, <code>left</code> / <code>right</code> listed beside the diagram, <code>off</code> hidden.
+      With <code>left</code>/<code>right</code> the list moves above/below the diagram automatically on narrow screens.</li>
+    <a id="EventCollector-attr-chartMinMaxBand"></a>
+    <li><b>chartMinMaxBand</b> on|off<br>
+      Shows a min/max band around mean values in hours/days/months/years (default on).</li>
+    <a id="EventCollector-attr-chartRawKeepMonths"></a>
+    <li><b>chartRawKeepMonths</b> &lt;months&gt;<br>
+      Archives raw data older than the given number of months (default: off). Days/months/years stay available through the statistics files.
+      Runs daily from 03:00, one file every 30 s, see also <a href="#EventCollector-set-archiveNow">archiveNow</a>.
+      Raw data is only touched if the statistics file of that month exists.</li>
+    <a id="EventCollector-attr-chartRawArchive"></a>
+    <li><b>chartRawArchive</b> gzip|delete<br>
+      <code>gzip</code> (default): pack to .log.gz, history and hours remain readable (slower).
+      <code>delete</code>: delete raw data, history and hours are no longer available for these months.</li>
+  </ul>
+  <br>
+
+  <b>Files</b> (in logDir)
+  <ul>
+    <li><code>&lt;name&gt;-YYYY-MM.log</code> &ndash; raw values (log), one line per value, FileLog compatible</li>
+    <li><code>&lt;name&gt;-YYYY-MM.log.gz</code> &ndash; archived raw values</li>
+    <li><code>&lt;name&gt;-YYYY-MM.stats.json</code> &ndash; daily values of a completed month</li>
+    <li><code>&lt;name&gt;-buffer.json</code> &ndash; buffer of the mini card (fast)</li>
+  </ul>
+  On <code>rename</code> all these files are renamed to the new device name. <code>delete</code> keeps them (see <a href="#EventCollector-set-deleteLog">deleteLog</a>).
+  <br>
+  <b>Note on version 4.00:</b> old attribute names (maxArrayLength, bufferSaveInterval, showExtremes, defaultView, lineMode, gridLines,
+  showHeaderValues, showMinMaxBand), old chartStyle values and old switch values 0/1 are converted automatically on <code>reload</code>; then execute <code>save</code>.
+</ul>
+
+=end html
+
+=begin html_DE
+
+<a id="EventCollector"></a>
+<h3>EventCollector</h3>
+<ul>
+  Sammelt numerische Events beliebiger Devices und zeigt sie als ECharts-Diagramm in FHEMWEB an.<br>
+  Zwei Modi (Attribut <a href="#EventCollector-attr-storageMode">storageMode</a>):
+  <ul>
+    <li><b>fast</b> &ndash; Mini-Card mit Live-Kurve.
+        Werte liegen im RAM und werden in einer kleinen JSON-Bufferdatei gesichert. Keine Readings, keine Event-Flut.</li>
+    <li><b>log</b> &ndash; vollst&auml;ndiges Diagramm mit den Buttons <i>Verlauf / Stunden / Tage / Monate / Jahre</i>.
+        Werte werden in Monats-Logdateien geschrieben, Auswertungen in Monats-Statistikdateien.</li>
+  </ul>
+  <br>
+  <b>Umgang mit den Daten</b>
+  <ul>
+    <li>Alle Serien liegen auf einer echten Zeitachse &ndash; Events verschiedener Devices m&uuml;ssen nicht gleichzeitig kommen.</li>
+    <li>Ein Wert gilt bis zum n&auml;chsten Event (FHEM sendet meist nur bei &Auml;nderung). Es werden keine k&uuml;nstlichen Nullen eingef&uuml;gt.</li>
+    <li>Mittelwerte sind zeitgewichtet. Z&auml;hler (Aggregation <code>delta</code>) werden in Verbrauch pro Zeitraum umgerechnet;
+        ein sinkender Wert gilt als neuer Z&auml;hlerzyklus. Zeitr&auml;ume ohne Event z&auml;hlen als 0.</li>
+    <li>Nicht-numerische Werte: <code>on/off, open/closed, true/false, yes/no, present/absent</code> werden zu 1/0.
+        Werte mit Einheit (z.B. <code>21.5 &deg;C</code>) werden erkannt.</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-define"></a>
+  <b>Define</b>
+  <ul>
+    <code>define &lt;name&gt; EventCollector [card|chart]</code><br>
+    <code>card</code> setzt <a href="#EventCollector-attr-storageMode">storageMode</a> <code>fast</code> (Mini-Card), <code>chart</code> setzt <code>log</code> (gro&szlig;es Diagramm).
+    Ohne Angabe fragt die Detailansicht einmalig, was angezeigt werden soll.<br>
+    Danach das Attribut <a href="#EventCollector-attr-watchList">watchList</a> setzen oder das Men&uuml; unter dem Diagramm in der Detailansicht verwenden.<br>
+    Die Attributliste zeigt nur die Attribute, die zum aktuellen <a href="#EventCollector-attr-storageMode">storageMode</a> passen:
+    <code>fast</code> die card*-Attribute, <code>log</code> die chart*-Attribute. Bereits gesetzte Attribute des anderen Modus bleiben erhalten.
+  </ul>
+  <br>
+
+  <a id="EventCollector-set"></a>
+  <b>Set</b>
+  <ul>
+    <a id="EventCollector-set-deleteLog"></a>
+    <li><b>deleteLog [current|all|YYYY-MM]</b><br>
+      L&ouml;scht Log-, gz- und Statistikdateien des aktuellen oder eines bestimmten Monats.
+      <code>all</code> l&ouml;scht alle Dateien des Ger&auml;ts inklusive Bufferdatei und leert den RAM-Puffer der Mini-Card.<br>
+      <code>delete &lt;name&gt;</code> allein l&ouml;scht keine Dateien (wie FileLog). Alles entfernen: erst <code>set &lt;name&gt; deleteLog all</code>, dann <code>delete &lt;name&gt;</code>.</li>
+    <a id="EventCollector-set-yearlyReport"></a>
+    <li><b>yearlyReport [YYYY]</b><br>
+      Zeigt einen Textbericht pro Monat (Mittel/Min/Max bzw. Verbrauch) f&uuml;r das angegebene Jahr (Standard: aktuelles Jahr).</li>
+    <a id="EventCollector-set-clear"></a>
+    <li><b>clear</b><br>
+      Leert den RAM-Puffer der Mini-Card, die Bufferdatei und den Statistik-Zwischenspeicher. Logdateien bleiben unber&uuml;hrt.</li>
+    <a id="EventCollector-set-saveBuffer"></a>
+    <li><b>saveBuffer</b><br>
+      Schreibt den RAM-Puffer der Mini-Card sofort in die Bufferdatei.</li>
+    <a id="EventCollector-set-archiveNow"></a>
+    <li><b>archiveNow</b><br>
+      Startet die Archivierung der Rohdaten gem&auml;&szlig; <a href="#EventCollector-attr-chartRawKeepMonths">chartRawKeepMonths</a> sofort
+      (eine Datei pro Aufruf, weitere folgen alle 30 s).</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-get"></a>
+  <b>Get</b>
+  <ul>
+    <a id="EventCollector-get-logContent"></a>
+    <li><b>logContent [Zeilen] [YYYY-MM]</b><br>
+      Zeigt die letzten Zeilen (Standard 30, neueste oben) der Logdatei des aktuellen oder angegebenen Monats, auch aus .gz-Dateien.</li>
+    <a id="EventCollector-get-chartData"></a>
+    <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [Stunden]</b><br>
+      Liefert die Diagrammdaten als JSON. Wird intern vom Frontend verwendet.</li>
+    <a id="EventCollector-get-readings"></a>
+    <li><b>readings &lt;Device&gt;</b><br>
+      Liefert die Reading-Namen eines Devices. Wird intern vom Men&uuml; verwendet.</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-readings"></a>
+  <b>Readings</b>
+  <ul>
+    <li><b>state</b> &ndash; Anzahl der konfigurierten Serien</li>
+    <li><b>logfile</b> &ndash; aktuelle Logdatei (log) bzw. Bufferdatei (fast)</li>
+    <li><b>yearlyReport_YYYY</b> &ndash; Zeitpunkt des letzten Jahresberichts</li>
+  </ul>
+  <br>
+
+  <a id="EventCollector-attr"></a>
+  <b>Attribute &ndash; gemeinsam</b>
+  <ul>
+    <a id="EventCollector-attr-watchList"></a>
+    <li><b>watchList</b> &lt;Device&gt;:&lt;Reading&gt;[:&lt;Einheit&gt;[:&lt;Aggregation&gt;]] ...<br>
+      Zu sammelnde Serien, durch Leerzeichen getrennt. Die Einheit darf keine Leerzeichen oder Doppelpunkte enthalten.<br>
+      Aggregation f&uuml;r Stunden/Tage/Monate/Jahre: <code>mean</code> (Standard, zeitgewichtet), <code>min</code>, <code>max</code>,
+      <code>last</code>, <code>sum</code> (Summe der Werte), <code>delta</code> (Z&auml;hlerstand &rarr; Verbrauch).<br>
+      Ohne Einheit, aber mit Aggregation: <code>Device:Reading::delta</code><br>
+      Beispiel: <code>attr ec watchList WZ:temperature:&deg;C Zaehler:energy:kWh:delta</code></li>
+    <a id="EventCollector-attr-storageMode"></a>
+    <li><b>storageMode</b> fast|log<br>
+      <code>fast</code> (Standard): Mini-Card, Werte im RAM + Bufferdatei. <code>log</code>: vollst&auml;ndiges Diagramm, Monats-Logdateien.
+      Der alte Wert <code>array</code> wird wie <code>fast</code> behandelt.</li>
+    <a id="EventCollector-attr-logDir"></a>
+    <li><b>logDir</b> &lt;Verzeichnis&gt;<br>
+      Verzeichnis f&uuml;r Log-, Statistik- und Bufferdateien. Standard: <code>logdir</code> von global, sonst <code>./log</code>.</li>
+    <a id="EventCollector-attr-interval"></a>
+    <li><b>interval</b> &lt;Sekunden&gt;<br>
+      Mindestabstand zwischen zwei gespeicherten Werten, f&uuml;r jede Serie getrennt. Gespeichert wird der erste Wert nach Ablauf, Werte dazwischen werden verworfen (keine Mittelung). Standard 0 = jeder Wert.</li>
+    <a id="EventCollector-attr-graphWidth"></a>
+    <li><b>graphWidth</b> &lt;Pixel oder CSS-Wert&gt;<br>
+      Breite des Widgets, z.B. <code>550</code> oder <code>100%</code>. Standard 360 (fast) / 600 (log).</li>
+    <a id="EventCollector-attr-graphHeight"></a>
+    <li><b>graphHeight</b> &lt;Pixel&gt;<br>
+      H&ouml;he des Diagrammbereichs. Standard 110 (fast) / 280 (log).</li>
+    <a id="EventCollector-attr-seriesColors"></a>
+    <li><b>seriesColors</b> &lt;Device&gt;:&lt;Reading&gt;=#rrggbb[|#rrggbb] ...<br>
+      Farbe pro Serie, optional eine zweite Farbe f&uuml;r negative Werte (z.B. rot f&uuml;r Bezug, gr&uuml;n f&uuml;r Einspeisung) mit gepunkteter Nulllinie.
+      Am einfachsten &uuml;ber den Farbw&auml;hler im Men&uuml; der Detailansicht.<br>
+      Beispiel: <code>attr ec seriesColors Zaehler:power=#e53935|#43a047</code></li>
+    <a id="EventCollector-attr-positiveNegativeColors"></a>
+    <li><b>positiveNegativeColors</b> &lt;Farbe positiv&gt;,&lt;Farbe negativ&gt;<br>
+      Globale Plus/Minus-Farben. Card: erste Serie; Diagramm: alle Serien. Wird ignoriert f&uuml;r Serien, die in seriesColors eine Negativ-Farbe haben.</li>
+    <a id="EventCollector-attr-hideSeries"></a>
+    <li><b>hideSeries</b> &lt;Schl&uuml;ssel oder Device&gt; ...<br>
+      Blendet Serien aus, ohne sie aus der watchList zu entfernen. Schl&uuml;ssel = Device und Reading mit Unterstrich verbunden (z.B. <code>WZ_temperature</code>) oder ein Device-Name.</li>
+    <a id="EventCollector-attr-deviceLabels"></a>
+    <li><b>deviceLabels</b> &lt;Schl&uuml;ssel&gt;=&lt;Beschriftung&gt;, ...<br>
+      Anzeigenamen, getrennt durch Komma oder Semikolon. Schl&uuml;ssel kann <code>Device:Reading</code>, der Serienschl&uuml;ssel oder ein Device-Name sein.<br>
+      Beispiel: <code>attr ec deviceLabels Zaehler:power=Jetzt, OpenDTU=Solar</code></li>
+    <a id="EventCollector-attr-echartsUrl"></a>
+    <li><b>echartsUrl</b> &lt;URL&gt;<br>
+      Quelle der ECharts-Bibliothek. Standard: jsDelivr-CDN. F&uuml;r FHEM ohne Internet <code>echarts.min.js</code> nach <code>www/pgm2</code> kopieren
+      und z.B. <code>/fhem/pgm2/echarts.min.js</code> setzen.</li>
+    <a id="EventCollector-attr-ecDebug"></a>
+    <li><b>ecDebug</b> on|off<br>
+      <code>on</code> zeigt unter dem Widget eine kleine Debug-Zeile (Version, Modus, Anzahl Serien).</li>
+    <a id="EventCollector-attr-disable"></a>
+    <li><b>disable</b> 0|1<br>
+      Stoppt das Sammeln. Die Anzeige bleibt.</li>
+    <li><b>icon</b> (Standard-FHEM-Attribut)<br>
+      Wird im Titel der Mini-Card angezeigt, z.B. <code>sani_solar@yellow</code>.</li>
+  </ul>
+  <br>
+
+  <b>Attribute &ndash; Mini-Card (storageMode fast)</b>
+  <ul>
+    <a id="EventCollector-attr-cardStyle"></a>
+    <li><b>cardStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass|bars<br>
+      Dieselben Stile wie <a href="#EventCollector-attr-chartStyle">chartStyle</a>:<br>
+      <code>gradient</code> (Standard) Linie mit Farbverlauf, <code>line</code> nur Linien (etwas kr&auml;ftiger), <code>neon</code> dunkler Hintergrund mit leuchtenden Linien,
+      <code>dark</code> dunkler Hintergrund mit normalen Farben, <code>pastel</code> Pastellfarben, <code>sunset</code> warme Farben (Orange/Pink/Violett),
+      <code>ocean</code> Blau/T&uuml;rkis, <code>mono</code> Blaut&ouml;ne mit d&uuml;nnen Linien, <code>glass</code> transparenter Hintergrund mit Rahmen.<br>
+      Zus&auml;tzlich <code>bars</code>: alle Serien als Balken.</li>
+    <a id="EventCollector-attr-cardBackground"></a>
+    <li><b>cardBackground</b> on|off<br>
+      Kachel-Hintergrund der Karte (Standard <code>off</code> = transparent, die Karte f&uuml;gt sich in die FHEM-Seite ein). <code>on</code>: hellgraue Kachel mit runden Ecken.
+      Die Stile <code>neon</code> und <code>dark</code> behalten immer ihren dunklen Hintergrund, <code>glass</code> seinen Rahmen.</li>
+    <a id="EventCollector-attr-cardLayout"></a>
+    <li><b>cardLayout</b> stacked|side<br>
+      <code>stacked</code> (Standard): gro&szlig;er Wert oben, Diagramm darunter. <code>side</code>: Titelzeile, Werte links untereinander, Diagramm rechts.</li>
+    <a id="EventCollector-attr-cardTitle"></a>
+    <li><b>cardTitle</b> &lt;Text&gt;<br>
+      Titel der Karte (Layout side oder zusammen mit icon). Standard: Device-Name der ersten Serie.</li>
+    <a id="EventCollector-attr-cardReadings"></a>
+    <li><b>cardReadings</b> &lt;Device&gt;:&lt;Reading&gt;[:&lt;Einheit&gt;[:&lt;Beschriftung&gt;]] ...<br>
+      Zus&auml;tzliche Werte, die in der Karte angezeigt, aber nicht gezeichnet werden (z.B. Z&auml;hlerst&auml;nde). Unterstrich in der Beschriftung = Leerzeichen. Werden live aktualisiert.<br>
+      Beispiel: <code>attr ec cardReadings Zaehler:total_in:kWh:Total_in Zaehler:total_out:kWh:Total_out</code></li>
+    <a id="EventCollector-attr-cardHours"></a>
+    <li><b>cardHours</b> &lt;Stunden&gt;<br>
+      Festes Zeitfenster, z.B. <code>1</code> oder <code>0.5</code>. Standard: automatisch (Fenster der Serie mit der k&uuml;rzesten Historie,
+      damit alle Serien die volle Breite nutzen). <a href="#EventCollector-attr-cardMaxPoints">cardMaxPoints</a> ausreichend gro&szlig; w&auml;hlen.</li>
+    <a id="EventCollector-attr-cardMaxPoints"></a>
+    <li><b>cardMaxPoints</b> &lt;Anzahl&gt;<br>
+      Anzahl gespeicherter Werte pro Serie (Standard 60). Vor dem Zeichnen wird in gleich breite Zeitabschnitte gemittelt, mehr Punkte machen die Linie also nicht unruhiger.</li>
+    <a id="EventCollector-attr-cardBufferSaveInterval"></a>
+    <li><b>cardBufferSaveInterval</b> &lt;Sekunden&gt;<br>
+      Intervall f&uuml;r das Sichern des RAM-Puffers in die Bufferdatei (Standard 300). 0 = nur beim Shutdown.</li>
+    <a id="EventCollector-attr-cardShowExtremes"></a>
+    <li><b>cardShowExtremes</b> on|off<br>
+      <code>on</code> zeigt Minimum und Maximum der ersten Serie &uuml;ber die gespeicherten Werte unter dem gro&szlig;en Wert (nur Layout stacked). Standard off.</li>
+  </ul>
+  <br>
+
+  <b>Attribute &ndash; Diagramm (storageMode log)</b>
+  <ul>
+    <a id="EventCollector-attr-chartStyle"></a>
+    <li><b>chartStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass<br>
+      Farben, Fl&auml;chen und Hintergrund des Diagramms, in allen Ansichten (Standard <code>gradient</code>). Dieselben Stile wie cardStyle:<br>
+      <code>gradient</code> (Standard) Linie mit Farbverlauf, <code>line</code> nur Linien (etwas kr&auml;ftiger), <code>neon</code> dunkler Hintergrund mit leuchtenden Linien,
+      <code>dark</code> dunkler Hintergrund mit normalen Farben, <code>pastel</code> Pastellfarben, <code>sunset</code> warme Farben (Orange/Pink/Violett),
+      <code>ocean</code> Blau/T&uuml;rkis, <code>mono</code> Blaut&ouml;ne mit d&uuml;nnen Linien, <code>glass</code> transparenter Hintergrund mit Rahmen.<br>
+      Balken oder gestapelte Balken: siehe <a href="#EventCollector-attr-chartType">chartType</a>.
+      Alte Werte (modern-area, clean-line, dark-neon, soft-pastel, soft-pastel-clean) werden automatisch umgestellt.</li>
+    <a id="EventCollector-attr-chartDefaultView"></a>
+    <li><b>chartDefaultView</b> raw|hour|day|month|year<br>
+      Ansicht beim ersten &Ouml;ffnen (Standard <code>raw</code> = Verlauf). Danach merkt sich der Browser die zuletzt gew&auml;hlte Ansicht.</li>
+    <a id="EventCollector-attr-chartHours"></a>
+    <li><b>chartHours</b> &lt;Stunden&gt;<br>
+      Zeitfenster der Verlaufsansicht f&uuml;r heute, z.B. <code>2</code>, <code>4</code> oder <code>48</code> (Standard 24, max. 168 = 7 Tage).
+      Auch direkt im Diagramm umschaltbar: auf &bdquo;Letzte 24 h&ldquo; klicken; der Browser merkt sich die Auswahl.</li>
+    <a id="EventCollector-attr-chartType"></a>
+    <li><b>chartType</b> auto|line|bar|stacked<br>
+      Diagrammart f&uuml;r Stunden/Tage/Monate/Jahre. <code>auto</code> (Standard): Serien mit Aggregation <code>delta</code>/<code>sum</code> als Balken, alle anderen als Linie.
+      <code>line</code>: alle Serien als Linie. <code>bar</code>: alle Serien als Balken nebeneinander. <code>stacked</code>: alle Serien als gestapelte Balken
+      (je Y-Achse, z.B. Verbrauch mehrerer Z&auml;hler). Die Verlaufsansicht zeigt immer Linien (siehe chartLineMode).</li>
+    <a id="EventCollector-attr-chartLineMode"></a>
+    <li><b>chartLineMode</b> step|line|smooth<br>
+      Linienart. Im Verlauf: <code>step</code> (Standard) zeigt den Wert, der bis zum n&auml;chsten Event gilt, <code>line</code> verbindet die Punkte direkt, <code>smooth</code> rundet die Linie.
+      In Stunden/Tagen/Monaten/Jahren wirkt nur <code>smooth</code> (gerundete Linien); Balken sind nicht betroffen.</li>
+    <a id="EventCollector-attr-chartGridLines"></a>
+    <li><b>chartGridLines</b> none|x|y|both<br>
+      Gitterlinien (Standard <code>y</code>).</li>
+    <a id="EventCollector-attr-chartShowHeaderValues"></a>
+    <li><b>chartShowHeaderValues</b> top|left|right|off<br>
+      Position der aktuellen Werte: <code>top</code> (Standard) &uuml;ber dem Diagramm, <code>left</code> / <code>right</code> untereinander neben dem Diagramm, <code>off</code> ausgeblendet.
+      Bei <code>left</code>/<code>right</code> rutscht die Liste auf schmalen Bildschirmen automatisch &uuml;ber bzw. unter das Diagramm.</li>
+    <a id="EventCollector-attr-chartMinMaxBand"></a>
+    <li><b>chartMinMaxBand</b> on|off<br>
+      Zeigt bei Mittelwerten in Stunden/Tagen/Monaten/Jahren ein Min/Max-Band (Standard on).</li>
+    <a id="EventCollector-attr-chartRawKeepMonths"></a>
+    <li><b>chartRawKeepMonths</b> &lt;Monate&gt;<br>
+      Archiviert Rohdaten, die &auml;lter als die angegebene Anzahl Monate sind (Standard: aus). Tage/Monate/Jahre bleiben &uuml;ber die Statistikdateien verf&uuml;gbar.
+      L&auml;uft t&auml;glich ab 03:00 Uhr, eine Datei alle 30 s, siehe auch <a href="#EventCollector-set-archiveNow">archiveNow</a>.
+      Rohdaten werden nur angefasst, wenn die Statistikdatei des Monats existiert.</li>
+    <a id="EventCollector-attr-chartRawArchive"></a>
+    <li><b>chartRawArchive</b> gzip|delete<br>
+      <code>gzip</code> (Standard): zu .log.gz packen, Verlauf und Stunden bleiben lesbar (langsamer).
+      <code>delete</code>: Rohdaten l&ouml;schen, Verlauf und Stunden sind f&uuml;r diese Monate nicht mehr verf&uuml;gbar.</li>
+  </ul>
+  <br>
+
+  <b>Dateien</b> (in logDir)
+  <ul>
+    <li><code>&lt;name&gt;-YYYY-MM.log</code> &ndash; Rohwerte (log), eine Zeile pro Wert, FileLog-kompatibel</li>
+    <li><code>&lt;name&gt;-YYYY-MM.log.gz</code> &ndash; archivierte Rohwerte</li>
+    <li><code>&lt;name&gt;-YYYY-MM.stats.json</code> &ndash; Tageswerte eines abgeschlossenen Monats</li>
+    <li><code>&lt;name&gt;-buffer.json</code> &ndash; Puffer der Mini-Card (fast)</li>
+  </ul>
+  Bei <code>rename</code> werden alle diese Dateien auf den neuen Ger&auml;tenamen umbenannt. <code>delete</code> l&auml;sst sie stehen (siehe <a href="#EventCollector-set-deleteLog">deleteLog</a>).
+  <br>
+  <b>Hinweis zu Version 4.00:</b> alte Attributnamen (maxArrayLength, bufferSaveInterval, showExtremes, defaultView, lineMode, gridLines,
+  showHeaderValues, showMinMaxBand), alte chartStyle-Werte und alte Schalterwerte 0/1 werden beim <code>reload</code> automatisch umgestellt; danach <code>save</code> ausf&uuml;hren.
+</ul>
+
+=end html_DE
+
+=cut
