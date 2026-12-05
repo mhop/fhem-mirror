@@ -399,6 +399,25 @@ sub TCM_CRC8($) {
   return sprintf("%02X", $crc);
 }
 
+# Validate the ESP3 header before trusting its length.  Keep the first
+# byte-aligned sync byte when non-ESP3 data (e.g. serial-server keepalives)
+# precedes a frame.  Partial headers are preserved for the next read.
+sub TCM_ESP3_Align($$) {
+  my ($name, $dataRef) = @_;
+  while (1) {
+    if ($$dataRef !~ /^55/) {
+      $$dataRef =~ s/^(?:[0-9A-F]{2})*?(?=55)//;
+      $$dataRef = '' if ($$dataRef !~ /^55/);
+    }
+    return 0 if (length($$dataRef) < 12);  # 6-byte ESP3 header
+    my $crc = substr($$dataRef, 10, 2);
+    my $mycrc = TCM_CRC8(substr($$dataRef, 2, 8));
+    return 1 if ($crc eq $mycrc);
+    Log3 $name, 2, "TCM $name wrong header checksum: got $crc, computed $mycrc";
+    $$dataRef = substr($$dataRef, 2);  # skip candidate sync byte only
+  }
+}
+
 # Read
 # called from the global loop, when the select for hash->{FD} reports data
 sub TCM_Read($) {
@@ -483,27 +502,21 @@ sub TCM_Read($) {
   } else {
     # TCM310 / ESP3
 
-    while ($data =~ m/^55(....)(..)(..)(..)/) {
-      my ($ldata, $lodata, $packetType, $crc) = (hex($1), hex($2), hex($3), $4);
+    while (TCM_ESP3_Align($name, \$data)) {
+      my ($ldata, $lodata, $packetType) =
+        (hex(substr($data, 2, 4)), hex(substr($data, 6, 2)), hex(substr($data, 8, 2)));
       my $tlen = 2 * (7 + $ldata + $lodata);
-      # data telegram incomplete
+      # Complete body is needed only after its header CRC8H is valid.
       last if (length($data) < $tlen);
       my $rest = substr($data, $tlen);
       $data = substr($data, 0, $tlen);
 
       Log3 $name, 5, "TCM $name received ESP: $data";
 
-      my $hdr = substr($data, 2, 8);
       my $mdata = substr($data, 12, $ldata * 2);
       my $odata = substr($data, 12 + $ldata * 2, $lodata * 2);
-      my $mycrc = TCM_CRC8($hdr);
-      if ($mycrc ne $crc) {
-        Log3 $name, 2, "TCM $name wrong header checksum: got $crc, computed $mycrc" ;
-        $data = $rest;
-        next;
-      }
-      $mycrc = TCM_CRC8($mdata . $odata);
-      $crc  = substr($data, -2);
+      my $mycrc = TCM_CRC8($mdata . $odata);
+      my $crc  = substr($data, -2);
       if ($mycrc ne $crc) {
         Log3 $name, 2, "TCM $name wrong data checksum: got $crc, computed $mycrc" ;
         $data = $rest;
@@ -649,10 +662,8 @@ sub TCM_Read($) {
       push(@{$hash->{helper}{rcvCounter}}, time() + 0) if (AttrVal($hash->{NAME}, 'msgCounter', 'off') eq 'on');
     }
 
-    if(length($data) >= 4) {
-      $data =~ s/.*55/55/ if($data !~ m/^55/);
-      $data = "" if($data !~ m/^55/);
-    }
+    # The remaining bytes are either an incomplete valid ESP3 frame/header
+    # or a partial sync byte.  TCM_ESP3_Align will continue on the next read.
 
   }
   $hash->{PARTIAL} = $data;
@@ -1090,46 +1101,53 @@ sub TCM_ReadAnswer($$) {
   # 2 seconds timeout
   my $to = 2;
   for (;;) {
-    if ($^O =~ m/Win/ && $hash->{USBDev}) {
-      $hash->{USBDev}->read_const_time($to*1000); # set timeout (ms)
-      # Read anstatt input sonst funzt read_const_time nicht.
-      $buf = $hash->{USBDev}->read(999);
-      if (length($buf) == 0) {
-        if (length($data) == 0) {
+    # A radio packet and its command response may arrive in one TCP read.
+    # Consume already buffered complete ESP3 frames before blocking on select.
+    my $bufferedFrame = 0;
+    if ($hash->{MODEL} ne "ESP2" && TCM_ESP3_Align($name, \$data)) {
+      my $tlen = 2 * (7 + hex(substr($data, 2, 4)) + hex(substr($data, 6, 2)));
+      $bufferedFrame = (length($data) >= $tlen);
+    }
+    if (!$bufferedFrame) {
+      if ($^O =~ m/Win/ && $hash->{USBDev}) {
+        $hash->{USBDev}->read_const_time($to*1000); # set timeout (ms)
+        # Read anstatt input sonst funzt read_const_time nicht.
+        $buf = $hash->{USBDev}->read(999);
+        if (length($buf) == 0) {
+          $hash->{PARTIAL} = $data;
           shift(@{$hash->{helper}{awaitCmdResp}});
           return ("Timeout reading answer for $arg", undef);
+        } else {
+          $data .= uc(unpack('H*', $buf));
         }
-      } else {
-        $data .= uc(unpack('H*', $buf));
-      }
 
-    } else {
-      if (!$hash->{FD}) {
-        shift(@{$hash->{helper}{awaitCmdResp}});
-        return ("Device lost when reading answer for $arg", undef);
-      }
-      vec($rin, $hash->{FD}, 1) = 1;
-      my $nfound = select($rin, undef, undef, $to);
-      if ($nfound < 0) {
-        next if ($! == EAGAIN() || $! == EINTR() || $! == 0);
-        my $err = $!;
-        DevIo_Disconnected($hash);
-        shift(@{$hash->{helper}{awaitCmdResp}});
-        return("Device error: $err", undef);
-      } elsif ($nfound == 0) {
-        if (length($data) == 0) {
+      } else {
+        if (!$hash->{FD}) {
+          shift(@{$hash->{helper}{awaitCmdResp}});
+          return ("Device lost when reading answer for $arg", undef);
+        }
+        vec($rin, $hash->{FD}, 1) = 1;
+        my $nfound = select($rin, undef, undef, $to);
+        if ($nfound < 0) {
+          next if ($! == EAGAIN() || $! == EINTR() || $! == 0);
+          my $err = $!;
+          DevIo_Disconnected($hash);
+          shift(@{$hash->{helper}{awaitCmdResp}});
+          return("Device error: $err", undef);
+        } elsif ($nfound == 0) {
+          $hash->{PARTIAL} = $data;
           shift(@{$hash->{helper}{awaitCmdResp}});
           return ("Timeout reading response for $arg", undef);
+        } else {
+          $buf = DevIo_SimpleRead($hash);
+          if(!defined($buf)) {
+            shift(@{$hash->{helper}{awaitCmdResp}});
+            return ("No response data for $arg", undef);
+          }
+          $data .= uc(unpack('H*', $buf));
         }
-      } else {
-        $buf = DevIo_SimpleRead($hash);
-        if(!defined($buf)) {
-          shift(@{$hash->{helper}{awaitCmdResp}});
-          return ("No response data for $arg", undef);
-        }
-        $data .= uc(unpack('H*', $buf));
       }
-    }
+    } # end if: no complete buffered frame
 
     if (length($data) > 4) {
       #Log3 $name, 5, "TCM $name received ESP: $data";
@@ -1155,37 +1173,20 @@ sub TCM_ReadAnswer($$) {
 
       } else {
         # TCM 310
-        if($data !~ m/^55/) {
-          $data =~ s/.*55/55/;
-          if ($data !~ m/^55/) {
-            #$data = '';
-            $hash->{PARTIAL} = '';
-            shift(@{$hash->{helper}{awaitCmdResp}});
-            return ("$arg: Bogus answer received: $data", undef);
-          }
-          $hash->{PARTIAL} = $data;
-        }
-        next if ($data !~ m/^55(....)(..)(..)(..)/);
-        my ($ldata, $lodata, $packetType, $crc) = (hex($1), hex($2), hex($3), $4);
+        next unless TCM_ESP3_Align($name, \$data);
+        my ($ldata, $lodata, $packetType) =
+          (hex(substr($data, 2, 4)), hex(substr($data, 6, 2)), hex(substr($data, 8, 2)));
         my $tlen = 2 * (7 + $ldata + $lodata);
-        # data telegram incomplete
         next if (length($data) < $tlen);
         my $rest = substr($data, $tlen);
         $data = substr($data, 0, $tlen);
 
         Log3 $name, 5, "TCM $name received ESP: $data";
 
-        my $hdr = substr($data, 2, 8);
         my $mdata = substr($data, 12, $ldata * 2);
         my $odata = substr($data, 12 + $ldata * 2, $lodata * 2);
-        my $mycrc = TCM_CRC8($hdr);
-        if ($crc ne $mycrc) {
-          $hash->{PARTIAL} = $rest;
-          shift(@{$hash->{helper}{awaitCmdResp}});
-          return ("wrong header checksum: got $crc, computed $mycrc", undef);
-        }
-        $mycrc = TCM_CRC8($mdata . $odata);
-        $crc  = substr($data, -2);
+        my $mycrc = TCM_CRC8($mdata . $odata);
+        my $crc  = substr($data, -2);
         if ($crc ne $mycrc) {
           $hash->{PARTIAL} = $rest;
           shift(@{$hash->{helper}{awaitCmdResp}});
