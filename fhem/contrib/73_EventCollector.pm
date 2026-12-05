@@ -2,7 +2,7 @@
 #
 #  73_EventCollector.pm
 #
-#  $Id: 73_EventCollector.pm 0402 2026-12-04 00:00:00Z schwatter $
+#  $Id: 73_EventCollector.pm 0405 2026-12-05 00:00:00Z schwatter $
 #
 #  Collects numeric events of any devices and shows them in FHEMWEB as an
 #  ECharts mini card (live sparkline) or full diagram.
@@ -54,7 +54,7 @@ use Time::Local qw(timelocal timegm);
 
 use vars qw($FW_ME %data);
 
-my $EventCollector_Version = '4.02';
+my $EventCollector_Version = '4.05';
 my $EventCollector_Echarts = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
 my $EventCollector_Num     = qr/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/;
 my $EventCollector_LineRe  = qr/^(\d{4})-(\d\d)-(\d\d)_(\d\d):(\d\d):(\d\d)\s+(\S+)\s+([^:\s]+):\s*($EventCollector_Num)/;
@@ -114,7 +114,7 @@ my %EventCollector_StyleRenamed = ('modern-area' => 'gradient', 'clean-line' => 
                                    'soft-pastel' => 'pastel', 'soft-pastel-clean' => 'pastel');
 
 # Attribute mit on/off und ihr Standardwert
-my %EventCollector_OnOffAttrs = (ecDebug => 'off', cardShowExtremes => 'off', cardBackground => 'off', chartMinMaxBand => 'on',
+my %EventCollector_OnOffAttrs = (ecDebug => 'off', cardShowExtremes => 'off', cardBackground => 'off', chartMinMaxBand => 'on', cardGaugeTrend => 'on',
                                  chartShowHeaderValues => 'top');
 
 sub EventCollector_MigrateAll($) {
@@ -167,7 +167,7 @@ sub EventCollector_AttrListFor($) {
                . "seriesColors:textField-long positiveNegativeColors hideSeries deviceLabels seriesLabel:auto,reading,device,full echartsUrl ecDebug:on,off ";
     my $card   = "cardStyle:gradient,line,neon,dark,pastel,sunset,ocean,mono,glass,bars cardLayout:stacked,side "
                . "cardBackground:on,off cardTitle cardReadings:textField-long cardHours cardMaxPoints "
-               . "cardBufferSaveInterval cardShowExtremes:on,off ";
+               . "cardBufferSaveInterval cardShowExtremes:on,off cardGauge:textField-long cardGaugeTrend:on,off ";
     my $chart  = "chartStyle:gradient,line,neon,dark,pastel,sunset,ocean,mono,glass chartDefaultView:raw,hour,day,month,year chartHours "
                . "chartType:auto,line,bar,stacked chartLineMode:step,line,smooth chartGridLines:none,x,y,both "
                . "chartShowHeaderValues:top,left,right,off chartMinMaxBand:on,off chartRawKeepMonths chartRawArchive:gzip,delete ";
@@ -1198,7 +1198,16 @@ sub EventCollector_Attr($$$$) {
     elsif ($attr =~ /^(cardMaxPoints|interval|cardBufferSaveInterval|graphHeight)$/ && $cmd eq "set") {
         return "$attr: ganze Zahl erwartet" if ($val !~ /^\d+$/);
     }
-    elsif ($attr =~ /^(ecDebug|cardShowExtremes|cardBackground|chartMinMaxBand)$/ && $cmd eq "set") {
+    elsif ($attr eq "cardGauge" && $cmd eq "set") {
+        # je Zeile (oder durch | getrennt): "<spec>" für alle oder "<device:reading>=<spec>" für eine Serie
+        foreach my $line (split(/\s*(?:\n|\|)\s*/, $val)) {
+            next if ($line =~ /^\s*$/);
+            my ($key, $spec) = $line =~ /^([^\s=]+)\s*=\s*(.*)$/ ? ($1, $2) : ("", $line);
+            my $err = EventCollector_CheckGauge($spec);
+            return "cardGauge" . ($key ne "" ? " ($key)" : "") . ": $err" if ($err);
+        }
+    }
+    elsif ($attr =~ /^(ecDebug|cardShowExtremes|cardBackground|chartMinMaxBand|cardGaugeTrend)$/ && $cmd eq "set") {
         return "$attr: on oder off erwartet" if ($val !~ /^(on|off|0|1)$/);
     }
     elsif ($attr eq "seriesLabel" && $cmd eq "set") {
@@ -1244,6 +1253,32 @@ sub EventCollector_FW_summaryFn {
     my ($FW_wname, $d, $room, $pageHash) = @_;
     my $hash = $defs{$d} or return '';
     return EventCollector_BuildHTML($hash, 0);
+}
+
+# cardGauge: on | off | [<min> <max>] [<vorlage> | <farbe>,<farbe>,... | <bis>:<farbe> ...]
+my $EventCollector_ColorRe = qr/^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,%]+\))$/;
+sub EventCollector_CheckGauge($) {
+    my ($val) = @_;
+    my @t = split(/\s+/, $val // "");
+    return undef if (@t == 1 && $t[0] =~ /^(on|off)$/);
+    my $num = qr/^-?\d+(\.\d+)?$/;
+    if (@t >= 2 && $t[0] =~ $num && $t[1] =~ $num) {
+        return "Min muss kleiner als Max sein" if ($t[0] >= $t[1]);
+        splice(@t, 0, 2);
+    } elsif (@t && $t[0] =~ $num) {
+        return "Min und Max angeben, z. B. 0 40";
+    }
+    return undef unless (@t);
+    return undef if (@t == 1 && $t[0] =~ /^(temp|humidity|power|co2)$/);
+    if (@t == 1 && $t[0] =~ /,/) {
+        foreach my $c (split(/,/, $t[0])) { return "unbekannte Farbe '$c'" if ($c !~ $EventCollector_ColorRe); }
+        return undef;
+    }
+    foreach my $x (@t) {
+        my ($v, $c) = $x =~ /^(-?\d+(?:\.\d+)?):(.+)$/ or return "'$x' erwartet als <bis-Wert>:<Farbe>";
+        return "unbekannte Farbe '$c'" if ($c !~ $EventCollector_ColorRe);
+    }
+    return undef;
 }
 
 # chartShowHeaderValues: top (über dem Diagramm) | left | right | off; alte Werte 1/0
@@ -1299,6 +1334,8 @@ sub EventCollector_BuildHTML($$) {
         gridLines      => AttrVal($name, "chartGridLines", "y"),
         posNeg         => AttrVal($name, "positiveNegativeColors", ""),
         showExtremes   => EventCollector_On($name, "cardShowExtremes"),
+        gauge          => AttrVal($name, "cardGauge", ""),
+        gaugeTrend     => EventCollector_On($name, "cardGaugeTrend"),
         showHeader     => EventCollector_HeaderMode(AttrVal($name, "chartShowHeaderValues", "top")),
         showBand       => EventCollector_On($name, "chartMinMaxBand"),
         deviceLabels   => AttrVal($name, "deviceLabels", ""),
@@ -1531,6 +1568,24 @@ sub EventCollector_BuildHTML($$) {
     <a id="EventCollector-attr-cardShowExtremes"></a>
     <li><b>cardShowExtremes</b> on|off<br>
       <code>on</code> shows minimum and maximum of the first series over the stored values below the large value (layout stacked only). Default off.</li>
+    <a id="EventCollector-attr-cardGauge"></a>
+    <li><b>cardGauge</b> on | off | [&lt;min&gt; &lt;max&gt;] [&lt;preset&gt; | &lt;color&gt;,&lt;color&gt;,... | &lt;upTo&gt;:&lt;color&gt; ...]<br>
+      Shows the card as a gauge (one per series, up to 3 side by side) instead of the line. Easiest via the editor in the detail view.<br>
+      <code>on</code>: range and colors from the unit (&deg;C -10..40, % 0..100, ppm 400..2000, W/kW 0..highest value seen; the range grows with the values, also into negative). The arc fills from 0, negative values to the left.<br>
+      Presets: <code>temp</code>, <code>humidity</code>, <code>power</code>, <code>co2</code>.<br>
+      Color list separated by comma = smooth gradient from min to max. <code>upTo:color</code> = fixed sections.<br>
+      Colors as name or #rrggbb. With <code>cardShowExtremes on</code> min/max are marked on the arc.<br>
+      Examples:<br>
+      <code>attr c1 cardGauge on</code><br>
+      <code>attr c1 cardGauge 0 40 blue,green,red</code><br>
+      <code>attr c1 cardGauge 0 40 18:#1e88e5 24:#43a047 28:#fb8c00 40:#e53935</code><br>
+      <code>attr c1 cardGauge -10 40 temp</code><br>
+      Separate settings per series: one entry per line (or separated by <code>|</code>), <code>device:reading=&lt;setting&gt;</code>.
+      A line without <code>=</code> applies to all other series, <code>off</code> = no gauge for this series:<br>
+      <code>attr c1 cardGauge on | WZ:temperature=-10 40 temp | Meter:power=-3000 3000 red,yellow,green | WZ:battery=off</code></li>
+    <a id="EventCollector-attr-cardGaugeTrend"></a>
+    <li><b>cardGaugeTrend</b> on|off<br>
+      Thin trend line below the gauge. Default on.</li>
   </ul>
   <br>
 
@@ -1781,6 +1836,24 @@ sub EventCollector_BuildHTML($$) {
     <a id="EventCollector-attr-cardShowExtremes"></a>
     <li><b>cardShowExtremes</b> on|off<br>
       <code>on</code> zeigt Minimum und Maximum der ersten Serie &uuml;ber die gespeicherten Werte unter dem gro&szlig;en Wert (nur Layout stacked). Standard off.</li>
+    <a id="EventCollector-attr-cardGauge"></a>
+    <li><b>cardGauge</b> on | off | [&lt;min&gt; &lt;max&gt;] [&lt;vorlage&gt; | &lt;farbe&gt;,&lt;farbe&gt;,... | &lt;bis&gt;:&lt;farbe&gt; ...]<br>
+      Zeigt die Card als Gauge (eine je Serie, bis zu 3 nebeneinander) statt als Linie. Am einfachsten &uuml;ber den Editor in der Detailansicht.<br>
+      <code>on</code>: Bereich und Farben aus der Einheit (&deg;C -10..40, % 0..100, ppm 400..2000, W/kW 0..h&ouml;chster gesehener Wert; der Bereich w&auml;chst mit den Werten, auch ins Negative). Der Bogen f&uuml;llt ab 0, negative Werte nach links.<br>
+      Vorlagen: <code>temp</code>, <code>humidity</code>, <code>power</code>, <code>co2</code>.<br>
+      Farbliste mit Komma = flie&szlig;ender Verlauf von Min nach Max. <code>bis:farbe</code> = feste Abschnitte.<br>
+      Farben als Name oder #rrggbb. Mit <code>cardShowExtremes on</code> werden Min/Max am Bogen markiert.<br>
+      Beispiele:<br>
+      <code>attr c1 cardGauge on</code><br>
+      <code>attr c1 cardGauge 0 40 blue,green,red</code><br>
+      <code>attr c1 cardGauge 0 40 18:#1e88e5 24:#43a047 28:#fb8c00 40:#e53935</code><br>
+      <code>attr c1 cardGauge -10 40 temp</code><br>
+      Eigene Einstellungen je Serie: ein Eintrag pro Zeile (oder mit <code>|</code> getrennt), <code>device:reading=&lt;einstellung&gt;</code>.
+      Eine Zeile ohne <code>=</code> gilt f&uuml;r alle &uuml;brigen Serien, <code>off</code> = keine Gauge f&uuml;r diese Serie:<br>
+      <code>attr c1 cardGauge on | WZ:temperature=-10 40 temp | Zaehler:power=-3000 3000 red,yellow,green | WZ:battery=off</code></li>
+    <a id="EventCollector-attr-cardGaugeTrend"></a>
+    <li><b>cardGaugeTrend</b> on|off<br>
+      D&uuml;nne Verlaufslinie unter der Gauge. Standard on.</li>
   </ul>
   <br>
 

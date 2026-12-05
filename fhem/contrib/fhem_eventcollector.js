@@ -2,7 +2,7 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0402 2026-12-04 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0405 2026-12-05 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
  *   fast-Modus : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.02';
+  var VERSION = '4.05';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -378,10 +378,14 @@
     var dev = cfg.dev;
     var cs = styleOf(cfg.cardStyle);
     var pal = PALETTES[cs.pal];
-    var side = cfg.cardLayout === 'side';
     var maxLen = cfg.maxLen || 60;
     var hidden = hiddenSet(cfg.hideSeries);
     var series = (cfg.series || []).filter(function (s) { return !hidden[s.key] && !hidden[s.dev]; });
+    var gattr = parseGaugeAttr(cfg.gauge), gspecs = {};
+    series.forEach(function (s) { gspecs[s.key] = parseGaugeSpec(gaugeSpecFor(gattr, s)); });
+    var gSeries = series.filter(function (s) { return gspecs[s.key].on; }).slice(0, GAUGE_MAX);
+    var gaugeMode = gSeries.length > 0;
+    var side = cfg.cardLayout === 'side' && !gaugeMode;
     var names = buildNames(series, cfg.deviceLabels, cfg.seriesLabel);
     var ownLabels = parseLabels(cfg.deviceLabels);
     var info = (cfg.info || []).map(function (x) { return { label: x.label, unit: x.unit || '', value: x.value }; });
@@ -408,8 +412,27 @@
       card.appendChild(tRow);
     }
 
-    var chartEl, title, big, unitEl, trendEl, extEl, right, list;
-    if (side) {
+    var chartEl, title, big, unitEl, trendEl, extEl, right, list, gaugeRow, gaugeEls = [], gauges = [];
+    if (gaugeMode) {
+      // Gauges nebeneinander, darunter Zusatzwerte und optional die Verlaufslinie
+      var gh = Math.max(120, Math.min(190, cfg.gaugeHeight || 150));
+      gaugeRow = mk('div', 'display:flex;gap:6px;');
+      gSeries.forEach(function (s) {
+        var g = mk('div', 'flex:1 1 0;min-width:0;height:' + gh + 'px;cursor:pointer;');
+        g.title = 'Klicken zum Ein-/Ausblenden im Verlauf';
+        g.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
+        gaugeEls.push(g); gaugeRow.appendChild(g);
+      });
+      extEl = mk('div', 'font-size:11px;opacity:.65;margin-top:2px;');
+      card.appendChild(gaugeRow); card.appendChild(extEl);
+      if (cfg.gaugeTrend) {
+        chartEl = mk('div', 'height:50px;margin:2px -12px 0 -12px;');
+        card.appendChild(chartEl);
+      } else {
+        chartEl = mk('div', 'display:none;');
+        card.style.paddingBottom = '8px';
+      }
+    } else if (side) {
       var body = mk('div', 'display:flex;align-items:center;gap:16px;');
       list = mk('div', 'display:grid;grid-template-columns:auto auto;column-gap:18px;row-gap:5px;font-size:12px;flex:0 0 auto;align-content:center;');
       chartEl = mk('div', 'flex:1 1 auto;min-width:0;height:' + (cfg.height || 110) + 'px;');
@@ -488,7 +511,70 @@
       });
     }
 
+    function updateGauges() {
+      var tc = cs.fg || textColorOf(box);
+      gSeries.forEach(function (s, i) {
+        var ch = gauges[i];
+        if (!ch) return;
+        var a = buf[s.key] || [], l = lastOf(s.key);
+        var g = gaugeScale(gspecs[s.key], s, a.map(function (x) { return x[1]; }));
+        var v = l ? l[1] : null;
+        var vc = v === null ? alpha(tc, 0.4) : (g.auto && s.neg && v < 0) ? s.neg : gaugeColorAt(g, Math.max(g.min, Math.min(g.max, v)));
+        var w = ch.getWidth() || 150, h = ch.getHeight() || 150;
+        var R = Math.max(40, Math.min(w * 0.46, h * 0.5)), aw = Math.max(6, Math.round(R * 0.14));
+        var base = { type: 'gauge', startAngle: 215, endAngle: -35, min: g.min, max: g.max,
+                     radius: R, center: [w / 2, h * 0.5 + R * 0.12], splitNumber: 1, animationDurationUpdate: 700 };
+        var main = Object.assign({}, base, {
+          id: 'g_main',
+          // Skala blass, darüber der Bogen bis zum aktuellen Wert in dessen Farbe
+          // kein progress: ECharts stürzt ab, wenn progress.show umschaltet; Füllung daher über die Skalenfarben
+          axisLine: { roundCap: false, lineStyle: { width: aw, color: gaugeLine(g, v, g.auto && s.neg ? s.neg : '', 0.22, vc),
+                                                     shadowBlur: cs.glow || 0, shadowColor: cs.glow ? vc : 'transparent' } },
+          progress: { show: false },
+          pointer: { show: false }, anchor: { show: false },
+          axisTick: { show: false }, splitLine: { show: false },
+          axisLabel: { show: R >= 55, distance: aw + 3, color: alpha(tc, 0.55), fontSize: 9, formatter: function (x) { return fmtNum(x); } },
+          title: { show: true, offsetCenter: [0, Math.round(R * 0.62)], color: alpha(tc, 0.8), fontSize: 11, overflow: 'truncate', width: R * 1.1 },
+          detail: { offsetCenter: [0, 0], valueAnimation: true,
+                    formatter: function (x) { return '{v|' + fmtNum(x) + '}' + (s.unit ? '{u| ' + s.unit + '}' : ''); },
+                    rich: { v: { fontSize: Math.max(14, Math.min(34, Math.round(R * 0.4))), fontWeight: 600, color: tc },
+                            u: { fontSize: Math.max(10, Math.round(R * 0.16)), color: alpha(tc, 0.7) } } },
+          data: [{ value: v === null ? g.min : v, name: names[s.key] }]
+        });
+        if (v === null) main.detail.formatter = function () { return '{v|–}'; };
+        var opt = { series: [main] };
+        if (cfg.showExtremes && a.length) {      // Min/Max der Puffer-Werte als Markierungen am Bogen
+          var mn = Infinity, mx = -Infinity;
+          a.forEach(function (x) { if (x[1] < mn) mn = x[1]; if (x[1] > mx) mx = x[1]; });
+          opt.series.push(Object.assign({}, base, {
+            id: 'g_ext', axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { show: false },
+            progress: { show: false }, anchor: { show: false }, title: { show: false }, detail: { show: false },
+            pointer: { icon: 'triangle', length: Math.round(aw * 0.7), width: Math.round(aw * 0.8), offsetCenter: [0, -Math.round(R - aw - 3)] },
+            tooltip: { show: false }, silent: true,
+            data: [{ value: mn, itemStyle: { color: alpha(tc, 0.6) } }, { value: mx, itemStyle: { color: alpha(tc, 0.6) } }]
+          }));
+        }
+        ch.setOption(opt, { replaceMerge: ['series'] });
+      });
+    }
+
     function updateHead() {
+      if (gaugeMode) {
+        updateGauges();
+        extEl.innerHTML = '';
+        if (cfg.showExtremes && series.length === 1 && buf[series[0].key].length) {
+          var a0 = buf[series[0].key], mn0 = Infinity, mx0 = -Infinity;
+          a0.forEach(function (x) { if (x[1] < mn0) mn0 = x[1]; if (x[1] > mx0) mx0 = x[1]; });
+          extEl.appendChild(mk('div', 'text-align:center;', '↓ ' + withUnit(mn0, series[0].unit) + '   ↑ ' + withUnit(mx0, series[0].unit)));
+        }
+        info.forEach(function (x) {
+          var r = mk('div', 'text-align:center;');
+          r.appendChild(mk('span', '', x.label + ': '));
+          r.appendChild(mk('b', '', infoText(x)));
+          extEl.appendChild(r);
+        });
+        return;
+      }
       if (side) { updateSide(); return; }
       var p = series[0];
       if (!p) { title.textContent = 'Keine Serien – Attribut watchList setzen'; big.textContent = '–'; return; }
@@ -550,7 +636,7 @@
       var opt = {
         animationDurationUpdate: 700,
         animationEasingUpdate: 'cubicOut',
-        grid: { left: side ? 4 : 0, right: 14, top: 14, bottom: side ? 4 : 0 },   // Platz für den Puls
+        grid: { left: side ? 4 : 0, right: 14, top: gaugeMode ? 8 : 14, bottom: side ? 4 : 0 },   // Platz für den Puls
         xAxis: { type: 'time', show: false, min: winStart, max: now },
         yAxis: (units.length ? units : ['']).map(function () {
           return { type: 'value', show: false, scale: true,
@@ -647,15 +733,184 @@
     registerInforms(box, dev, series.map(function (s) { return s.key; }), onTick, info.length, onInfo);
     loadECharts(cfg.echarts, function (err) {
       if (err) { chartEl.innerHTML = '<div style="font-size:11px;opacity:.6;padding:8px 12px">ECharts konnte nicht geladen werden</div>'; return; }
-      inst.chart = window.echarts.init(chartEl, null, { renderer: 'canvas' });
-      track(inst);
+      gaugeEls.forEach(function (el) { gauges.push(window.echarts.init(el, null, { renderer: 'canvas' })); });
+      if (gaugeEls.length) {
+        var gResize = function () { gauges.forEach(function (c) { c.resize(); }); updateGauges(); };
+        try { new window.ResizeObserver(throttle(gResize, 150)).observe(gaugeRow); } catch (e) { window.addEventListener('resize', gResize); }
+      }
+      if (!gaugeMode || cfg.gaugeTrend) {
+        inst.chart = window.echarts.init(chartEl, null, { renderer: 'canvas' });
+        track(inst);
+      }
       render();
     });
 
     var iv = setInterval(function () {      // Kante "jetzt" mitwandern lassen
-      if (!attached(box)) { clearInterval(iv); if (inst.chart) inst.chart.dispose(); inst.chart = null; return; }
+      if (!attached(box)) {
+        clearInterval(iv); if (inst.chart) inst.chart.dispose(); inst.chart = null;
+        gauges.forEach(function (c) { c.dispose(); }); gauges = [];
+        return;
+      }
       render();
     }, 30000);
+  }
+
+
+  /* ------------------------------------------------------------------ */
+  /* Gauge (cardGauge): Bereich und Farben                                */
+  /*   on | [min max] [vorlage | farbe,farbe,... | bis:farbe ...]         */
+  /* ------------------------------------------------------------------ */
+  var GAUGE_PRESETS = {
+    temp:     { label: 'Temperatur', min: -10, max: 40,
+                stops: [[0, '#1e88e5'], [18, '#29b6f6'], [22, '#43a047'], [26, '#fb8c00'], [40, '#e53935']] },
+    humidity: { label: 'Feuchte', min: 0, max: 100,
+                stops: [[30, '#fb8c00'], [40, '#fdd835'], [60, '#43a047'], [70, '#29b6f6'], [100, '#1e88e5']] },
+    power:    { label: 'Leistung', min: 0, max: null, colors: ['#43a047', '#fdd835', '#e53935'] },
+    co2:      { label: 'CO₂', min: 400, max: 2000,
+                stops: [[800, '#43a047'], [1000, '#c0ca33'], [1400, '#fb8c00'], [2000, '#e53935']] }
+  };
+  var GAUGE_MAX = 3;
+
+  function presetForUnit(u) {
+    u = (u || '').replace(/\s/g, '');
+    if (/^°?[CF]$|^°$/.test(u)) return 'temp';
+    if (/^%/.test(u)) return 'humidity';
+    if (/^ppm$/i.test(u)) return 'co2';
+    if (/^(k|M)?(W|VA|A)$/.test(u)) return 'power';
+    return '';
+  }
+
+  // Rohe Zerlegung (auch für den Editor)
+  function parseGaugeSpec(str) {
+    var t = String(str || '').trim().split(/\s+/).filter(Boolean);
+    var r = { on: false, min: null, max: null, kind: 'auto', preset: '', colors: [], stops: [] };
+    if (!t.length || (t.length === 1 && t[0] === 'off')) return r;
+    r.on = true;
+    if (t.length === 1 && t[0] === 'on') return r;
+    var num = /^-?\d+(\.\d+)?$/;
+    if (t.length >= 2 && num.test(t[0]) && num.test(t[1])) { r.min = Number(t[0]); r.max = Number(t[1]); t = t.slice(2); }
+    if (!t.length) return r;
+    if (t.length === 1 && GAUGE_PRESETS[t[0]]) { r.kind = 'preset'; r.preset = t[0]; return r; }
+    if (t.length === 1 && t[0].indexOf(',') > -1) { r.kind = 'gradient'; r.colors = t[0].split(',').filter(Boolean); return r; }
+    t.forEach(function (x) {
+      var m = /^(-?\d+(?:\.\d+)?):(.+)$/.exec(x);
+      if (m) r.stops.push([Number(m[1]), m[2]]);
+    });
+    r.stops.sort(function (a, b) { return a[0] - b[0]; });
+    if (r.stops.length) r.kind = 'sections';
+    return r;
+  }
+
+  // cardGauge mit mehreren Einträgen (Zeilen oder |): "spec" = für alle, "dev:reading=spec" = nur diese Serie
+  function parseGaugeAttr(str) {
+    var r = { def: '', per: {}, order: [] };
+    String(str || '').split(/\s*(?:\n|\|)\s*/).forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      var m = /^([^\s=]+)\s*=\s*(.*)$/.exec(line);
+      if (m) { if (!(m[1] in r.per)) r.order.push(m[1]); r.per[m[1]] = m[2].trim(); }
+      else r.def = line;
+    });
+    return r;
+  }
+  function gaugeSpecFor(ga, s) {
+    var k = [s.dev + ':' + s.reading, s.key, s.dev].filter(function (x) { return x in ga.per; })[0];
+    return k !== undefined ? ga.per[k] : ga.def;
+  }
+
+  function niceCeil(v) {
+    if (!(v > 0)) return 1;
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10)), f = v / p;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  }
+
+  // Fertige Skala für eine Serie: {min, max, stops|colors}
+  function gaugeScale(spec, s, values) {
+    var p = spec.kind === 'preset' ? GAUGE_PRESETS[spec.preset]
+          : spec.kind === 'auto' ? GAUGE_PRESETS[presetForUnit(s.unit)] : null;
+    var g = { min: 0, max: null, stops: null, colors: null };
+    if (p) { g.min = p.min; g.max = p.max; g.stops = p.stops || null; g.colors = p.colors || null; }
+    if (spec.kind === 'gradient') g.colors = spec.colors;
+    if (spec.kind === 'sections') g.stops = spec.stops;
+    if (!g.stops && !g.colors) g.colors = [alpha(s.color, 0.55), s.color];
+    g.auto = spec.kind === 'auto' && !g.stops && !p;
+    if (spec.min !== null) { g.min = spec.min; g.max = spec.max; return g; }
+    // ohne festes Min/Max: Bereich wächst mit den gesehenen Werten (auch ins Negative)
+    var mx = -Infinity, mn = Infinity;
+    values.forEach(function (v) { if (v > mx) mx = v; if (v < mn) mn = v; });
+    if (isFinite(mn) && mn < g.min) g.min = mn < 0 ? -niceCeil(-mn * 1.15) : 0;
+    if (g.max === null) g.max = isFinite(mx) && mx > 0 ? niceCeil(mx * 1.15) : (g.min < 0 ? 0 : g.min + 100);
+    else if (isFinite(mx) && mx > g.max) g.max = mx > 0 ? niceCeil(mx * 1.15) : 0;
+    if (g.max <= g.min) g.max = g.min + 100;
+    return g;
+  }
+
+  var colorCtx = null;
+  function toHex(c) {          // beliebige CSS-Farbe -> #rrggbb
+    try {
+      colorCtx = colorCtx || document.createElement('canvas').getContext('2d');
+      colorCtx.fillStyle = '#000'; colorCtx.fillStyle = c;
+      var v = colorCtx.fillStyle;
+      if (v.charAt(0) === '#') return v;
+      var m = /(\d+),\s*(\d+),\s*(\d+)/.exec(v);
+      return m ? '#' + [m[1], m[2], m[3]].map(function (x) { return ('0' + Number(x).toString(16)).slice(-2); }).join('') : '#888888';
+    } catch (e) { return '#888888'; }
+  }
+  function mixHex(a, b, f) {
+    a = toHex(a); b = toHex(b);
+    var o = '#';
+    for (var i = 1; i < 7; i += 2) {
+      var x = parseInt(a.substr(i, 2), 16), y = parseInt(b.substr(i, 2), 16);
+      o += ('0' + Math.round(x + (y - x) * f).toString(16)).slice(-2);
+    }
+    return o;
+  }
+  function gradAt(colors, f) {
+    if (colors.length === 1) return colors[0];
+    f = Math.max(0, Math.min(1, f)) * (colors.length - 1);
+    var i = Math.min(Math.floor(f), colors.length - 2);
+    return mixHex(colors[i], colors[i + 1], f - i);
+  }
+  function gaugeColorAt(g, v) {
+    if (g.stops) {
+      for (var i = 0; i < g.stops.length; i++) if (v <= g.stops[i][0]) return g.stops[i][1];
+      return g.stops[g.stops.length - 1][1];
+    }
+    return gradAt(g.colors, (v - g.min) / (g.max - g.min));
+  }
+  // Skala blass, Bereich zwischen Nullpunkt und Wert in voller Farbe.
+  // Nullpunkt: 0 wenn im Bereich, sonst das nähere Ende -> negative Werte füllen nach links.
+  function gaugeLine(g, v, negColor, fade, vc) {
+    var span = g.max - g.min, bands = gaugeBands(g), segs = [], prev = 0;
+    bands.forEach(function (b) { if (b[0] > prev) segs.push([prev, b[0], b[1]]); prev = b[0]; });
+    var z = g.min < 0 && g.max > 0 ? 0 : (g.max <= 0 ? g.max : g.min);
+    var fz = (z - g.min) / span, fv = v === null ? fz : (Math.max(g.min, Math.min(g.max, v)) - g.min) / span;
+    var fa = Math.min(fz, fv), fb = Math.max(fz, fv), out = [];
+    function push(e, c) {
+      if (out.length && out[out.length - 1][1] === c) out[out.length - 1][0] = e; else out.push([e, c]);
+    }
+    segs.forEach(function (sg) {
+      var a = sg[0], b = sg[1], full = (negColor && fv < fz) ? negColor : (g.colors ? vc : sg[2]);   // Verlauf: Füllung in Wertfarbe (keine Streifen)
+      if (b <= fa || a >= fb) { push(b, alpha(sg[2], fade)); return; }
+      if (a < fa) push(fa, alpha(sg[2], fade));
+      push(Math.min(b, fb), full);
+      if (b > fb) push(b, alpha(sg[2], fade));
+    });
+    return out;
+  }
+
+  function gaugeBands(g) {     // Farbverlauf/Abschnitte für axisLine
+    var out = [], span = g.max - g.min;
+    if (g.stops) {
+      g.stops.forEach(function (st) {
+        var f = (st[0] - g.min) / span;
+        if (f > 0 && f < 1) out.push([f, st[1]]);
+      });
+      out.push([1, gaugeColorAt(g, g.max)]);
+      return out;
+    }
+    for (var i = 1; i <= 24; i++) out.push([i / 24, gradAt(g.colors, (i - 0.5) / 24)]);
+    return out;
   }
 
   /* ------------------------------------------------------------------ */
@@ -1256,6 +1511,154 @@
       };
       [ri2.dev, ri2.rd, ri2.list, iu, il, ibtn].forEach(function (e) { iform.appendChild(e); });
       wrap.appendChild(iform);
+    }
+
+    /* ---- Anzeige: Verlauf oder Gauge (nur Mini-Card), für alle oder je Serie ---- */
+    if (cfg.mode !== 'log') {
+      section('Anzeige');
+      var ga = parseGaugeAttr(cfg.gauge);
+      var eSeries = cfg.series || [];
+      var gBox = mk('div', 'display:flex;flex-direction:column;gap:6px;');
+      var row1 = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;');
+      var tgtSel = mk('select'); tgtSel.title = 'Für welche Serie gilt die Einstellung';
+      var tgtOpt = function (v, t) { var e = document.createElement('option'); e.value = v; e.textContent = t; tgtSel.appendChild(e); };
+      tgtOpt('', 'Gilt für: alle Serien');
+      eSeries.forEach(function (x) { tgtOpt(x.dev + ':' + x.reading, 'Gilt für: ' + x.dev + ':' + x.reading); });
+      var typeSel = mk('select');
+      var gOpts = mk('div', 'display:flex;flex-direction:column;gap:6px;');
+      var row2 = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;');
+      var minIn = mk('input', 'width:70px;'); minIn.type = 'number'; minIn.step = 'any'; minIn.placeholder = 'Min auto';
+      var maxIn = mk('input', 'width:70px;'); maxIn.type = 'number'; maxIn.step = 'any'; maxIn.placeholder = 'Max auto';
+      var colSel = mk('select');
+      var trendOn = mk('input', 'margin:0 4px 0 8px;cursor:pointer;'); trendOn.type = 'checkbox';
+      trendOn.checked = cfg.gaugeTrend !== false && cfg.gaugeTrend !== 0;
+      var trendLab = mk('label', 'display:inline-flex;align-items:center;cursor:pointer;');
+      trendLab.appendChild(trendOn); trendLab.appendChild(document.createTextNode('Verlaufslinie darunter (alle)'));
+      var gradColors = [], secStops = [];
+      var gradRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;');
+      var secRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;');
+
+      function tgtSeries() {
+        var t = tgtSel.value;
+        return eSeries.filter(function (x) { return x.dev + ':' + x.reading === t; })[0] || eSeries[0] || {};
+      }
+      function fillTypes() {
+        typeSel.innerHTML = '';
+        var o = tgtSel.value ? [['inherit', 'wie alle Serien'], ['gauge', 'Gauge'], ['off', 'keine Gauge']]
+                             : [['line', 'Verlauf'], ['gauge', 'Gauge']];
+        o.forEach(function (x) { var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; typeSel.appendChild(e); });
+      }
+      function fillColSel() {
+        var ap = presetForUnit(tgtSeries().unit), keep = colSel.value;
+        colSel.innerHTML = '';
+        [['auto', 'Farben automatisch' + (ap ? ' (' + GAUGE_PRESETS[ap].label + ')' : '')]]
+          .concat(Object.keys(GAUGE_PRESETS).map(function (k) { return ['preset:' + k, 'Vorlage: ' + GAUGE_PRESETS[k].label]; }))
+          .concat([['gradient', 'Farbverlauf'], ['sections', 'Feste Abschnitte']])
+          .forEach(function (x) { var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; colSel.appendChild(e); });
+        if (keep) colSel.value = keep;
+      }
+      // Eingabefelder aus der gespeicherten Einstellung des gewählten Ziels füllen
+      function loadTarget() {
+        fillTypes(); fillColSel();
+        var t = tgtSel.value, own = t ? ga.per[t] : ga.def;
+        var gs = parseGaugeSpec(own !== undefined ? own : ga.def);
+        if (t) typeSel.value = own === undefined ? 'inherit' : (gs.on ? 'gauge' : 'off');
+        else typeSel.value = gs.on ? 'gauge' : 'line';
+        minIn.value = gs.min !== null ? gs.min : ''; maxIn.value = gs.min !== null ? gs.max : '';
+        colSel.value = gs.kind === 'preset' ? 'preset:' + gs.preset : gs.kind;
+        gradColors = (gs.kind === 'gradient' ? gs.colors : GAUGE_PRESETS.power.colors).map(toHex);
+        var ap = presetForUnit(tgtSeries().unit);
+        secStops = (gs.kind === 'sections' ? gs.stops : (GAUGE_PRESETS[ap] && GAUGE_PRESETS[ap].stops) || GAUGE_PRESETS.temp.stops)
+                   .map(function (x) { return [x[0], toHex(x[1])]; });
+        drawGrad(); drawSec(); showParts();
+      }
+      function drawGrad() {
+        gradRow.innerHTML = '';
+        gradRow.appendChild(mk('span', 'opacity:.7;margin-right:4px;', 'von min nach max:'));
+        gradColors.forEach(function (c, i) {
+          var chip = mk('span', chipCss);
+          var pk = mk('input', pickCss); pk.type = 'color'; pk.value = c;
+          pk.addEventListener('input', function () { gradColors[i] = pk.value; });
+          chip.appendChild(pk);
+          if (gradColors.length > 2) {
+            var x = mk('span', 'cursor:pointer;opacity:.6;padding:0 4px;', '✕'); x.title = 'Entfernen';
+            x.onclick = function () { gradColors.splice(i, 1); drawGrad(); };
+            chip.appendChild(x);
+          }
+          gradRow.appendChild(chip);
+        });
+        var add = mk('button', '', '+ Farbe'); add.type = 'button';
+        add.onclick = function () { gradColors.push(gradColors[gradColors.length - 1]); drawGrad(); };
+        gradRow.appendChild(add);
+      }
+      function drawSec() {
+        secRow.innerHTML = '';
+        secStops.forEach(function (st, i) {
+          var chip = mk('span', chipCss);
+          chip.appendChild(mk('span', 'opacity:.7;', 'bis'));
+          var vi = mk('input', 'width:56px;'); vi.type = 'number'; vi.step = 'any'; vi.value = st[0];
+          vi.addEventListener('input', function () { st[0] = vi.value === '' ? '' : Number(vi.value); });
+          var pk = mk('input', pickCss); pk.type = 'color'; pk.value = st[1];
+          pk.addEventListener('input', function () { st[1] = pk.value; });
+          chip.appendChild(vi); chip.appendChild(pk);
+          if (secStops.length > 1) {
+            var x = mk('span', 'cursor:pointer;opacity:.6;padding:0 4px;', '✕'); x.title = 'Entfernen';
+            x.onclick = function () { secStops.splice(i, 1); drawSec(); };
+            chip.appendChild(x);
+          }
+          secRow.appendChild(chip);
+        });
+        var add = mk('button', '', '+ Abschnitt'); add.type = 'button';
+        add.onclick = function () {
+          var l = secStops[secStops.length - 1];
+          secStops.push([l ? Number(l[0]) + 10 : 0, l ? l[1] : '#43a047']); drawSec();
+        };
+        secRow.appendChild(add);
+      }
+      function showParts() {
+        var g = typeSel.value === 'gauge';
+        gOpts.style.display = g ? 'flex' : 'none';
+        gradRow.style.display = g && colSel.value === 'gradient' ? 'flex' : 'none';
+        secRow.style.display = g && colSel.value === 'sections' ? 'flex' : 'none';
+      }
+      // Einstellung aus den Feldern; null bei Fehler
+      function specFromInputs() {
+        var p = [], mn = minIn.value.trim(), mx = maxIn.value.trim(), cv = colSel.value;
+        if (mn !== '' || mx !== '') {
+          if (mn === '' || mx === '' || Number(mn) >= Number(mx)) { statusSpan.textContent = 'Min und Max beide angeben, Min < Max'; return null; }
+          p.push(Number(mn), Number(mx));
+        }
+        if (cv.indexOf('preset:') === 0) p.push(cv.substr(7));
+        else if (cv === 'gradient') p.push(gradColors.join(','));
+        else if (cv === 'sections') {
+          var ok = secStops.filter(function (x) { return x[0] !== '' && isFinite(x[0]); })
+                           .sort(function (a, b) { return a[0] - b[0]; });
+          if (!ok.length) { statusSpan.textContent = 'Mindestens einen Abschnitt angeben'; return null; }
+          ok.forEach(function (x) { p.push(x[0] + ':' + x[1]); });
+        }
+        return p.length ? p.join(' ') : 'on';
+      }
+      var saveG = mk('button', '', 'Übernehmen'); saveG.type = 'button';
+      saveG.onclick = function () {
+        var t = tgtSel.value, ty = typeSel.value, sp = null;
+        if (ty === 'gauge') { sp = specFromInputs(); if (sp === null) return; }
+        if (!t) ga.def = ty === 'gauge' ? sp : '';
+        else if (ty === 'inherit') { delete ga.per[t]; }
+        else { if (!(t in ga.per)) ga.order.push(t); ga.per[t] = ty === 'off' ? 'off' : sp; }
+        var lines = ga.def ? [ga.def] : [];
+        ga.order.forEach(function (k) { if (k in ga.per) lines.push(k + '=' + ga.per[k]); });
+        var cmds = [lines.length ? 'attr ' + dev + ' cardGauge ' + lines.join('\n') : 'deleteattr ' + dev + ' cardGauge'];
+        if (lines.length) cmds.push('attr ' + dev + ' cardGaugeTrend ' + (trendOn.checked ? 'on' : 'off'));
+        run(cmds);
+      };
+      tgtSel.onchange = loadTarget;
+      typeSel.onchange = colSel.onchange = showParts;
+      [tgtSel, typeSel, saveG].forEach(function (e) { row1.appendChild(e); });
+      [minIn, mk('span', 'opacity:.6;', '–'), maxIn, colSel, trendLab].forEach(function (e) { row2.appendChild(e); });
+      gOpts.appendChild(row2); gOpts.appendChild(gradRow); gOpts.appendChild(secRow);
+      gBox.appendChild(row1); gBox.appendChild(gOpts);
+      wrap.appendChild(gBox);
+      loadTarget();
     }
 
     wrap.appendChild(statusSpan);
