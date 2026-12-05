@@ -16949,7 +16949,6 @@ sub __batChargeOptTargetPower {
 				  $diff                = $diff / 60 * (60 - int $minute);                                        # aktuelle (Rest)-Stunde -> zeitgewichteter Ladungsabfluß
                   $otp->{$sbn}{ratio}  = 0;
                   $otp->{$sbn}{target} = ___batApplySocAreas ( { name       => $name,
-                                                                 target     => $bpinmax,                         		# Ladeleistung zur Einordnung
                                                                  target     => ($gridreq 
 																               ? ($surpMeasured 
 																			      ? max($surpMeasured, $bpinreduced) 
