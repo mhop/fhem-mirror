@@ -72,7 +72,7 @@ use MIME::Base64;
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.14.0" => "03.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.15.0" => "05.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "0.1.0"  => "09.12.2020  initiale Version "
 );
 
@@ -394,7 +394,8 @@ my @dd = qw( aiProcess
              aiData_long
              apiCall
              apiProcess
-             batteryManagement
+			 batteryChargeManagement
+			 batterySocManagement
              collectData
              collectData_long
              consumerPlanning
@@ -15875,7 +15876,7 @@ sub _batSocTarget {
 
   return if(!isBatteryUsed ($name));
 
-  debugLog ($paref, 'batteryManagement', "######################### Start Battery Management DebugLog #########################");
+  debugLog ($paref, 'batterySocManagement', "######################### Start Battery SoC Management DebugLog #########################");
 
   for my $bn (1..MAXBATTERIES) {
       $bn      = sprintf "%02d", $bn;
@@ -15905,18 +15906,22 @@ sub _batSocTarget {
       }
 
       if (!$stepSoc) {
-          debugLog ($paref, 'batteryManagement', "SoC Step1 Bat $bn - The SoC-Management is switched off. Battery_OptimumBaseSoC_$bn is set to lowSoC and Battery_ChargeRequest_$bn to '0'.");
+          debugLog ($paref, 'batterySocManagement', "SoC Step1 Bat $bn - The SoC Management is switched off. Battery_OptimumBaseSoC_$bn is set to lowSoC and Battery_ChargeRequest_$bn to '0'.");
 
           ## pvHistory/Readings schreiben
           #################################
           writeToHistory ( { paref => $paref, key => 'batsetsoc'.$bn, val => $lowSoc, day => $day, hour => 99 } );
                     
-          storeReading   ($name, 'Battery_OptimumBaseSoC_'.$bn, $lowSoc.' %');
-          storeReading   ($name, 'Battery_ChargeRequest_'.$bn, 0);
+          storeReading ($name, 'Battery_OptimumBaseSoC_'.$bn, $lowSoc.' %');
+          storeReading ($name, 'Battery_ChargeRequest_'.$bn, 0);
 
           next;
       }
 
+	  ##########
+	  # Step 1 #
+      ##########
+	  
       my $oldd2care = CircularVal ($name, 99, 'days2care'.$bn,            0);
       my $ltsmsr    = CircularVal ($name, 99, 'lastTsMaxSocRchd'.$bn, undef);
       my $soc       = BatteryVal  ($name, $bn, 'bcharge',                 0);                   # aktuelle Ladung in %
@@ -15960,7 +15965,7 @@ sub _batSocTarget {
       my $sf       = __batDeficitShareFactor ($name, $bn);                                      # V 1.59.5 Anteilsfaktor der Batterie XX Ladebedarf an Gesamtladebedarf
       my $pvexpect = $sf * $pvexpraw;
 
-      if ($debug =~ /batteryManagement/xs) {
+      if ($debug =~ /batterySocManagement/xs) {
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - basics -> setup values: lowSoc=$lowSoc %, upSoc=$upSoc %, maxSoc=$maxSoc %, stepSoc=$stepSoc %, careCycle=$careCycle");
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - basics -> pvHistory values: yesterday=$yday, batymaxsoc=$batymaxsoc %, batysetsoc=$batysetsoc %");
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - basics -> current values: SoC=$soc %");
@@ -15971,33 +15976,38 @@ sub _batSocTarget {
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - basics -> expected energy for charging after application Share factor: $pvexpect Wh");
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - compare with SoC history -> preliminary new Target: $target %");
       }
-
+	  
+	  ##########
+	  # Step 2 #
+      ##########
+	  
       ## Pflege-SoC (Soll SoC MAXSOCDEF bei $stepSoc % Steigerung p. Tag)
       #####################################################################
       my $sunset  = CurrentVal ($name, 'sunsetTodayTs',  $t);
       my $sunrise = CurrentVal ($name, 'sunriseTodayTs', $t);
-      #my $delayts = $sunset - 5400;                                                            # Pflege-SoC/Erhöhung SoC erst ab 1,5h vor Sonnenuntergang berechnen/anwenden
-      my $delayts = $sunrise + (($sunset - $sunrise) / 2);                                      # V 1.59.5 neues SoC-Ziel ab ca. Mittag berechnen/anwenden
+      my $delayts = $sunrise + (($sunset - $sunrise) / 2);                                     	# V 1.59.5 neues SoC-Ziel ab ca. Mittag berechnen/anwenden
       my $nt      = (timestampToTimestring ($name, $delayts, $paref->{lang}))[0];
       my $la      = '';
       my $careSoc = $target;
 
       my $ntsmsc    = CircularVal ($name, 99, 'nextTsMaxSocChge'.$bn, $t);
-      my $days2care = max (0, floor (($ntsmsc - $t) / 86400));                                 # verbleibende Tage bis der Batterie Pflege-SoC (default 95%) erreicht sein soll
-      my $docare    = 0;                                                                       # keine Zwangsanwendung care SoC
-
-      my $whneed    = ($maxSoc / 100 * $batinstcap) - ($soc / 100 * $batinstcap);              # benötigte Ladeenergie in Wh bis $maxSoc
+      my $days2care = __batCareDaysToDue ($name, $t, $ntsmsc);                                 	# verbleibende Kalendertage (Wechsel 00:00) bis der Batterie Pflege-SoC (default 95%) erreicht sein soll
+	  my $docare    = 0;                                                                       	# keine Zwangsanwendung care SoC
+      my $carecalc  = 0;                                                                        # 1 = Pflege-SoC wurde berechnet (careSoc ist verbindliche Untergrenze)
+	  
+      my $whneed    = ($maxSoc / 100 * $batinstcap) - ($soc / 100 * $batinstcap);              	# benötigte Ladeenergie in Wh bis $maxSoc
       $whneed       = round0 (max (0, $whneed));
 
       if ($t > $delayts || $pvexpect < $whneed || !$days2care) {
-          $data{$name}{circular}{99}{'days2care'.$bn} = $days2care;                            # verbleibende Tage bis zum Pflege-SoC erreicht werden soll
+          $carecalc = 1;
+		  $data{$name}{circular}{99}{'days2care'.$bn} = $days2care;                            	# verbleibende Tage bis zum Pflege-SoC erreicht werden soll
 
-          $careSoc = $maxSoc - ($days2care * $stepSoc);                                        # Pflege-SoC um rechtzeitig den $maxsoc zu erreichen bei $stepSoc % Steigerung pro Tag
+          $careSoc = $maxSoc - ($days2care * $stepSoc);                                        	# Pflege-SoC um rechtzeitig den $maxsoc zu erreichen bei $stepSoc % Steigerung pro Tag
           $careSoc = $careSoc < $lowSoc ? $lowSoc : $careSoc;
 
           if ($careSoc >= $target) {
-              $target = $careSoc;                                                              # resultierender Target-SoC unter Berücksichtigung $caresoc
-              $docare = 1;                                                                     # Zwangsanwendung care SoC
+              $target = $careSoc;                                                              	# resultierender Target-SoC unter Berücksichtigung $caresoc
+              $docare = 1;                                                                     	# Zwangsanwendung care SoC
           }
 
           $la = "calc care SoC -> docare: $docare, care SoC: $careSoc %, remain days until care SoC: $days2care, Target: $target %";
@@ -16006,16 +16016,20 @@ sub _batSocTarget {
           $la = "calc care SoC -> docare: $docare, care SoC: $careSoc %, use preliminary Target: $target % (new care SoC calc & act postponed to after $nt)";
       }
 
-      debugLog ($paref, 'batteryManagement', "SoC Step2 Bat $bn - basics -> Energy expected for charging: $pvexpect Wh, need until maxsoc: $whneed Wh");
-      debugLog ($paref, 'batteryManagement', "SoC Step2 Bat $bn - $la");
+      debugLog ($paref, 'batterySocManagement', "SoC Step2 Bat $bn - basics -> Energy expected for charging: $pvexpect Wh, need until maxsoc: $whneed Wh");
+      debugLog ($paref, 'batterySocManagement', "SoC Step2 Bat $bn - $la");
 
+	  ##########
+	  # Step 3 #
+      ##########
+	  
       ## Aufladewahrscheinlichkeit beachten
       #######################################
       my $csopt     = ReadingsNum ($name, 'Battery_OptimumBaseSoC_'.$bn, $lowSoc);              # aktuelles SoC Optimum
       my $cantarget = round0 (100 - $pvexpect * (100 / $batinstcap));                           # maximale SOC-Höhe damit prognostizierte Energie komplett gespeichert werden kann
       my $newtarget = round0 ($cantarget < $target ? $cantarget : $target);                     # Abgleich möglicher Minimum-SOC gg. berechneten Minimum-SOC
 
-      debugLog ($paref, 'batteryManagement', "SoC Step3 Bat $bn - basics -> max SOC so that predicted PV can be stored: $cantarget %, newtarget: $newtarget %");
+      debugLog ($paref, 'batterySocManagement', "SoC Step3 Bat $bn - basics -> max SOC so that predicted PV can be stored: $cantarget %, newtarget: $newtarget %");
 
       if ($newtarget > $careSoc) { $docare = 0; }                                               # keine Zwangsanwendung care SoC
       else                       { $newtarget = $careSoc; }
@@ -16039,18 +16053,31 @@ sub _batSocTarget {
           $logadd = "(no change)";
       }
 
-      debugLog ($paref, 'batteryManagement', "SoC Step3 Bat $bn - charging probability -> docare: $docare, Target: $target % ".$logadd);
+      debugLog ($paref, 'batterySocManagement', "SoC Step3 Bat $bn - charging probability -> docare: $docare, Target: $target % ".$logadd);
 
+	  ##########
+	  # Step 4 #
+      ##########
+	  
       ## low/up-Grenzen beachten
-      ############################
+      ############################				
       $target = $docare           ? $target :
                 $target > $upSoc  ? $upSoc  :
                 $target < $lowSoc ? $lowSoc :
                 $target;
 
-      debugLog ($paref, 'batteryManagement', "SoC Step4 Bat $bn - basics -> docare: $docare, lowSoc: $lowSoc %, upSoc: $upSoc %");
-      debugLog ($paref, 'batteryManagement', "SoC Step4 Bat $bn - observe low/up limits -> Target: $target %");
+      if ($carecalc && !$docare && $target < $careSoc) {                                       # upSoC-Klammerung darf den Pflege-Plan nicht unterschreiten
+          $target = $careSoc;
+          debugLog ($paref, 'batterySocManagement', "SoC Step4 Bat $bn - care SoC $careSoc % is binding, upSoc limit not applied below it -> Target: $target %");
+      }
 
+      debugLog ($paref, 'batterySocManagement', "SoC Step4 Bat $bn - basics -> docare: $docare, lowSoc: $lowSoc %, upSoc: $upSoc %");
+      debugLog ($paref, 'batterySocManagement', "SoC Step4 Bat $bn - observe low/up limits -> Target: $target %");
+
+	  ##########
+	  # Step 5 #
+      ##########
+	  
       ## auf $stepSoc Schritte anpassen (40,45,50,...)
       ##################################################
       my $flo = floor ($target / $stepSoc);
@@ -16058,15 +16085,19 @@ sub _batSocTarget {
       my $add = $rmn <= 2.5 ? 0 : $stepSoc;
       $target = ($flo * $stepSoc) + $add;
 
-      debugLog ($paref, 'batteryManagement', "SoC Step5 Bat $bn - rounding the SoC to steps of ".$stepSoc." % -> Target: $target %");
+      debugLog ($paref, 'batterySocManagement', "SoC Step5 Bat $bn - rounding the SoC to steps of ".$stepSoc." % -> Target: $target %");
 
+	  ##########
+	  # Step 6 #
+      ##########
+	  
       ## Ladeanforderung
       ####################
       if ($soc < $target) {
           $chargereq = 1;
       }
 
-      debugLog ($paref, 'batteryManagement', "SoC Step6 Bat $bn - force charging request: ".
+      debugLog ($paref, 'batterySocManagement', "SoC Step6 Bat $bn - force charging request: ".
                         ($chargereq ? "yes (battery charge $soc % is below target SoC $target %)" 
                                     : "no (battery charge $soc % has reached target SoC $target %)")
                         );
@@ -16080,6 +16111,34 @@ sub _batSocTarget {
   }
 
 return;
+}
+
+###############################################################################
+#  Verbleibende Kalendertage bis zum Pflege-Stichtag der Batterie
+#  Tageswechsel um 00:00, damit synchron zu Step 1 (batsetsoc je Kalendertag)
+#  Rückgabe = Kalendertage bis zum Datum von nextTsMaxSocChge minus 1.
+#  Damit steht der Pflege-SoC (maxSoc) bereits am Kalendertag VOR dem
+#  Datum der Frist an und die Frist careCycle wird sicher eingehalten.
+#  Anker 12:00 Uhr -> unempfindlich gegen Zeitumstellung
+###############################################################################
+sub __batCareDaysToDue {
+  my $name = shift;
+  my $t    = shift;                                                                         # aktueller Timestamp
+  my $ntsm = shift;                                                                         # Timestamp nextTsMaxSocChge
+
+  my $hash = $defs{$name};
+
+  my $tdy  = timestringsFromOffset ($name, $t,    0);
+  my $tdn  = timestringsFromOffset ($name, $ntsm, 0);
+  return 0 if(!$tdy || !$tdn);
+
+  my $mtd  = timestringToTimestamp ($hash, $tdy->{date}.' 12:00:00');                       # heute 12:00 Uhr
+  my $mtn  = timestringToTimestamp ($hash, $tdn->{date}.' 12:00:00');                       # Stichtag 12:00 Uhr
+  return 0 if(!$mtd || !$mtn);
+
+  my $n    = round0 (($mtn - $mtd) / 86400);                                                # Kalendertage bis Stichtag
+
+return max (0, $n - 1);
 }
 
 ################################################################
@@ -16195,6 +16254,8 @@ sub _batChargeMgmt {
   my $batinitval = {};                                                                              # Hashref der initialen batterieabhängigen Werte
 
   my ($progsoc, $strategy);
+  
+  debugLog ($paref, 'batteryChargeManagement', "######################### Start Battery Load Management DebugLog #########################");
 
   ## Werte initial einlesen
   ###########################
@@ -16209,9 +16270,8 @@ sub _batChargeMgmt {
   my $hs2sunset = round2 (($tdaysset - $t) / 3600);                                                 # Rest-Stunden bis Sonnenuntergang
   my $inplim    = __inverterLimits4Bats ($paref);
 
-  debugLog ($paref, 'batteryManagement', "ChargeMgmt - Summary Power limit of all Inverter (except feed 'grid'): $inplim W");
-  debugLog ($paref, 'batteryManagement', "ChargeMgmt - The limit for grid feed-in is: $feedinlim W");
-
+  debugLog ($paref, 'batteryChargeManagement', "ChargeMgmt - Summary Power limit of all Inverter (except feed 'grid'): $inplim W");
+  debugLog ($paref, 'batteryChargeManagement', "ChargeMgmt - The limit for grid feed-in is: $feedinlim W");
 
   # --- Hilfshash mit initialen batterieabhängigen Werten erstellen
   for my $bn (1..MAXBATTERIES) {
@@ -16223,7 +16283,7 @@ sub _batChargeMgmt {
       my $batinstcap = BatteryVal ($name, $bn, 'binstcap', 0);
 
       if (!$inplim || !$batinstcap) {
-          debugLog ($paref, 'batteryManagement', "WARNING - The requirements for dynamic battery charge recommendation for Bat '$bn' are not met. Check key 'cap'. Go to Next.");
+          debugLog ($paref, 'batteryChargeManagement', "WARNING - The requirements for dynamic battery charge recommendation for Bat '$bn' are not met. Check key 'cap'. Go to Next.");
           next;
       }
 
@@ -16386,7 +16446,7 @@ sub _batChargeMgmt {
       };
 
       # --- Debuglog allgemein (einmalig vor Stundenschleife)
-      if ($paref->{debug} =~ /batteryManagement/) {
+      if ($paref->{debug} =~ /batteryChargeManagement/) {
           Log3 ($name, 1, "$name DEBUG> ChargeMgmt Bat $bn - selected charging strategy: $strat");
           Log3 ($name, 1, "$name DEBUG> ChargeMgmt Bat $bn - general load termination condition: $labortCond");
           Log3 ($name, 1, "$name DEBUG> ChargeMgmt Bat $bn - control time Slot - Slot start: $lcstart, Slot end: $lcend");
@@ -16399,7 +16459,7 @@ sub _batChargeMgmt {
           Log3 ($name, 1, "$name DEBUG> ChargeMgmt Bat $bn - The PV generation, consumption and surplus listed below are based on the battery's share of the total amount of charging energy required!");
       }
 
-      if ($paref->{debug} =~ /batteryManagement/ && $strat eq 'loadRelease') {
+      if ($paref->{debug} =~ /batteryChargeManagement/ && $strat eq 'loadRelease') {
           Log3 ($name, 1, "$name DEBUG> ChargeLR Bat $bn - used safety margin: $lrMargin %");
       }
   }
@@ -16602,7 +16662,7 @@ sub _batChargeMgmt {
 
           ## Debuglog LR
           ################
-          if ($paref->{debug} =~ /batteryManagement/ && $strat eq 'loadRelease') {
+          if ($paref->{debug} =~ /batteryChargeManagement/ && $strat eq 'loadRelease') {
               my $msg;
               if (!$num) {
                   $msg = "CurrSoc: $bs->{csoc} %, SoCfc: $socwh Wh, whneed: $whneed, pvfc: $pvfc, rodpvfc: $bs->{rodpvfc}, confcss: $bs->{confcss}, SurpDay: $spday Wh, CurrPV: $pvCu W, CurrCons: $curcon W, Limit: $inplim W, inTime: ".($bs->{cgbt} ? $lcintime : '-');
@@ -16683,7 +16743,7 @@ sub _batChargeMgmt {
 
               ___batChargeSaveResults ($paref, $values);
 
-              if ($paref->{debug} =~ /batteryManagement/ && $strategy ne 'loadRelease') {
+              if ($paref->{debug} =~ /batteryChargeManagement/ && $strategy ne 'loadRelease') {
                   my $spday    = $hopt->{$shod}{spday};
                   my $lcintime = $hopt->{$shod}{$bat}{lcintime};
                   my $spls     = int $hopt->{$shod}{surplswh};
@@ -16884,15 +16944,22 @@ sub __batChargeOptTargetPower {
               $diff = $hsurp->{$hod}{speff};                                                                     # Verbrauch
 
               if ($nhr eq '00') {
-                  $diff                = $diff / 60 * (60 - int $minute);                                        # aktuelle (Rest)-Stunde -> zeitgewichteter Ladungsabfluß
+                  my $gridreq          = ReadingsNum ($name, 'Battery_ChargeRequest_'.$sbn, 0);                  # Anforderungsladung: SoC unter Battery_OptimumBaseSoC
+				  my $surpMeasured     = ReadingsNum ($name, 'Current_Surplus',             0);                  # aktueller PV-Überschuß in W
+				  $diff                = $diff / 60 * (60 - int $minute);                                        # aktuelle (Rest)-Stunde -> zeitgewichteter Ladungsabfluß
                   $otp->{$sbn}{ratio}  = 0;
                   $otp->{$sbn}{target} = ___batApplySocAreas ( { name       => $name,
-                                                                 target     => $bpinmax,                         # Ladeleistung zur Einordnung
-                                                                 soc        => $csocwh,                          # aktueller SoC in Wh
-                                                                 low        => $lowSocwh,                        # lowSoC in Wh
-                                                                 lowph      => $bpinreduced,                     # Ladeleistung bei SoC < lowSoC
-                                                                 barrier    => $barrierSocWh,                    # Barriere SoC in Wh
-                                                                 barrierPar => $barrierPar,                      # Aktionsparameter im Barriere SoC Bereich
+                                                                 target     => $bpinmax,                         		# Ladeleistung zur Einordnung
+                                                                 target     => ($gridreq 
+																               ? ($surpMeasured 
+																			      ? max($surpMeasured, $bpinreduced) 
+																				  : $bpinreduced)
+																			   : $bpinmax),								# Anforderungsladung -> reduzierte Ladeleistung oder Überschußleistung, sonst bpinmax
+																 soc        => $csocwh,                          		# aktueller SoC in Wh
+                                                                 low        => $lowSocwh,                        		# lowSoC in Wh
+                                                                 lowph      => $bpinreduced,                     		# Ladeleistung bei SoC < lowSoC
+                                                                 barrier    => $barrierSocWh,                    		# Barriere SoC in Wh
+                                                                 barrierPar => $barrierPar,                      		# Aktionsparameter im Barriere SoC Bereich
                                                                  bpinmax    => $bpinmax
                                                                }
                                                              );
@@ -17050,7 +17117,7 @@ sub __inverterLimits4Bats {
       my $aplim = $icap * $limit / 100;
       $inplim  += $aplim;                                                                          # max. Leistung aller WR mit Berücksichtigung Wirkleistungsbegrenzung
 
-      debugLog ($paref, 'batteryManagement', "ChargeMgmt - Inverter '$iname' cap: $icap W, Power limit: $limit % -> Pmax eff: $aplim W");
+      debugLog ($paref, 'batteryChargeManagement', "ChargeMgmt - Inverter '$iname' cap: $icap W, Power limit: $limit % -> Pmax eff: $aplim W");
   }
 
 return $inplim;
@@ -23131,9 +23198,9 @@ sub _graphicHeader {
 
       my $version = $hash->{HELPER}{VERSION} // '-';
       
-      my $fchd   = forecastHorizon ($name);                                                         # Horizont in Tagen
-      my $fchtxt = $hqtxt{fchor}{$lang}.':&nbsp;'.($fchd * 24).'&nbsp;h';
-	  my $fchttl = sprintf $hqtxt{fchort}{$lang}, $fchd * 24, $fchd - 1, $fchd;
+      my $fchd   = forecastHorizon ($name);                                                         # Horizont in Tagen      
+      my $fchtxt = encodeFhem  ($hqtxt{fchor}{$lang}).':&nbsp;'.($fchd * 24).'&nbsp;h';
+      my $fchttl = sprintf (encodeFhem ($hqtxt{fchort}{$lang}), $fchd * 24, $fchd - 1, $fchd);
 
       # --- erste Headerzeile
       $header  .= qq{<tr>};
@@ -42699,30 +42766,31 @@ to ensure that the system configuration is correct.
 
          <ul>
          <table>
-         <colgroup> <col width="25%"> <col width="75%"> </colgroup>
-            <tr><td> <b>aiProcess</b>            </td><td>Data enrichment and training process for AI support                              </td></tr>
-            <tr><td> <b>aiProcess_long</b>       </td><td>like aiProcess with extended output                                              </td></tr>
-            <tr><td> <b>aiData</b>               </td><td>Data use AI in the forecasting process                                           </td></tr>
-            <tr><td> <b>aiData_long</b>          </td><td>like aiData with extended output                                                 </td></tr>
-            <tr><td> <b>apiCall</b>              </td><td>Retrieval API interface without data output                                      </td></tr>
-            <tr><td> <b>apiProcess</b>           </td><td>API data retrieval and processing                                                </td></tr>
-            <tr><td> <b>batteryManagement</b>    </td><td>Battery management control values (SoC)                                          </td></tr>
-            <tr><td> <b>collectData</b>          </td><td>Data collection of energy and power values                                       </td></tr>
-            <tr><td> <b>collectData_long</b>     </td><td>like collectData, plus collection of weather and astro data                      </td></tr>
-            <tr><td> <b>consumerPlanning</b>     </td><td>Consumer scheduling processes                                                    </td></tr>
-            <tr><td> <b>consumerSwitchingXX</b>  </td><td>Operations of the internal consumer switching module of consumer XX              </td></tr>
-            <tr><td> <b>consumption</b>          </td><td>Consumption calculation, consumption forecasting and utilization                 </td></tr>
-            <tr><td> <b>consumption_long</b>     </td><td>extended output of the consumption forecast Determination                        </td></tr>
-            <tr><td> <b>dwdComm</b>              </td><td>Communication with the website or server of the German Weather Service (DWD)     </td></tr>
-            <tr><td> <b>epiecesCalc</b>          </td><td>Calculation of specific energy consumption per operating hour and consumer       </td></tr>
-            <tr><td> <b>graphic</b>              </td><td>Module graphic information                                                       </td></tr>
-            <tr><td> <b>miniCache</b>            </td><td>Display the contents of the mini-cache                                           </td></tr>
-            <tr><td> <b>notifyHandling</b>       </td><td>Sequence of event processing in the module                                       </td></tr>
-            <tr><td> <b>pvCorrectionRead</b>     </td><td>Application of PV correction factors                                             </td></tr>
-            <tr><td> <b>pvCorrectionWrite</b>    </td><td>Calculation of PV correction factors                                             </td></tr>
-            <tr><td> <b>radiationProcess</b>     </td><td>Collection and processing of solar radiation data                                </td></tr>
-            <tr><td> <b>saveData2Storage</b>     </td><td>Data storage in internal memory structures                                       </td></tr>
-            <tr><td> <b>tiltedIrrCache</b>       </td><td>Notes on the 'Tilted Irradiance Cache'. This cache is used when MODEL=DWD.       </td></tr>
+         <colgroup> <col width="27%"> <col width="73%"> </colgroup>
+            <tr><td> <b>aiProcess</b>               </td><td>Data enrichment and training process for AI support                              </td></tr>
+            <tr><td> <b>aiProcess_long</b>          </td><td>like aiProcess with extended output                                              </td></tr>
+            <tr><td> <b>aiData</b>                  </td><td>Data use AI in the forecasting process                                           </td></tr>
+            <tr><td> <b>aiData_long</b>             </td><td>like aiData with extended output                                                 </td></tr>
+            <tr><td> <b>apiCall</b>                 </td><td>Retrieval API interface without data output                                      </td></tr>
+            <tr><td> <b>apiProcess</b>              </td><td>API data retrieval and processing                                                </td></tr>
+            <tr><td> <b>batterySocManagement</b>    </td><td>Control of battery SoC management                                                </td></tr>
+            <tr><td> <b>batteryChargeManagement</b> </td><td>Control of battery load management                                               </td></tr>
+            <tr><td> <b>collectData</b>             </td><td>Data collection of energy and power values                                       </td></tr>
+            <tr><td> <b>collectData_long</b>        </td><td>like collectData, plus collection of weather and astro data                      </td></tr>
+            <tr><td> <b>consumerPlanning</b>        </td><td>Consumer scheduling processes                                                    </td></tr>
+            <tr><td> <b>consumerSwitchingXX</b>     </td><td>Operations of the internal consumer switching module of consumer XX              </td></tr>
+            <tr><td> <b>consumption</b>             </td><td>Consumption calculation, consumption forecasting and utilization                 </td></tr>
+            <tr><td> <b>consumption_long</b>        </td><td>extended output of the consumption forecast Determination                        </td></tr>
+            <tr><td> <b>dwdComm</b>                 </td><td>Communication with the website or server of the German Weather Service (DWD)     </td></tr>
+            <tr><td> <b>epiecesCalc</b>             </td><td>Calculation of specific energy consumption per operating hour and consumer       </td></tr>
+            <tr><td> <b>graphic</b>                 </td><td>Module graphic information                                                       </td></tr>
+            <tr><td> <b>miniCache</b>               </td><td>Display the contents of the mini-cache                                           </td></tr>
+            <tr><td> <b>notifyHandling</b>          </td><td>Sequence of event processing in the module                                       </td></tr>
+            <tr><td> <b>pvCorrectionRead</b>        </td><td>Application of PV correction factors                                             </td></tr>
+            <tr><td> <b>pvCorrectionWrite</b>       </td><td>Calculation of PV correction factors                                             </td></tr>
+            <tr><td> <b>radiationProcess</b>        </td><td>Collection and processing of solar radiation data                                </td></tr>
+            <tr><td> <b>saveData2Storage</b>        </td><td>Data storage in internal memory structures                                       </td></tr>
+            <tr><td> <b>tiltedIrrCache</b>          </td><td>Notes on the 'Tilted Irradiance Cache'. This cache is used when MODEL=DWD.       </td></tr>
          </table>
          </ul>
        </li>
@@ -43442,9 +43510,10 @@ to ensure that the system configuration is correct.
            <tr><td>                  </td><td>                                                                                                              </td></tr>
            <tr><td> <b>pinmax</b>    </td><td>the maximum possible charging power in watts (optional)                                                       </td></tr>
            <tr><td>                  </td><td>                                                                                                              </td></tr>
-           <tr><td> <b>pinreduced</b></td><td>The reduced charging power in watts (optional). The value is set in Reading Battery_ChargeOptTargetPower_XX   </td></tr>
-           <tr><td>                  </td><td>if the calculated charging power falls below this value or the SoC <= lowSoC.                                 </td></tr>
-           <tr><td>                  </td><td>This means that the value can also be applied in the case of demand charging from the public grid.            </td></tr>
+           <tr><td> <b>pinreduced</b></td><td>The reduced charging power in watts (optional). The value is set in the Battery_ChargeOptTargetPower_XX       </td></tr>
+           <tr><td>                  </td><td>reading when the calculated charging power falls below this value, the SoC is < lowSoC, or a                  </td></tr>
+		   <tr><td>                  </td><td>charging request (SoC < Battery_OptimumBaseSoC_XX) exists without PV surplus in the current hour.             </td></tr>
+           <tr><td>                  </td><td>Thus, the value can also be applied in the case of on-demand charging from the public grid.                   </td></tr>
            <tr><td>                  </td><td>                                                                                                              </td></tr>
            <tr><td> <b>poutmax</b>   </td><td>the maximum possible discharge power in watts (optional)                                                      </td></tr>
            <tr><td>                  </td><td>                                                                                                              </td></tr>
@@ -45906,30 +45975,31 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
 
          <ul>
          <table>
-         <colgroup> <col width="25%"> <col width="75%"> </colgroup>
-            <tr><td> <b>aiProcess</b>            </td><td>Datenanreicherung und Trainingsprozess der KI Unterstützung                      </td></tr>
-            <tr><td> <b>aiProcess_long</b>       </td><td>wie aiProcess mit erweiterten Ausgaben                                           </td></tr>
-            <tr><td> <b>aiData</b>               </td><td>Datennutzung KI im Prognoseprozess                                               </td></tr>
-            <tr><td> <b>aiData_long</b>          </td><td>wie aiData mit erweiterten Ausgaben                                              </td></tr>
-            <tr><td> <b>apiCall</b>              </td><td>Abruf API Schnittstelle ohne Datenausgabe                                        </td></tr>
-            <tr><td> <b>apiProcess</b>           </td><td>Abruf und Verarbeitung von API Daten                                             </td></tr>
-            <tr><td> <b>batteryManagement</b>    </td><td>Steuerungswerte des Batterie Managements (SoC)                                   </td></tr>
-            <tr><td> <b>collectData</b>          </td><td>Datensammlung von Energie- und Leistungswerten                                   </td></tr>
-            <tr><td> <b>collectData_long</b>     </td><td>wie collectData, zusätzlich Sammlung von Wetter- und Astrodaten                  </td></tr>
-            <tr><td> <b>consumerPlanning</b>     </td><td>Consumer Einplanungsprozesse                                                     </td></tr>
-            <tr><td> <b>consumerSwitchingXX</b>  </td><td>Operationen des internen Consumer Schaltmodul für Verbraucher XX                 </td></tr>
-            <tr><td> <b>consumption</b>          </td><td>Verbrauchskalkulation, Verbrauchsvorhersage und -nutzung                         </td></tr>
-            <tr><td> <b>consumption_long</b>     </td><td>erweiterte Ausgabe der Verbrauchsvorhersage Ermittlung                           </td></tr>
-            <tr><td> <b>dwdComm</b>              </td><td>Kommunikation mit Webseite oder Server des Deutschen Wetterdienst (DWD)          </td></tr>
-            <tr><td> <b>epiecesCalc</b>          </td><td>Berechnung des spezifischen Energieverbrauchs je Betriebsstunde und Verbraucher  </td></tr>
-            <tr><td> <b>graphic</b>              </td><td>Informationen der Modulgrafik                                                    </td></tr>
-            <tr><td> <b>miniCache</b>            </td><td>Inhalt des Mini-Cache ausgeben                                                   </td></tr>
-            <tr><td> <b>notifyHandling</b>       </td><td>Ablauf der Eventverarbeitung im Modul                                            </td></tr>
-            <tr><td> <b>pvCorrectionRead</b>     </td><td>Anwendung PV Korrekturfaktoren                                                   </td></tr>
-            <tr><td> <b>pvCorrectionWrite</b>    </td><td>Berechnung PV Korrekturfaktoren                                                  </td></tr>
-            <tr><td> <b>radiationProcess</b>     </td><td>Sammlung und Verarbeitung der Solarstrahlungsdaten                               </td></tr>
-            <tr><td> <b>saveData2Storage</b>     </td><td>Datenspeicherung in internen Speicherstrukturen                                  </td></tr>
-            <tr><td> <b>tiltedIrrCache</b>       </td><td>Ausgaben zum 'Tilted Irradiance Cache'. Der Cache wird bei MODEL=DWD genutzt.    </td></tr>
+         <colgroup> <col width="27%"> <col width="73%"> </colgroup>
+            <tr><td> <b>aiProcess</b>               </td><td>Datenanreicherung und Trainingsprozess der KI Unterstützung                      </td></tr>
+            <tr><td> <b>aiProcess_long</b>          </td><td>wie aiProcess mit erweiterten Ausgaben                                           </td></tr>
+            <tr><td> <b>aiData</b>                  </td><td>Datennutzung KI im Prognoseprozess                                               </td></tr>
+            <tr><td> <b>aiData_long</b>             </td><td>wie aiData mit erweiterten Ausgaben                                              </td></tr>
+            <tr><td> <b>apiCall</b>                 </td><td>Abruf API Schnittstelle ohne Datenausgabe                                        </td></tr>
+            <tr><td> <b>apiProcess</b>              </td><td>Abruf und Verarbeitung von API Daten                                             </td></tr>
+            <tr><td> <b>batterySocManagement</b>    </td><td>Steuerung des Batterie SoC-Managements                                           </td></tr>
+            <tr><td> <b>batteryChargeManagement</b> </td><td>Steuerung des Batterie Lade-Managements                                          </td></tr>
+            <tr><td> <b>collectData</b>             </td><td>Datensammlung von Energie- und Leistungswerten                                   </td></tr>
+            <tr><td> <b>collectData_long</b>        </td><td>wie collectData, zusätzlich Sammlung von Wetter- und Astrodaten                  </td></tr>
+            <tr><td> <b>consumerPlanning</b>        </td><td>Consumer Einplanungsprozesse                                                     </td></tr>
+            <tr><td> <b>consumerSwitchingXX</b>     </td><td>Operationen des internen Consumer Schaltmodul für Verbraucher XX                 </td></tr>
+            <tr><td> <b>consumption</b>             </td><td>Verbrauchskalkulation, Verbrauchsvorhersage und -nutzung                         </td></tr>
+            <tr><td> <b>consumption_long</b>        </td><td>erweiterte Ausgabe der Verbrauchsvorhersage Ermittlung                           </td></tr>
+            <tr><td> <b>dwdComm</b>                 </td><td>Kommunikation mit Webseite oder Server des Deutschen Wetterdienst (DWD)          </td></tr>
+            <tr><td> <b>epiecesCalc</b>             </td><td>Berechnung des spezifischen Energieverbrauchs je Betriebsstunde und Verbraucher  </td></tr>
+            <tr><td> <b>graphic</b>                 </td><td>Informationen der Modulgrafik                                                    </td></tr>
+            <tr><td> <b>miniCache</b>               </td><td>Inhalt des Mini-Cache ausgeben                                                   </td></tr>
+            <tr><td> <b>notifyHandling</b>          </td><td>Ablauf der Eventverarbeitung im Modul                                            </td></tr>
+            <tr><td> <b>pvCorrectionRead</b>        </td><td>Anwendung PV Korrekturfaktoren                                                   </td></tr>
+            <tr><td> <b>pvCorrectionWrite</b>       </td><td>Berechnung PV Korrekturfaktoren                                                  </td></tr>
+            <tr><td> <b>radiationProcess</b>        </td><td>Sammlung und Verarbeitung der Solarstrahlungsdaten                               </td></tr>
+            <tr><td> <b>saveData2Storage</b>        </td><td>Datenspeicherung in internen Speicherstrukturen                                  </td></tr>
+            <tr><td> <b>tiltedIrrCache</b>          </td><td>Ausgaben zum 'Tilted Irradiance Cache'. Der Cache wird bei MODEL=DWD genutzt.    </td></tr>
          </table>
          </ul>
        </li>
@@ -46651,7 +46721,8 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
            <tr><td> <b>pinmax</b>    </td><td>die maximal mögliche Ladeleistung in Watt (optional)                                                     </td></tr>
            <tr><td>                  </td><td>                                                                                                         </td></tr>
            <tr><td> <b>pinreduced</b></td><td>Die reduzierte Ladeleistung in Watt (optional). Der Wert wird im Reading Battery_ChargeOptTargetPower_XX </td></tr>
-           <tr><td>                  </td><td>gesetzt wenn die kalkulierte Ladeleistung unter diesen Wert fällt oder der SoC <= lowSoC beträgt.        </td></tr>
+           <tr><td>                  </td><td>gesetzt wenn die kalkulierte Ladeleistung unter diesen Wert fällt, der SoC < lowSoC beträgt oder eine    </td></tr>
+		   <tr><td>                  </td><td>Ladeanforderung (SoC < Battery_OptimumBaseSoC_XX) ohne PV-Überschuß in der aktuellen Stunde besteht.     </td></tr>
            <tr><td>                  </td><td>Somit kann der Wert auch im Fall der Anforderungsladung aus dem öffentlichen Netz zur Anwendung kommen.  </td></tr>
            <tr><td>                  </td><td>                                                                                                         </td></tr>
            <tr><td> <b>poutmax</b>   </td><td>die maximal mögliche Entladeleistung in Watt (optional)                                                  </td></tr>
