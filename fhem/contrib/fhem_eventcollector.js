@@ -2,7 +2,7 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0423 2026-12-05 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0424 2026-12-05 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
  *   card  : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
@@ -32,7 +32,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.23';
+  var VERSION = '4.24';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -463,7 +463,10 @@
     function seriesLabel(s) { return names[s.key]; }
 
     // In gleich breite Zeitabschnitte mitteln -> saubere Kurve.
+    // Die Abschnitte liegen auf einem festen Zeitraster (Vielfache der Schrittweite, grob gestuft), nicht am Fensteranfang:
+    // dieselben Werte landen immer im selben Abschnitt, die Kurve wandert nur nach links statt sich zu verformen.
     // Leere Abschnitte halten den letzten Wert, der Endpunkt ist exakt der aktuelle Wert.
+    var STEPS = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200, 14400, 21600, 43200, 86400];
     function resample(a, t0, now, n) {
       if (!a.length) return [];
       var last = a[a.length - 1], i = 0, held = a[0][1];
@@ -471,11 +474,14 @@
       if (i === 0) t0 = Math.max(t0, a[0][0]);                          // Serie beginnt erst im Fenster
       var t1 = Math.max(now, last[0]);
       if (t1 <= t0) return [[t1, last[1]]];
-      var step = (t1 - t0) / n, out = [[t0, held]];
-      for (var b = 0; b < n; b++) {
-        var be = t0 + (b + 1) * step, sum = 0, cnt = 0;
+      var raw = (t1 - t0) / n / 1000, step = STEPS[STEPS.length - 1];
+      for (var q = 0; q < STEPS.length; q++) { if (STEPS[q] >= raw) { step = STEPS[q]; break; } }
+      step *= 1000;
+      var g0 = Math.floor(t0 / step) * step, out = [[t0, held]];
+      for (var bs = g0; bs < t1; bs += step) {
+        var be = bs + step, sum = 0, cnt = 0;
         while (i < a.length && a[i][0] < be) { sum += a[i][1]; cnt++; held = a[i][1]; i++; }
-        out.push([be - step / 2, cnt ? sum / cnt : held]);
+        out.push([Math.min(t1, Math.max(t0, bs + step / 2)), cnt ? sum / cnt : held]);
       }
       out.push([t1, last[1]]);
       return out;
