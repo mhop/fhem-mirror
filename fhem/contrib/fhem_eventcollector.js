@@ -2,7 +2,7 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0424 2026-12-05 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0439 2026-12-05 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
  *   card  : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
@@ -32,7 +32,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.24';
+  var VERSION = '4.39';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -1263,7 +1263,8 @@
         yAxis: yAxis,
         series: out,
         graphic: [{ id: 'empty', type: 'text', left: 'center', top: 'middle', silent: true,
-                    style: { text: hasData ? '' : (data.archived ? 'Rohdaten archiviert – Tage / Monate / Jahre verfügbar' : 'Keine Daten im Zeitraum'), fill: alpha(tc, 0.55), fontSize: 13 } }]
+                    style: { text: hasData ? '' : (!allSeries.length ? (cfg.fileLog ? 'Noch keine Serien – unten die Readings aus dem FileLog auswählen' : 'Noch keine Serien – unten Device und Reading hinzufügen')
+                                                    : data.archived ? 'Rohdaten archiviert – Tage / Monate / Jahre verfügbar' : 'Keine Daten im Zeitraum'), fill: alpha(tc, 0.55), fontSize: 13 } }]
       };
       opt.tooltip.formatter = function (ps) {
         ps = (ps || []).filter(function (p) { return String(p.seriesId).indexOf('ser_') === 0; });
@@ -1392,6 +1393,20 @@
     }
     function section(t) { wrap.appendChild(mk('div', 'font-weight:600;opacity:.8;margin:8px 0 6px 0;', t)); }
 
+    // mit fileLog: Devices und Readings nur aus der Datei (einmal laden, dann aus dem Speicher)
+    var flData = null, flQ = null;
+    function flGet(cb) {
+      if (flData) { cb(flData); return; }
+      if (flQ) { flQ.push(cb); return; }
+      flQ = [cb];
+      fhemCmd(cfg.fw, 'get ' + dev + ' fileLogReadings ' + cfg.fileLog, function (txt) {
+        var r; try { r = JSON.parse(txt); } catch (e) { r = { error: 'Ungültige Antwort' }; }
+        flData = { list: r.list || [], error: r.error || '' };
+        var q = flQ; flQ = null;
+        q.forEach(function (f) { f(flData); });
+      });
+    }
+
     function readingInputs(suffix) {
       var d = mk('input', 'width:160px;'); d.placeholder = 'Device …'; d.setAttribute('list', 'ec_devs_' + dev);
       var r = mk('input', 'width:130px;'); r.placeholder = 'Reading'; r.setAttribute('list', 'ec_reads_' + dev + suffix);
@@ -1401,6 +1416,17 @@
         var dv = d.value.trim();
         if (!dv || dv === loadedFor) return;
         loadedFor = dv;
+        if (cfg.fileLog) {
+          flGet(function (fd) {
+            if (d.value.trim() !== dv) return;
+            rl.innerHTML = '';
+            fd.list.forEach(function (x) {
+              if (x.dev !== dv) return;
+              var o = document.createElement('option'); o.value = x.reading; rl.appendChild(o);
+            });
+          });
+          return;
+        }
         fhemCmd(cfg.fw, 'get ' + dev + ' readings ' + dv, function (res) {
           if (d.value.trim() !== dv) return;       // Device inzwischen gewechselt
           rl.innerHTML = '';
@@ -1412,18 +1438,44 @@
       }
       d.addEventListener('change', load);
       d.addEventListener('input', function () {      // nur bei Eingabe des Nutzers (nicht beim Befüllen aus "Bearbeiten")
+        if (cfg.fileLog) return;
         r.value = ''; rl.innerHTML = ''; loadedFor = '';     // anderes Device: altes Reading und Liste verwerfen
         if (d.value.trim() in devSet) load();                // Auswahl aus der Liste: sofort laden
       });
       r.addEventListener('focus', load);
+
+      if (cfg.fileLog) {
+        // FileLog: nur die Reading-Namen aus der Datei anbieten, das Device ergibt sich daraus
+        d.style.display = 'none'; d.placeholder = 'Device (mehrdeutig) …';
+        r.style.width = '210px'; r.placeholder = 'Reading aus dem FileLog';
+        var byRd = {};
+        flGet(function (fd) {
+          fd.list.forEach(function (x) { (byRd[x.reading] = byRd[x.reading] || []).push(x.dev); });
+          rl.innerHTML = '';
+          Object.keys(byRd).sort().forEach(function (k) {
+            var o = document.createElement('option'); o.value = k;
+            if (byRd[k].length === 1) o.label = byRd[k][0];      // Device als Zusatz
+            rl.appendChild(o);
+          });
+        });
+        r.addEventListener('input', function () {
+          var devs = byRd[r.value.trim()] || [];
+          if (devs.length === 1) { d.value = devs[0]; d.style.display = 'none'; }
+          else if (devs.length > 1) {                           // gleiches Reading bei mehreren Devices: Device wählen lassen
+            d.value = ''; d.style.display = '';
+            devList.innerHTML = ''; devSet = {};
+            devs.forEach(addDevOption);
+          } else { d.value = ''; d.style.display = 'none'; }
+        });
+      }
       return { dev: d, rd: r, list: rl };
     }
 
     var devSet = {};
-    (cfg.devices || []).forEach(function (x) { devSet[x] = 1; });
     var devList = mk('datalist');
     devList.id = 'ec_devs_' + dev;
-    (cfg.devices || []).forEach(function (d) { var o = document.createElement('option'); o.value = d; devList.appendChild(o); });
+    function addDevOption(n) { if (devSet[n]) return; devSet[n] = 1; var o = document.createElement('option'); o.value = n; devList.appendChild(o); }
+    if (!cfg.fileLog) (cfg.devices || []).forEach(addDevOption);      // mit FileLog: Devices ergeben sich aus dem Reading
     wrap.appendChild(devList);
 
     // watchList-Eintrag zerlegen / zusammensetzen: dev:reading[:unit[:agg[:label]]]
@@ -1517,6 +1569,9 @@
     addBtn.onclick = function () {
       var d = ri.dev.value.trim(), r = ri.rd.value.trim(), u = unitInput.value.trim().replace(/[\s:]/g, ''), a = aggSel.value;
       if (!d || !r) { statusSpan.textContent = 'Device und Reading angeben'; return; }
+      if (cfg.fileLog && flData && flData.list.length && !flData.list.some(function (x) { return x.dev === d && x.reading === r; })) {
+        statusSpan.textContent = d + ':' + r + ' steht nicht im FileLog ' + cfg.fileLog; return;
+      }
       var entry = joinEntry({ dev: d, rd: r, unit: u, agg: a, label: labelInput.value });
       var prefix = d + ':' + r;
       var same = function (it) { return it === prefix || it.indexOf(prefix + ':') === 0; };
@@ -1538,6 +1593,53 @@
     };
     [newColor, ri.dev, ri.rd, ri.list, unitInput, labelInput, aggSel, addBtn, cancelBtn].forEach(function (e) { form.appendChild(e); });
     wrap.appendChild(form);
+
+    /* ---- Readings aus dem FileLog wählen (nur mit fileLog) ---- */
+    if (cfg.fileLog) {
+      section('Readings aus dem FileLog ' + cfg.fileLog);
+      var flBox = mk('div', 'margin-bottom:8px;');
+      var flBtn = mk('button', '', 'Readings aus dem FileLog anzeigen'); flBtn.type = 'button';
+      var flList = mk('div', 'display:none;margin-top:6px;max-height:220px;overflow:auto;padding:4px 6px;border-radius:8px;border:1px solid ' + alpha(tc, 0.2) + ';');
+      var flAdd = mk('button', 'display:none;margin-top:6px;', 'Ausgewählte übernehmen'); flAdd.type = 'button';
+      var flBoxes = [];
+      function flLoad() {
+        flBtn.textContent = 'lädt …';
+        flData = null;                       // neu von der Datei holen
+        flGet(function (r) {
+          flBtn.textContent = 'Readings neu laden';
+          if (r.error) { flList.innerHTML = ''; flList.appendChild(mk('span', '', 'Fehler: ' + r.error)); flList.style.display = ''; flAdd.style.display = 'none'; return; }
+          flList.innerHTML = ''; flBoxes = [];
+          var have = {};
+          items.forEach(function (it) { var p = it.split(':'); have[p[0] + ':' + p[1]] = 1; });
+          (r.list || []).forEach(function (x) {
+            var key = x.dev + ':' + x.reading;
+            var lab = mk('label', 'display:flex;align-items:center;gap:6px;padding:1px 0;cursor:pointer;');
+            var cb = mk('input', 'margin:0;cursor:pointer;'); cb.type = 'checkbox';
+            if (have[key]) { cb.checked = true; cb.disabled = true; }
+            lab.appendChild(cb);
+            lab.appendChild(mk('span', have[key] ? 'opacity:.55;' : '', key));
+            lab.appendChild(mk('span', 'opacity:.5;font-size:11px;', '(' + x.n + ')'));
+            flList.appendChild(lab);
+            if (!have[key]) flBoxes.push({ cb: cb, dev: x.dev, rd: x.reading });
+          });
+          if (!(r.list || []).length) flList.appendChild(mk('span', 'opacity:.7;', 'Keine Werte in der Datei gefunden'));
+          flList.style.display = ''; flAdd.style.display = flBoxes.length ? '' : 'none';
+        });
+      }
+      flBtn.onclick = flLoad;
+      flAdd.onclick = function () {
+        var list = items.slice();
+        flBoxes.forEach(function (b) { if (b.cb.checked) list.push(joinEntry({ dev: b.dev, rd: b.rd, unit: '', agg: 'mean', label: '' })); });
+        if (list.length === items.length) { statusSpan.textContent = 'Nichts ausgewählt'; return; }
+        run([attrCmd('watchList', list)]);
+      };
+      flBox.appendChild(flBtn); flBox.appendChild(flList); flBox.appendChild(flAdd);
+      wrap.appendChild(flBox);
+      if (!items.length) {              // noch keine Serien: Auswahl gleich anbieten und ins Bild holen
+        flLoad();
+        setTimeout(function () { if (flBox.scrollIntoView) flBox.scrollIntoView({ block: 'nearest' }); }, 400);
+      }
+    }
 
     /* ---- Info-Readings (nur Anzeige, Mini-Card) ---- */
     if (cfg.mode !== 'log') {
@@ -1771,17 +1873,67 @@
       t.onmouseenter = function () { t.style.background = alpha(tc, 0.12); };
       t.onmouseleave = function () { t.style.background = alpha(tc, 0.05); };
       t.onclick = function () {
-        status.textContent = 'Speichere …';
-        fhemCmd(cfg.fw, 'attr ' + cfg.dev + ' displayMode ' + o[0], function (res) {
-          if (res === null || (res && res.trim())) { status.textContent = 'Fehler: ' + (res ? res.trim() : 'HTTP'); return; }
-          window.location.reload();
-        });
+        if (o[0] === 'chart') { chooseSource(); return; }
+        runCmds(['attr ' + cfg.dev + ' displayMode ' + o[0]]);
       };
       row.appendChild(t);
     });
     wrap.appendChild(row);
     wrap.appendChild(status);
     box.appendChild(wrap);
+
+    function runCmds(cmds) {       // nacheinander ausführen, dann neu laden
+      status.textContent = 'Speichere …';
+      var i = 0;
+      (function next() {
+        if (i >= cmds.length) { window.location.reload(); return; }
+        fhemCmd(cfg.fw, cmds[i++], function (res) {
+          if (res === null || (res && res.trim())) { status.textContent = 'Fehler: ' + (res ? res.trim() : 'HTTP'); return; }
+          next();
+        });
+      })();
+    }
+
+    // Chart: Daten selbst sammeln oder aus einem vorhandenen FileLog lesen
+    function chooseSource() {
+      wrap.innerHTML = '';
+      status.textContent = '';
+      wrap.appendChild(mk('div', 'font-size:15px;font-weight:600;margin-bottom:4px;', 'Woher kommen die Daten für ' + cfg.dev + '?'));
+      wrap.appendChild(mk('div', 'font-size:12px;opacity:.7;margin-bottom:10px;', 'Später änderbar über das Attribut fileLog.'));
+      var r2 = mk('div', 'display:flex;flex-wrap:wrap;gap:10px;');
+      function tile(title, text) {
+        var t = mk('div', 'flex:1 1 160px;box-sizing:border-box;padding:12px 14px;border-radius:10px;cursor:pointer;'
+          + 'border:1px solid ' + alpha(tc, 0.25) + ';background:' + alpha(tc, 0.05) + ';');
+        t.appendChild(mk('div', 'font-size:15px;font-weight:600;margin-bottom:4px;', title));
+        t.appendChild(mk('div', 'font-size:12px;opacity:.75;line-height:1.4;', text));
+        t.onmouseenter = function () { t.style.background = alpha(tc, 0.12); };
+        t.onmouseleave = function () { t.style.background = alpha(tc, 0.05); };
+        r2.appendChild(t);
+        return t;
+      }
+      tile('Modul sammelt selbst', 'EventCollector schreibt eigene Monats-Logdateien.').onclick = function () {
+        runCmds(['attr ' + cfg.dev + ' displayMode chart']);
+      };
+      var ft = tile('FileLog lesen', 'Ein vorhandenes FileLog läuft weiter, das Diagramm liest nur dessen Dateien.');
+      wrap.appendChild(r2);
+      var pick = mk('div', 'display:none;margin-top:10px;align-items:center;gap:8px;flex-wrap:wrap;');
+      var sel = mk('select', 'min-width:12em;');
+      var logs = cfg.fileLogs || [];
+      logs.forEach(function (n) { var e = document.createElement('option'); e.value = n; e.textContent = n; sel.appendChild(e); });
+      var go = mk('button', '', 'Übernehmen'); go.type = 'button';
+      go.onclick = function () {
+        if (!sel.value) return;
+        runCmds(['attr ' + cfg.dev + ' displayMode chart', 'attr ' + cfg.dev + ' fileLog ' + sel.value]);
+      };
+      if (logs.length) { pick.appendChild(mk('span', '', 'FileLog:')); pick.appendChild(sel); pick.appendChild(go); }
+      else pick.appendChild(mk('span', 'font-size:12px;opacity:.8;', 'Es ist kein FileLog-Device definiert.'));
+      wrap.appendChild(pick);
+      ft.onclick = function () { pick.style.display = 'flex'; };
+      var back = mk('div', 'margin-top:10px;font-size:12px;opacity:.7;cursor:pointer;text-decoration:underline;', '‹ zurück');
+      back.onclick = function () { box.innerHTML = ''; buildChooser(box, cfg); };
+      wrap.appendChild(back);
+      wrap.appendChild(status);
+    }
   }
 
   /* ------------------------------------------------------------------ */

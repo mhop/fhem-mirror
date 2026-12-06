@@ -2,7 +2,7 @@
 #
 #  73_EventCollector.pm
 #
-#  $Id: 73_EventCollector.pm 0424 2026-12-05 00:00:00Z schwatter $
+#  $Id: 73_EventCollector.pm 0439 2026-12-05 00:00:00Z schwatter $
 #
 #  Collects numeric events of any devices and shows them in FHEMWEB as an
 #  ECharts mini card (live sparkline) or full diagram.
@@ -56,10 +56,11 @@ use Time::Local qw(timelocal timegm);
 
 use vars qw($FW_ME %data);
 
-my $EventCollector_Version = '4.24';
+my $EventCollector_Version = '4.39';
 my $EventCollector_Echarts = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
 my $EventCollector_Num     = qr/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/;
-my $EventCollector_LineRe  = qr/^(\d{4})-(\d\d)-(\d\d)_(\d\d):(\d\d):(\d\d)\s+(\S+)\s+([^:\s]+):\s*($EventCollector_Num)/;
+# Logzeile (eigene und FileLog): "<Zeit> <Device> [<Reading>:] <Zahl|Wort>", ohne Reading = state
+my $EventCollector_LineRe  = qr/^(\d{4})-(\d\d)-(\d\d)_(\d\d):(\d\d):(\d\d)\s+(\S+)\s+(?:([^:\s]+):\s*)?(?:($EventCollector_Num)|([A-Za-z]+)\s*$)/;
 my %EventCollector_Bool    = (on => 1, off => 0, open => 1, closed => 0, true => 1, false => 0,
                               present => 1, absent => 0, yes => 1, no => 0);
 my %EventCollector_Aggs    = map { $_ => 1 } qw(mean min max last sum delta);
@@ -133,7 +134,7 @@ sub EventCollector_AttrListFor($) {
                . "gaugeReadings:textField-long gaugeHours gaugeMaxPoints gaugeBufferSaveInterval gaugeShowExtremes:on,off ",
         chart => "chartStyle:$styles chartDefaultView:raw,hour,day,month,year chartHours "
                . "chartType:auto,line,bar,stacked chartLineMode:step,line,smooth chartGridLines:none,x,y,both "
-               . "chartShowHeaderValues:top,left,right,off chartMinMaxBand:on,off chartRawKeepMonths chartRawArchive:gzip,delete ",
+               . "chartShowHeaderValues:top,left,right,off chartMinMaxBand:on,off chartRawKeepMonths chartRawArchive:gzip,delete fileLog ",
     );
     my $list = $common . ($by{$mode} // join("", @by{qw(card gauge chart)}));
     return $list . ($readingFnAttributes // "");
@@ -208,6 +209,7 @@ sub EventCollector_Startup($) {
     EventCollector_LoadBuffer($hash);
     EventCollector_UpdateLogfileReading($hash);
     EventCollector_SetAttrList($hash);
+    InternalTimer(gettimeofday() + 20, "EventCollector_PrebuildStep", $hash, 0);
 }
 
 sub EventCollector_Undef($$) {
@@ -244,6 +246,11 @@ sub EventCollector_Rename($$) {
 sub EventCollector_Shutdown($) {
     my ($hash) = @_;
     EventCollector_SaveBuffer($hash);
+    if (EventCollector_Ext($hash)) {
+        my $cur = strftime("%Y-%m", localtime());
+        my $c = $hash->{helper}{stats}{$cur};
+        EventCollector_SaveLive($hash, $cur, $c) if ($c && !$c->{final} && $c->{foff});
+    }
     return undef;
 }
 
@@ -253,7 +260,7 @@ sub EventCollector_Timer($) {
     RemoveInternalTimer($hash, "EventCollector_Timer");
     my $iv = AttrVal($name, EventCollector_P($name) . "BufferSaveInterval", 300);
     EventCollector_SaveBuffer($hash) if ($iv > 0 && EventCollector_Mode($name) eq 'fast');
-    if (EventCollector_Mode($name) eq 'log' && AttrVal($name, "chartRawKeepMonths", 0) > 0) {
+    if (EventCollector_Mode($name) eq 'log' && AttrVal($name, "chartRawKeepMonths", 0) > 0 && !EventCollector_Ext($hash)) {
         my @lt = localtime();
         my $today = strftime("%Y-%m-%d", @lt);
         if ($lt[2] >= 3 && ($hash->{helper}{archiveDay} // '') ne $today) {
@@ -344,8 +351,9 @@ sub EventCollector_UpdateLogfileReading($) {
     my $name = $hash->{NAME};
     my $ym = strftime("%Y-%m", localtime());
     $hash->{helper}{logYm} = $ym;
-    my $file = EventCollector_Mode($name) eq 'log'
-             ? EventCollector_GetLogFile($hash, $ym)
+    my $ext  = EventCollector_Ext($hash);
+    my $file = $ext ? ($defs{$ext}{currentlogfile} // $defs{$ext}{logfile} // $ext)
+             : EventCollector_Mode($name) eq 'log' ? EventCollector_GetLogFile($hash, $ym)
              : EventCollector_BufferFile($hash);
     readingsSingleUpdate($hash, "logfile", $file, 1) if (ReadingsVal($name, "logfile", "") ne $file);
     return $file;
@@ -418,6 +426,8 @@ sub EventCollector_ApplyWatchList($$) {
     }
     $hash->{helper}{watch}  = \%map;
     $hash->{helper}{series} = \%series;
+    delete $hash->{helper}{preRe};
+    delete $hash->{helper}{prebuilt};
     $hash->{helper}{stats}  = {};
 
     foreach my $k (keys %{$hash->{helper}{buffer} || {}}) {
@@ -572,7 +582,7 @@ sub EventCollector_Notify($$) {
         push @ticks, "tick_$k: $tsMs|$val";
     }
 
-    if (@lines) {
+    if (@lines && !EventCollector_Ext($hash)) {      # mit fileLog schreibt das FileLog, nicht wir
         my $ym = substr($stamp, 0, 7);
         EventCollector_UpdateLogfileReading($hash) if (($hash->{helper}{logYm} // "") ne $ym);
         my $file = EventCollector_GetLogFile($hash, $ym);
@@ -640,9 +650,65 @@ sub EventCollector_MergeBucket($$$$) {
     if ($srcTs >= $a->[8]) { $a->[7] = $b->[7]; $a->[8] = $srcTs; }
 }
 
-sub EventCollector_StatsFile($$) {
+# Statistik-Cache: eine Datei für alle abgeschlossenen Monate, eine kleine für den laufenden FileLog-Monat
+sub EventCollector_StatsFile($) {
+    my ($hash) = @_;
+    return EventCollector_GetLogDir($hash) . "/$hash->{NAME}.stats.json";
+}
+
+sub EventCollector_LiveFile($) {
+    my ($hash) = @_;
+    return EventCollector_GetLogDir($hash) . "/$hash->{NAME}.live.json";
+}
+
+sub EventCollector_StatsAll($) {
+    my ($hash) = @_;
+    return $hash->{helper}{statsAll} if ($hash->{helper}{statsAll});
+    my $all = { version => 2, months => {} };
+    my $file = EventCollector_StatsFile($hash);
+    if (-e $file && open(my $fh, "<", $file)) {
+        my $content = do { local $/; <$fh> };
+        close($fh);
+        my $d = eval { JSON->new->decode($content) };
+        $all = $d if (ref($d) eq 'HASH' && ref($d->{months}) eq 'HASH');
+    }
+    return $hash->{helper}{statsAll} = $all;
+}
+
+sub EventCollector_FlushStats($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    my $file = EventCollector_StatsFile($hash);
+    my $json = eval { JSON->new->canonical->encode(EventCollector_StatsAll($hash)) };
+    if (!defined $json) { Log3 $name, 2, "EventCollector $name: Statistik nicht serialisierbar: $@"; return 0; }
+    if (open(my $fh, ">", "$file.tmp")) {
+        print $fh $json;
+        close($fh);
+        return rename("$file.tmp", $file) ? 1 : 0;
+    }
+    Log3 $name, 2, "EventCollector $name: kann $file nicht schreiben: $!";
+    return 0;
+}
+
+sub EventCollector_HasStats($$) {
     my ($hash, $ym) = @_;
-    return EventCollector_GetLogDir($hash) . "/$hash->{NAME}-$ym.stats.json";
+    return exists EventCollector_StatsAll($hash)->{months}{$ym} ? 1 : 0;
+}
+
+sub EventCollector_DeleteStats($$) {
+    my ($hash, $ym) = @_;
+    return 0 unless (EventCollector_HasStats($hash, $ym));
+    delete EventCollector_StatsAll($hash)->{months}{$ym};
+    EventCollector_FlushStats($hash);
+    return 1;
+}
+
+sub EventCollector_DeleteAllStats($) {
+    my ($hash) = @_;
+    delete $hash->{helper}{statsAll};
+    my $n = 0;
+    $n += unlink(EventCollector_StatsFile($hash), EventCollector_LiveFile($hash));
+    return $n;
 }
 
 # Rohdaten eines Monats: .log, sonst gepacktes .log.gz, sonst undef
@@ -652,6 +718,213 @@ sub EventCollector_RawSource($$) {
     return $f if (-e $f);
     return "$f.gz" if (-e "$f.gz");
     return undef;
+}
+
+# Logzeile zerlegen: (Y, M, D, h, mi, s, device, reading, wert) oder leere Liste
+sub EventCollector_ParseLine($) {
+    return unless ($_[0] =~ $EventCollector_LineRe);
+    my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $num, $word) = ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+    my $v = defined $num ? 0 + $num : $EventCollector_Bool{lc($word // '')};
+    return unless (defined $v);
+    return ($Y, $M, $D, $h, $mi, $s, $dv, $rd // 'state', $v);
+}
+
+# FileLog-Device, aus dessen Dateien gelesen wird (nur Anzeigeart chart), sonst ""
+sub EventCollector_Ext($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    return "" unless (EventCollector_Display($name) eq 'chart');
+    my $fl = AttrVal($name, "fileLog", "");
+    return ($fl ne "" && $defs{$fl} && ($defs{$fl}{TYPE} // '') eq 'FileLog') ? $fl : "";
+}
+
+# Dateien des FileLogs für einen Monat (Muster monatlich, täglich oder jährlich), zeitlich sortiert
+sub EventCollector_ExtFiles($$;$) {
+    my ($hash, $ym, $flDev) = @_;
+    my $fl  = ($flDev // EventCollector_Ext($hash)) or return ();
+    my $pat = $defs{$fl}{logfile} // "";
+    (my $ld = AttrVal("global", "logdir", "./log")) =~ s/%.*$//;
+    $pat =~ s/%L/$ld/g;
+    my ($y, $m) = split('-', $ym);
+    my $days = (localtime(EventCollector_MonthStart(EventCollector_ShiftMonth($ym, 1)) - 7200))[3];
+    my (@out, %seen);
+    foreach my $d (1 .. $days) {
+        my $f = strftime($pat, localtime(timelocal(0, 0, 12, $d, $m - 1, $y)));
+        next if ($seen{$f}++);
+        push @out, $f if (-e $f);
+        push @out, "$f.gz" if (!-e $f && -e "$f.gz");
+    }
+    return @out;
+}
+
+# Rohdaten-Dateien eines Monats: eigene (.log oder .log.gz) oder die des FileLogs
+sub EventCollector_RawFiles($$) {
+    my ($hash, $ym) = @_;
+    return EventCollector_ExtFiles($hash, $ym) if (EventCollector_Ext($hash));
+    my $f = EventCollector_RawSource($hash, $ym);
+    return defined $f ? ($f) : ();
+}
+
+# Vorfilter: trifft nur Zeilen der überwachten Serien (spart die teure Zerlegung der übrigen Zeilen).
+# Serie "state": Zeile ohne "<Reading>:" hinter dem Device.
+sub EventCollector_PreRe($) {
+    my ($hash) = @_;
+    return $hash->{helper}{preRe} //= do {
+        my @alt;
+        foreach my $s (values %{$hash->{helper}{series} || {}}) {
+            my $d = quotemeta($s->{dev});
+            push @alt, $s->{reading} eq 'state' ? "$d\[ \\t]" : $d . '[ \t]+' . quotemeta($s->{reading}) . ':';
+        }
+        my %u; @alt = grep { !$u{$_}++ } @alt;
+        my $a = @alt ? join('|', @alt) : '(?!)';
+        { line => qr/^\S+[ \t]+(?:$a)/, alt => $a, ym => {} };
+    };
+}
+
+# Anfang eines Monats in einer großen, zeitlich sortierten Datei per Halbierung suchen (Byte-Position eines Zeilenanfangs)
+sub EventCollector_SeekMonth($$$) {
+    my ($fh, $size, $ym) = @_;
+    my ($lo, $hi) = (0, $size);
+    while ($hi - $lo > 8192) {
+        my $mid = int(($lo + $hi) / 2);
+        seek($fh, $mid, 0);
+        my $skip = <$fh>;                       # angefangene Zeile verwerfen
+        my $at   = tell($fh);
+        my $line = <$fh>;
+        if (!defined $line) { $hi = $mid; next; }
+        my $lm = substr($line, 0, length($ym));
+        if ($lm !~ /^\d{4}-\d\d/) { $hi = $mid; next; }
+        if ($lm lt $ym) { $lo = $at; } else { $hi = $mid; }
+    }
+    return $lo;
+}
+
+# Zeilen eines Zeitbereichs ($k0..$k1 als "YYYY-MM-DD_HH:MM:SS") aus einer (nicht gepackten) FileLog-Datei lesen.
+sub EventCollector_ReadRange($$$$$) {
+    my ($hash, $f, $k0, $k1, $cb) = @_;
+    my $pre = EventCollector_PreRe($hash);
+    open(my $fh, "<:raw", $f) or return 0;
+    my $size = -s $f // 0;
+    my $pos  = $size > 262144 ? EventCollector_SeekMonth($fh, $size, $k0) : 0;
+    seek($fh, $pos, 0);
+    my $re = $pre->{lit} //= qr/(?:$pre->{alt})/;
+    my $carry = '';
+    while (1) {
+        my $n = read($fh, my $buf, 1048576);
+        last unless $n;
+        $buf = $carry . $buf;
+        my $cut = rindex($buf, "\n");
+        if ($cut < 0) { $carry = $buf; next; }
+        $carry = substr($buf, $cut + 1);
+        my $body = substr($buf, 0, $cut + 1);
+        undef $buf;
+        my $fk = substr($body, 0, 19);
+        last if ($fk =~ /^\d{4}-/ && $fk gt $k1);
+        my $lastnl = rindex($body, "\n", length($body) - 2);
+        my $lk = substr($body, $lastnl + 1, 19);
+        next if ($lk =~ /^\d{4}-/ && $lk lt $k0);
+        while ($body =~ /$re/g) {
+            my $e  = pos($body);
+            my $st = rindex($body, "\n", $e - 1) + 1;
+            my $en = index($body, "\n", $e);
+            pos($body) = $en + 1;
+            my $key = substr($body, $st, 19);
+            next if ($key lt $k0 || $key gt $k1);
+            my @p = EventCollector_ParseLine(substr($body, $st, $en - $st));
+            $cb->(@p) if (@p);
+        }
+        last if ($lk =~ /^\d{4}-/ && $lk gt $k1);
+    }
+    close($fh);
+    return 1;
+}
+
+# Zeilen eines Monats aus einer FileLog-Datei lesen. Merkt sich, wo jeder Monat in der Datei beginnt
+# (Jahresdateien müssen nicht jedes Mal von vorn gelesen werden). $from: Byte-Position zum Weiterlesen.
+# Ruft $cb mit der zerlegten Zeile auf, liefert die Position hinter der letzten vollständigen Zeile des Monats.
+sub EventCollector_ReadMonth($$$$;$) {
+    my ($hash, $f, $ym, $cb, $from) = @_;
+    my $pre = EventCollector_PreRe($hash);
+    my $fh = EventCollector_OpenLog($f) or return 0;
+    my $idx = $hash->{helper}{extIdx}{$f} ||= { size => 0, m => {} };
+    my $pos = 0;
+
+    if ($f =~ /\.gz$/) {                                  # gz: zeilenweise, einmal komplett
+        while (defined(my $line = <$fh>)) {
+            last if (substr($line, -1) ne "\n");
+            my $lm = substr($line, 0, 7);
+            if ($lm =~ /^\d{4}-\d\d$/) {
+                last if ($lm gt $ym);
+                if ($lm eq $ym && $line =~ $pre->{line}) { my @p = EventCollector_ParseLine($line); $cb->(@p) if (@p); }
+            }
+            $pos += length($line);
+        }
+        close($fh);
+        return $pos;
+    }
+
+    my $partial = 0;       # Start mitten in der Datei: Monatsanfang des ersten Blocks ist dann nicht sicher
+    my $size = -s $f // 0;
+    if ($size < $idx->{size}) { $idx->{m} = {}; $from = undef; }      # Datei kleiner geworden: neu aufbauen
+    $idx->{size} = $size;
+    $pos = $from // $idx->{m}{$ym};
+    if (!defined $pos) {
+        # Monatsanfang unbekannt: bei großen Dateien per Halbierung finden statt von vorn zu lesen
+        $pos = $size > 262144 ? EventCollector_SeekMonth($fh, $size, $ym) : 0;
+        $partial = $pos > 0;
+    }
+    seek($fh, $pos, 0);
+
+    # Blockweise lesen; je Block ein einziger Regex-Durchlauf über alle passenden Zeilen
+    my $mre = ($pre->{ym}{$ym} //= qr/(?:$pre->{alt})/);
+    my $carry = '';
+    my $first = 1;
+    while (1) {
+        my $n = read($fh, my $buf, 4194304);
+        last unless $n;
+        $buf = $carry . $buf;
+        my $cut = rindex($buf, "\n");
+        if ($cut < 0) { $carry = $buf; next; }
+        $carry = substr($buf, $cut + 1);
+        my $body = substr($buf, 0, $cut + 1);
+        undef $buf;
+        my $fm = substr($body, 0, 7);
+        my $lastnl = rindex($body, "\n", length($body) - 2);
+        my $lm = substr($body, $lastnl + 1, 7);
+        $fm = '' unless ($fm =~ /^\d{4}-\d\d$/);
+        $lm = $fm unless ($lm =~ /^\d{4}-\d\d$/);
+        my $stop = 0;
+        if ($fm ne '') {
+            if ($fm gt $ym) { last; }
+            $idx->{m}{$fm} //= $pos unless ($partial && $first && $fm le $ym);
+            if ($lm gt $fm) {                              # Monatsgrenzen in diesem Block
+                my $m = $fm;
+                for (1 .. 36) {
+                    $m = EventCollector_ShiftMonth($m, 1);
+                    last if ($m gt $lm);
+                    my $i = index($body, "\n$m-");
+                    next if ($i < 0);
+                    $idx->{m}{$m} //= $pos + $i + 1;
+                    if ($m gt $ym && !$stop) { $body = substr($body, 0, $i + 1); $stop = 1; }
+                }
+            }
+        }
+        $first = 0;
+        # Treffer der Serien-Muster direkt suchen (C-Geschwindigkeit), dann nur die Trefferzeile auswerten
+        while ($body =~ /$mre/g) {
+            my $e  = pos($body);
+            my $st = rindex($body, "\n", $e - 1) + 1;
+            my $en = index($body, "\n", $e);
+            pos($body) = $en + 1;
+            next if (substr($body, $st, 7) ne $ym);
+            my @p = EventCollector_ParseLine(substr($body, $st, $en - $st));
+            $cb->(@p) if (@p);
+        }
+        $pos += length($body);
+        last if ($stop);
+    }
+    close($fh);
+    return $pos;
 }
 
 sub EventCollector_OpenLog($) {
@@ -666,29 +939,51 @@ sub EventCollector_OpenLog($) {
 
 sub EventCollector_WriteStats($$$) {
     my ($hash, $ym, $c) = @_;
+    EventCollector_StatsAll($hash)->{months}{$ym} = {
+        keys => [ sort keys %{$hash->{helper}{series} || {}} ],
+        prev => $c->{prev} || {}, d => $c->{d} || {} };
+    EventCollector_FlushStats($hash);
+}
+
+# FileLog: Zwischenstand des laufenden Monats sichern (Stundenwerte + Leseposition je Datei), damit ein Neustart nicht neu einlesen muss
+sub EventCollector_SaveLive($$$) {
+    my ($hash, $ym, $c) = @_;
     my $name = $hash->{NAME};
-    my $file = EventCollector_StatsFile($hash, $ym);
+    my $file = EventCollector_LiveFile($hash);
     my $json = eval { JSON->new->canonical->encode({
         version => 1, ym => $ym, keys => [ sort keys %{$hash->{helper}{series} || {}} ],
-        prev => $c->{prev} || {}, d => $c->{d} || {} }) };
-    if (!defined $json) { Log3 $name, 2, "EventCollector $name: Statistik $ym nicht serialisierbar: $@"; return; }
+        h => $c->{h} || {}, prev => $c->{prev} || {}, foff => $c->{foff} || {} }) };
+    return unless defined $json;
     if (open(my $fh, ">", "$file.tmp")) {
         print $fh $json;
         close($fh);
-        rename("$file.tmp", $file) or Log3 $name, 2, "EventCollector $name: rename $file fehlgeschlagen: $!";
-    } else {
-        Log3 $name, 2, "EventCollector $name: kann $file nicht schreiben: $!";
+        rename("$file.tmp", $file);
+        $hash->{helper}{liveSaved}{$ym} = time();
     }
 }
 
-sub EventCollector_LoadStats($$) {
-    my ($hash, $ym) = @_;
-    my $file = EventCollector_StatsFile($hash, $ym);
+sub EventCollector_LoadLive($$@) {
+    my ($hash, $ym, @rf) = @_;
+    my $file = EventCollector_LiveFile($hash);
     return undef unless (-e $file);
     open(my $fh, "<", $file) or return undef;
     my $content = do { local $/; <$fh> };
     close($fh);
     my $d = eval { JSON->new->decode($content) };
+    return undef unless (ref($d) eq 'HASH' && ($d->{ym} // '') eq $ym && ref($d->{h}) eq 'HASH' && ref($d->{foff}) eq 'HASH');
+    my $want = join(',', sort keys %{$hash->{helper}{series} || {}});
+    return undef unless (join(',', @{$d->{keys} || []}) eq $want);
+    my %have = map { $_ => 1 } @rf;
+    foreach my $f (keys %{$d->{foff}}) {                      # Dateien müssen noch da sein und dürfen nicht kleiner geworden sein
+        return undef unless ($have{$f});
+        return undef if ($f !~ /\.gz$/ && (-s $f // 0) < $d->{foff}{$f});
+    }
+    return { offset => 0, h => $d->{h}, prev => (ref($d->{prev}) eq 'HASH' ? $d->{prev} : {}), final => 0, foff => $d->{foff} };
+}
+
+sub EventCollector_LoadStats($$) {
+    my ($hash, $ym) = @_;
+    my $d = EventCollector_StatsAll($hash)->{months}{$ym};
     return undef unless (ref($d) eq 'HASH' && ref($d->{d}) eq 'HASH');
     return { final => 1, offset => 0, d => $d->{d}, prev => (ref($d->{prev}) eq 'HASH' ? $d->{prev} : {}),
              keys => { map { $_ => 1 } @{$d->{keys} || []} } };
@@ -701,21 +996,36 @@ sub EventCollector_LastValues($$) {
     $c = EventCollector_LoadStats($hash, $ym) unless ($c && $c->{prev});
     return { map { $_ => $c->{prev}{$_}[1] } keys %{$c->{prev}} } if ($c && $c->{prev});
 
-    my $src = EventCollector_RawSource($hash, $ym) or return {};
-    my $fh  = EventCollector_OpenLog($src) or return {};
-    if ($src !~ /\.gz$/) {
-        my $size = -s $src;
-        if ($size > 262144) { seek($fh, $size - 262144, 0); my $skip = <$fh>; }
-    }
+    my @files = EventCollector_RawFiles($hash, $ym) or return {};
+    my $ext   = EventCollector_Ext($hash);
     my $watch = $hash->{helper}{watch} || {};
+    my $want  = scalar keys %{$hash->{helper}{series} || {}};
     my %last;
-    while (my $line = <$fh>) {
-        next unless ($line =~ $EventCollector_LineRe);
-        my ($dv, $rd, $v) = ($7, $8, $9);
-        my $k = $watch->{"$dv:$rd"} or next;
-        $last{$k} = 0 + $v;
+    foreach my $src (reverse @files) {
+        my %got;
+        if ($ext) {
+            EventCollector_ReadMonth($hash, $src, $ym, sub {
+                my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = @_;
+                my $k = $watch->{"$dv:$rd"} or return;
+                $got{$k} = $v;
+            });
+        } else {
+            my $fh = EventCollector_OpenLog($src) or next;
+            if ($src !~ /\.gz$/) {
+                my $size = -s $src;
+                if ($size > 262144) { seek($fh, $size - 262144, 0); my $skip = <$fh>; }
+            }
+            while (my $line = <$fh>) {
+                my ($Y, $M, undef, undef, undef, undef, $dv, $rd, $v) = EventCollector_ParseLine($line) or next;
+                next if ("$Y-$M" ne $ym);
+                my $k = $watch->{"$dv:$rd"} or next;
+                $got{$k} = $v;
+            }
+            close($fh);
+        }
+        $last{$_} //= $got{$_} foreach (keys %got);      # spätere Dateien gelten zuerst
+        last if (keys %last >= $want);
     }
-    close($fh);
     return \%last;
 }
 
@@ -723,7 +1033,9 @@ sub EventCollector_MonthStats($$$) {
     my ($hash, $ym, $needHourly) = @_;
     my $stats = $hash->{helper}{stats} ||= {};
     my $curYm = strftime("%Y-%m", localtime());
-    my $raw   = EventCollector_RawSource($hash, $ym);
+    my @rf    = EventCollector_RawFiles($hash, $ym);
+    my $raw   = $rf[0];
+    my $ext   = EventCollector_Ext($hash);
     my $c     = $stats->{$ym};
 
     if ($c && $c->{final}) {
@@ -740,31 +1052,58 @@ sub EventCollector_MonthStats($$$) {
     }
     if (!$raw) { delete $stats->{$ym}; return undef; }
 
-    my $isGz = ($raw =~ /\.gz$/);
-    my $size = $isGz ? 0 : (-s $raw // 0);
-    if (!$c || $isGz || $size < $c->{offset}) {
-        $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0 };
-        my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1));
-        my $ms   = EventCollector_MonthStart($ym);
-        $c->{prev}{$_} = [$ms, $seed->{$_}] foreach (keys %$seed);
-    }
-
-    if ($isGz || $size > $c->{offset}) {
-        my $fh = EventCollector_OpenLog($raw);
-        if ($fh) {
-            seek($fh, $c->{offset}, 0) unless ($isGz);
-            my $watch = $hash->{helper}{watch} || {};
-            my %tc;
-            while (defined(my $line = <$fh>)) {
-                last if (substr($line, -1) ne "\n");     # unvollständige Zeile
-                $c->{offset} += length($line) unless ($isGz);
-                next unless ($line =~ $EventCollector_LineRe);
-                my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = ($1, $2, $3, $4, $5, $6, $7, $8, $9);
-                my $k = $watch->{"$dv:$rd"} or next;
+    if ($ext) {
+        # FileLog: mehrere Dateien möglich; je Datei ab der zuletzt gelesenen Position weiterlesen
+        if ($c && !$c->{final} && time() - ($c->{built} // 0) < 15) { $c->{used} = time(); return $c; }
+        if (!$c && $ym eq $curYm) { $c = EventCollector_LoadLive($hash, $ym, @rf); $stats->{$ym} = $c if ($c); }
+        my $fresh = !$c || grep { !/\.gz$/ && (-s $_ // 0) < ($c->{foff}{$_} // 0) } @rf;
+        if ($fresh) {
+            $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0, foff => {} };
+            my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1));
+            my $ms   = EventCollector_MonthStart($ym);
+            $c->{prev}{$_} = [$ms, $seed->{$_}] foreach (keys %$seed);
+        }
+        $c->{built} = time();
+        my $watch = $hash->{helper}{watch} || {};
+        my %tc;
+        foreach my $f (@rf) {
+            my $gz = ($f =~ /\.gz$/);
+            next if ($gz && defined $c->{foff}{$f});
+            my $end = EventCollector_ReadMonth($hash, $f, $ym, sub {
+                my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = @_;
+                my $k = $watch->{"$dv:$rd"} or return;
                 my $hts = $tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y);
-                EventCollector_AddPoint($c, $k, $hts + $mi * 60 + $s, 0 + $v);
+                EventCollector_AddPoint($c, $k, $hts + $mi * 60 + $s, $v);
+            }, $gz ? undef : $c->{foff}{$f});
+            $c->{foff}{$f} = $gz ? 1 : $end;
+        }
+        EventCollector_SaveLive($hash, $ym, $c) if ($ym eq $curYm && time() - ($hash->{helper}{liveSaved}{$ym} // 0) > 300);
+    } else {
+        my $isGz = ($raw =~ /\.gz$/);
+        my $size = $isGz ? 0 : (-s $raw // 0);
+        if (!$c || $isGz || $size < $c->{offset}) {
+            $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0 };
+            my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1));
+            my $ms   = EventCollector_MonthStart($ym);
+            $c->{prev}{$_} = [$ms, $seed->{$_}] foreach (keys %$seed);
+        }
+
+        if ($isGz || $size > $c->{offset}) {
+            my $fh = EventCollector_OpenLog($raw);
+            if ($fh) {
+                seek($fh, $c->{offset}, 0) unless ($isGz);
+                my $watch = $hash->{helper}{watch} || {};
+                my %tc;
+                while (defined(my $line = <$fh>)) {
+                    last if (substr($line, -1) ne "\n");     # unvollständige Zeile
+                    $c->{offset} += length($line) unless ($isGz);
+                    my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = EventCollector_ParseLine($line) or next;
+                    my $k = $watch->{"$dv:$rd"} or next;
+                    my $hts = $tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y);
+                    EventCollector_AddPoint($c, $k, $hts + $mi * 60 + $s, $v);
+                }
+                close($fh);
             }
-            close($fh);
         }
     }
 
@@ -873,6 +1212,38 @@ sub EventCollector_Aggregate($$$$) {
 }
 
 # Rohdaten (Verlauf): echte Event-Zeitpunkte, Startwert + Haltewert bis jetzt
+# FileLog: nur den angezeigten Zeitbereich lesen (plus kurzer Vorlauf für den Startwert).
+# 0 = nicht möglich (gepackte Datei, Serie ohne Wert im Vorlauf) -> der Aufrufer liest den ganzen Monat.
+sub EventCollector_RawRange($$$$$$) {
+    my ($hash, $start, $stop, $lim, $seed, $pts) = @_;
+    my $watch = $hash->{helper}{watch} || {};
+    my $back  = $start - 3 * 3600;
+    my $k0 = strftime("%Y-%m-%d_%H:%M:%S", localtime($back));
+    my $k1 = strftime("%Y-%m-%d_%H:%M:%S", localtime($lim));
+    my (@files, %seen);
+    my $ym     = strftime("%Y-%m", localtime($back));
+    my $lastYm = strftime("%Y-%m", localtime(($stop > $start ? $stop : $start + 1) - 1));
+    while ($ym le $lastYm) {
+        foreach my $f (EventCollector_RawFiles($hash, $ym)) {
+            return 0 if ($f =~ /\.gz$/);
+            push @files, $f unless ($seen{$f}++);
+        }
+        $ym = EventCollector_ShiftMonth($ym, 1);
+    }
+    my %tc;
+    my $cb = sub {
+        my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = @_;
+        my $k = $watch->{"$dv:$rd"} or return;
+        my $ts = ($tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y)) + $mi * 60 + $s;
+        return if ($ts >= $lim);
+        if ($ts < $start) { $seed->{$k} = $v; return; }
+        push @{$pts->{$k}}, [$ts * 1000, $v];
+    };
+    foreach my $f (@files) { EventCollector_ReadRange($hash, $f, $k0, $k1, $cb) or return 0; }
+    foreach my $k (keys %{$hash->{helper}{series} || {}}) { return 0 unless (defined $seed->{$k}); }
+    return 1;
+}
+
 sub EventCollector_RawData($$$) {
     my ($hash, $start, $end) = @_;
     my $now   = int(time());
@@ -882,23 +1253,29 @@ sub EventCollector_RawData($$$) {
 
     my $ym     = strftime("%Y-%m", localtime($start));
     my $lastYm = strftime("%Y-%m", localtime(($stop > $start ? $stop : $start + 1) - 1));
-    my %seed   = %{ EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1)) };
-    my (%pts, %tc);
+    my (%seed, %pts, %tc);
+    my $fast = EventCollector_Ext($hash) ? EventCollector_RawRange($hash, $start, $stop, $lim, \%seed, \%pts) : 0;
+    if (!$fast) { %seed = %{ EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1)) }; %pts = (); }
     my $archived = 0;
 
-    while ($ym le $lastYm) {
-        my $src = EventCollector_RawSource($hash, $ym);
-        $archived = 1 if (!$src && -e EventCollector_StatsFile($hash, $ym));
-        my $fh = $src ? EventCollector_OpenLog($src) : undef;
-        if ($fh) {
+    while ($ym le $lastYm && !$fast) {
+        my @src = EventCollector_RawFiles($hash, $ym);
+        $archived = 1 if (!@src && !EventCollector_Ext($hash) && EventCollector_HasStats($hash, $ym));
+        my $cb = sub {
+            my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = @_;
+            my $k = $watch->{"$dv:$rd"} or return;
+            my $ts = ($tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y)) + $mi * 60 + $s;
+            return if ($ts >= $lim);
+            if ($ts < $start) { $seed{$k} = $v; return; }
+            push @{$pts{$k}}, [$ts * 1000, $v];
+        };
+        foreach my $src (@src) {
+            if (EventCollector_Ext($hash)) { EventCollector_ReadMonth($hash, $src, $ym, $cb); next; }
+            my $fh = EventCollector_OpenLog($src) or next;
             while (my $line = <$fh>) {
-                next unless ($line =~ $EventCollector_LineRe);
-                my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = ($1, $2, $3, $4, $5, $6, $7, $8, $9);
-                my $k = $watch->{"$dv:$rd"} or next;
-                my $ts = ($tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y)) + $mi * 60 + $s;
-                last if ($ts >= $lim);
-                if ($ts < $start) { $seed{$k} = 0 + $v; next; }
-                push @{$pts{$k}}, [$ts * 1000, 0 + $v];
+                my @p = EventCollector_ParseLine($line) or next;
+                next if ("$p[0]-$p[1]" ne $ym);
+                $cb->(@p);
             }
             close($fh);
         }
@@ -933,6 +1310,7 @@ sub EventCollector_ArchiveStep($) {
     my ($hash) = @_;
     my $name = $hash->{NAME};
     RemoveInternalTimer($hash, "EventCollector_ArchiveStep");
+    return "fileLog gesetzt: Rohdaten des FileLogs werden nicht archiviert" if (EventCollector_Ext($hash));
     my $keep = AttrVal($name, "chartRawKeepMonths", 0);
     return "chartRawKeepMonths ist nicht gesetzt" unless ($keep > 0);
     my $how   = AttrVal($name, "chartRawArchive", "gzip");
@@ -945,7 +1323,7 @@ sub EventCollector_ArchiveStep($) {
     my $f = shift @cand;
     my ($ym) = $f =~ $pat;
     EventCollector_MonthStats($hash, $ym, 0);
-    if (!-e EventCollector_StatsFile($hash, $ym)) {
+    if (!EventCollector_HasStats($hash, $ym)) {
         Log3 $name, 2, EventCollector_Out("EventCollector $name: keine Statistik für $ym, Rohdaten bleiben erhalten");
         return "Fehler: Statistik $ym fehlt";
     }
@@ -966,8 +1344,49 @@ sub EventCollector_ArchiveStep($) {
     return "$f archiviert" . (@cand ? ", " . scalar(@cand) . " weitere folgen" : "");
 }
 
+# FileLog: Statistik abgeschlossener Monate im Hintergrund aufbauen, ein Monat pro Schritt
+sub EventCollector_PrebuildStep($) {
+    my ($hash) = @_;
+    my $name = $hash->{NAME};
+    RemoveInternalTimer($hash, "EventCollector_PrebuildStep");
+    return unless ($init_done && EventCollector_Ext($hash) && $hash->{helper}{series} && %{$hash->{helper}{series}});
+    my $done = $hash->{helper}{prebuilt} ||= {};
+    my $cur  = strftime("%Y-%m", localtime());
+    my $fy   = EventCollector_EarliestYear($hash) or return;
+    for (my $m = "$fy-01"; $m le $cur; $m = EventCollector_ShiftMonth($m, 1)) {
+        next if ($done->{$m});
+        $done->{$m} = 1;
+        my $t0 = gettimeofday();
+        EventCollector_MonthStats($hash, $m, 0);
+        EventCollector_EvictHourly($hash);
+        InternalTimer(gettimeofday() + (gettimeofday() - $t0 > 0.05 ? 1 : 0.05), "EventCollector_PrebuildStep", $hash, 0);
+        return;
+    }
+    InternalTimer(gettimeofday() + 60, "EventCollector_LiveStep", $hash, 0);     # alles aufgebaut: ab jetzt laufend nachführen
+}
+
+# FileLog: laufenden Monat im Hintergrund nachführen (nur Neues lesen, Stand sichern); Takt passt sich der Lesezeit an
+sub EventCollector_LiveStep($) {
+    my ($hash) = @_;
+    RemoveInternalTimer($hash, "EventCollector_LiveStep");
+    return unless ($init_done && EventCollector_Ext($hash) && $hash->{helper}{series} && %{$hash->{helper}{series}});
+    my $t0 = gettimeofday();
+    EventCollector_MonthStats($hash, strftime("%Y-%m", localtime()), 0);
+    my $iv = 30 * (gettimeofday() - $t0);
+    $iv = 60 if ($iv < 60);
+    $iv = 600 if ($iv > 600);
+    InternalTimer(gettimeofday() + $iv, "EventCollector_LiveStep", $hash, 0);
+}
+
 sub EventCollector_EarliestYear($) {
     my ($hash) = @_;
+    if (EventCollector_Ext($hash)) {
+        my $cy = (localtime())[5] + 1900;
+        foreach my $y ($cy - 15 .. $cy) {
+            foreach my $m (1 .. 12) { return $y if (EventCollector_ExtFiles($hash, sprintf("%04d-%02d", $y, $m))); }
+        }
+        return undef;
+    }
     my $dir = EventCollector_GetLogDir($hash);
     my $min;
     foreach my $f (glob("$dir/$hash->{NAME}-*")) {
@@ -1061,8 +1480,9 @@ sub EventCollector_Get($@) {
     if ($cmd eq "logContent") {
         my $maxLines = (defined $args[0] && $args[0] =~ /^\d+$/) ? int($args[0]) : 30;
         my $ym = (defined $args[1] && $args[1] =~ /^\d{4}-\d\d$/) ? $args[1] : strftime("%Y-%m", localtime());
-        my $file = EventCollector_RawSource($hash, $ym)
-            or return EventCollector_Out("Keine Rohdaten für $ym (" . EventCollector_In(EventCollector_GetLogFile($hash, $ym)) . ")");
+        my @rf   = EventCollector_RawFiles($hash, $ym);
+        my $file = $rf[-1]
+            or return EventCollector_Out("Keine Rohdaten für $ym (" . EventCollector_In(EventCollector_Ext($hash) ? "FileLog " . EventCollector_Ext($hash) : EventCollector_GetLogFile($hash, $ym)) . ")");
         my $fh = EventCollector_OpenLog($file)
             or return EventCollector_Out("Kann Logdatei nicht öffnen (" . EventCollector_In($file) . "): $!");
         my @lines = <$fh>;
@@ -1072,12 +1492,75 @@ sub EventCollector_Get($@) {
         return EventCollector_Out("=== " . EventCollector_In($file) . " (letzte " . scalar(@lines) . " Einträge, neueste oben) ===\n"
                                 . join("", map { EventCollector_In($_) } @lines));
     }
+    if ($cmd eq "fileLogReadings") {      # device:reading-Paare aus dem Ende der FileLog-Datei (für die Auswahl im Editor)
+        my $fl = $args[0] // AttrVal($name, "fileLog", "");
+        return JSON->new->encode({ error => "kein FileLog angegeben" }) if ($fl eq "");
+        return JSON->new->encode({ error => "$fl ist kein FileLog" }) unless ($defs{$fl} && ($defs{$fl}{TYPE} // '') eq 'FileLog');
+        my ($ym, @files) = (strftime("%Y-%m", localtime()));
+        foreach (0 .. 12) {                  # neuester Monat mit Dateien
+            @files = EventCollector_ExtFiles($hash, $ym, $fl);
+            last if (@files);
+            $ym = EventCollector_ShiftMonth($ym, -1);
+        }
+        return JSON->new->encode({ error => "keine Dateien gefunden", list => [] }) unless (@files);
+        my %n;
+        my $fh = EventCollector_OpenLog($files[-1]);
+        if ($fh) {
+            if ($files[-1] !~ /\.gz$/ && (-s $files[-1]) > 3000000) { seek($fh, -3000000, 2); my $skip = <$fh>; }
+            while (my $line = <$fh>) {
+                my (undef, undef, undef, undef, undef, undef, $dv, $rd) = EventCollector_ParseLine($line) or next;
+                $n{"$dv\t$rd"}++;
+            }
+            close($fh);
+        }
+        my @list = map { my ($dv, $rd) = split(/\t/, $_, 2); { dev => $dv, reading => $rd, n => $n{$_} } }
+                   sort { $n{$b} <=> $n{$a} || $a cmp $b } keys %n;
+        return EventCollector_Out(JSON->new->canonical->encode({ list => \@list }));
+    }
+    if ($cmd eq "fileLogCheck") {
+        my $fl = AttrVal($name, "fileLog", "");
+        return "fileLog ist nicht gesetzt" if ($fl eq "");
+        return "Device $fl existiert nicht" unless ($defs{$fl});
+        return "$fl ist kein FileLog (TYPE " . ($defs{$fl}{TYPE} // '?') . ")" if (($defs{$fl}{TYPE} // '') ne 'FileLog');
+        return "fileLog wirkt nur bei displayMode chart (jetzt: " . EventCollector_Display($name) . ")" unless (EventCollector_Ext($hash));
+        my $ym    = strftime("%Y-%m", localtime());
+        my @files = EventCollector_ExtFiles($hash, $ym);
+        my $watch = $hash->{helper}{watch} || {};
+        my @out = ("FileLog: $fl", "Muster: " . ($defs{$fl}{logfile} // '?'),
+                   "Dateien $ym: " . (@files ? join(", ", @files) : "KEINE gefunden"),
+                   "watchList: " . (join(" ", sort keys %$watch) || "leer"));
+        if (@files) {
+            my $fh = EventCollector_OpenLog($files[-1]);
+            if ($fh) {
+                if ($files[-1] !~ /\.gz$/ && (-s $files[-1]) > 200000) { seek($fh, -200000, 2); my $skip = <$fh>; }
+                my (%seen, $lines, $parsed, $hit) = ();
+                ($lines, $parsed, $hit) = (0, 0, 0);
+                while (my $line = <$fh>) {
+                    $lines++;
+                    my ($Y, $M, undef, undef, undef, undef, $dv, $rd) = EventCollector_ParseLine($line) or next;
+                    $parsed++;
+                    $hit++ if ($watch->{"$dv:$rd"} && "$Y-$M" eq $ym);
+                    $seen{"$dv:$rd"}++;
+                }
+                close($fh);
+                my $sz = -s $files[-1] // 0;
+                push @out, "Letzte Datei ($files[-1]): $sz Bytes, gelesen: $lines Zeilen, erkannt: $parsed, davon passend zur watchList in $ym: $hit";
+                if ($lines && !$parsed) {
+                    push @out, "Zeilen vorhanden, aber keine im erwarteten Format <Zeit> <Device> <Reading>: <Zahl|on|off>";
+                }
+                push @out, "Datei ist leer: das FileLog hat noch nichts geschrieben (Regexp des FileLogs prüfen)" if (!$sz);
+                my @top = (sort { $seen{$b} <=> $seen{$a} } keys %seen)[0 .. 14];
+                push @out, "Häufigste device:reading in der Datei: " . join(" ", grep { defined } @top);
+            } else { push @out, "Datei nicht lesbar: $files[-1]"; }
+        }
+        return EventCollector_Out(join("\n", @out));
+    }
     if ($cmd eq "readings") {
         my $t = $args[0] // "";
         return "" unless ($t ne "" && $defs{$t});
         return join(" ", "state", grep { $_ ne 'state' } sort keys %{ $defs{$t}{READINGS} || {} });
     }
-    return "Unknown argument $cmd, choose one of logContent";
+    return "Unknown argument $cmd, choose one of logContent fileLogCheck:noArg fileLogReadings:noArg";
 }
 
 sub EventCollector_Set($@) {
@@ -1088,12 +1571,17 @@ sub EventCollector_Set($@) {
         my $arg = $args[0] // "current";
         my $dir = EventCollector_GetLogDir($hash);
         $hash->{helper}{stats} = {};
+        my $ext = EventCollector_Ext($hash);      # mit fileLog nie Logdateien löschen, nur den Statistik-Cache
         if ($arg eq "all") {
             my $n = 0;
-            foreach my $f (glob("$dir/$name-*")) {
-                next unless ($f =~ /-(?:\d{4}-\d\d\.(?:log|log\.gz|stats\.json)|buffer\.json)$/);
-                $n++ if (unlink($f));
+            $n += EventCollector_DeleteAllStats($hash);
+            unless ($ext) {
+                foreach my $f (glob("$dir/$name-*")) {
+                    next unless ($f =~ qr/-(?:\d{4}-\d\d\.(?:log|log\.gz)|buffer\.json)$/);
+                    $n++ if (unlink($f));
+                }
             }
+            return EventCollector_Out("Statistik-Cache gelöscht ($n Dateien), FileLog-Dateien bleiben.") if ($ext);
             $hash->{helper}{buffer} = {};      # Mini-Card-Puffer im RAM ebenfalls leeren
             $hash->{helper}{last}   = {};
             $hash->{helper}{bufferDirty} = 0;
@@ -1102,10 +1590,11 @@ sub EventCollector_Set($@) {
         if ($arg eq "current" || $arg =~ /^\d{4}-\d\d$/) {
             my $ym = $arg eq "current" ? strftime("%Y-%m", localtime()) : $arg;
             my $file = EventCollector_GetLogFile($hash, $ym);
-            my @del = grep { -e $_ } ($file, "$file.gz", EventCollector_StatsFile($hash, $ym));
-            return EventCollector_Out("Keine Dateien für $ym (" . EventCollector_In($file) . ").") unless (@del);
+            my @del = grep { -e $_ } ($ext ? () : ($file, "$file.gz"));
+            my $st  = EventCollector_DeleteStats($hash, $ym);
+            return EventCollector_Out("Keine Dateien für $ym (" . EventCollector_In($file) . ").") unless (@del || $st);
             unlink(@del);
-            return EventCollector_Out("Gelöscht: " . join(", ", map { EventCollector_In($_) } @del));
+            return EventCollector_Out("Gelöscht: " . join(", ", (map { EventCollector_In($_) } @del), ($st ? "Statistik $ym" : ())));
         }
         return "Usage: set $name deleteLog [current|all|YYYY-MM]";
     }
@@ -1140,6 +1629,7 @@ sub EventCollector_Attr($$$$) {
     if ($attr eq "watchList") {
         EventCollector_ApplyWatchList($hash, $cmd eq "set" ? $val : "");
         EventCollector_LoadBuffer($hash) if ($init_done);
+        InternalTimer(gettimeofday() + 1, "EventCollector_PrebuildStep", $hash, 0) if ($init_done);
     }
     elsif ($attr =~ /^(card|gauge)Readings$/) {      # nur die der aktuellen Anzeigeart (beim Start setzt Startup nach)
         EventCollector_ApplyCardReadings($hash, $cmd eq "set" ? $val : "") if (!$init_done || $1 eq EventCollector_P($name));
@@ -1159,6 +1649,18 @@ sub EventCollector_Attr($$$$) {
             EventCollector_ApplyCardReadings($hash, AttrVal($name, ($disp eq 'gauge' ? 'gauge' : 'card') . "Readings", ""));
             InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0);
         }
+    }
+    elsif ($attr eq "fileLog") {
+        if ($cmd eq "set" && $init_done) {
+            return "fileLog: Device $val existiert nicht" if (!$defs{$val});
+            return "fileLog: $val ist kein FileLog" if (($defs{$val}{TYPE} // '') ne 'FileLog');
+        }
+        $hash->{helper}{stats} = {};
+        # Statistik-Cache stammt aus der bisherigen Quelle -> verwerfen (Logdateien bleiben unberührt)
+        EventCollector_DeleteAllStats($hash) if ($init_done);
+        delete $hash->{helper}{prebuilt};
+        InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0) if ($init_done);
+        InternalTimer(gettimeofday() + 1, "EventCollector_PrebuildStep", $hash, 0) if ($init_done);
     }
     elsif ($attr eq "logDir") {
         return "logDir: Verzeichnis $val existiert nicht" if ($cmd eq "set" && $init_done && !-d $val);
@@ -1321,6 +1823,7 @@ sub EventCollector_BuildHTML($$) {
         last           => $hash->{helper}{last} || {},
     );
     $cfg{buffer} = $hash->{helper}{buffer} || {} if ($mode eq 'fast');
+    $cfg{fileLog} = EventCollector_Ext($hash);
     my $icon = AttrVal($name, "icon", "");     # Standard-FHEM-Attribut des Devices
     $cfg{iconHtml} = ($icon ne "" && defined &FW_makeImage) ? (FW_makeImage($icon, $icon, "ecCardIcon") // "") : "";
     # frisch angelegt (weder displayMode noch watchList): in der Detailansicht Card, Gauge oder Chart wählen lassen
@@ -1329,6 +1832,7 @@ sub EventCollector_BuildHTML($$) {
         $cfg{watchList}    = AttrVal($name, "watchList", "");
         $cfg{cardReadings} = AttrVal($name, "${p}Readings", "");
         $cfg{devices}   = [ sort grep { $_ ne $name && !$defs{$_}{TEMPORARY} } keys %defs ];
+        $cfg{fileLogs}  = [ sort grep { ($defs{$_}{TYPE} // '') eq 'FileLog' } keys %defs ];
     }
 
     my $json  = EventCollector_HtmlAttr(JSON->new->canonical->encode(\%cfg));
@@ -1426,6 +1930,13 @@ sub EventCollector_BuildHTML($$) {
     <a id="EventCollector-get-chartData"></a>
     <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [hours]</b><br>
       Returns the diagram data as JSON. Used internally by the frontend.</li>
+    <a id="EventCollector-get-fileLogCheck"></a>
+    <li><b>fileLogCheck</b><br>
+      Checks the attribute <a href="#EventCollector-attr-fileLog">fileLog</a>: shows the file pattern, the files found for the current month,
+      how many lines are recognised and match the watchList, and the most frequent device:reading pairs in the file.</li>
+    <a id="EventCollector-get-fileLogReadings"></a>
+    <li><b>fileLogReadings [FileLog device]</b><br>
+      Returns the device:reading pairs found in the FileLog files as JSON. Used internally by the menu to select readings.</li>
     <a id="EventCollector-get-readings"></a>
     <li><b>readings &lt;device&gt;</b><br>
       Returns the reading names of a device. Used internally by the menu.</li>
@@ -1612,6 +2123,20 @@ sub EventCollector_BuildHTML($$) {
     <li><b>chartRawArchive</b> gzip|delete<br>
       <code>gzip</code> (default): pack to .log.gz, history and hours remain readable (slower).
       <code>delete</code>: delete raw data, history and hours are no longer available for these months.</li>
+    <a id="EventCollector-attr-fileLog"></a>
+    <li><b>fileLog</b> &lt;FileLog device&gt;<br>
+      Reads the diagram data from the files of an existing FileLog instead of the own log files. Not set (default): the module collects and stores its own data as before.<br>
+      With <code>fileLog</code> the module writes <b>no</b> raw data itself and never changes or deletes FileLog files; the FileLog keeps running as usual.
+      Live updates of the diagram still work. File patterns of the FileLog may be monthly, daily or yearly (<code>%Y-%m</code>, <code>%Y-%m-%d</code>, <code>%Y</code>).
+      Lines <code>&lt;device&gt; &lt;reading&gt;: &lt;value&gt;</code> and state lines without reading (<code>&lt;device&gt; on</code>, series <code>device:state</code>) are read.<br>
+      The statistics cache is dropped when the attribute is set or removed, so the diagram is rebuilt from the new source.
+      <a href="#EventCollector-attr-chartRawKeepMonths">chartRawKeepMonths</a> and <a href="#EventCollector-set-archiveNow">archiveNow</a> are not used,
+      <a href="#EventCollector-set-deleteLog">deleteLog</a> only removes the statistics cache.
+      Only for displayMode <code>chart</code>.<br>
+      In the detail view, choosing <i>Chart</i> on a new device asks whether the module collects itself or reads a FileLog (drop-down of the defined FileLogs);
+      the menu below the diagram then offers the readings found in the file for selection.
+      Reading the files is incremental: the start of each month in the file is remembered, only new lines are read afterwards.<br>
+      Example: <code>attr myChart fileLog FileLog_Temp</code></li>
   </ul>
   <br>
 
@@ -1619,7 +2144,8 @@ sub EventCollector_BuildHTML($$) {
   <ul>
     <li><code>&lt;name&gt;-YYYY-MM.log</code> &ndash; raw values (chart), one line per value, FileLog compatible</li>
     <li><code>&lt;name&gt;-YYYY-MM.log.gz</code> &ndash; archived raw values</li>
-    <li><code>&lt;name&gt;-YYYY-MM.stats.json</code> &ndash; daily values of a completed month</li>
+    <li><code>&lt;name&gt;.stats.json</code> &ndash; daily values of all completed months (one file)</li>
+    <li><code>&lt;name&gt;.live.json</code> &ndash; fileLog only: interim state of the current month incl. read positions, so a restart does not re-read the log</li>
     <li><code>&lt;name&gt;-buffer.json</code> &ndash; buffer of card / gauge</li>
   </ul>
   On <code>rename</code> all these files are renamed to the new device name. <code>delete</code> keeps them (see <a href="#EventCollector-set-deleteLog">deleteLog</a>).
@@ -1699,6 +2225,13 @@ sub EventCollector_BuildHTML($$) {
     <a id="EventCollector-get-chartData"></a>
     <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [Stunden]</b><br>
       Liefert die Diagrammdaten als JSON. Wird intern vom Frontend verwendet.</li>
+    <a id="EventCollector-get-fileLogCheck"></a>
+    <li><b>fileLogCheck</b><br>
+      Pr&uuml;ft das Attribut <a href="#EventCollector-attr-fileLog">fileLog</a>: zeigt das Dateimuster, die gefundenen Dateien des aktuellen Monats,
+      wie viele Zeilen erkannt werden und zur watchList passen, und die h&auml;ufigsten device:reading-Paare in der Datei.</li>
+    <a id="EventCollector-get-fileLogReadings"></a>
+    <li><b>fileLogReadings [FileLog-Device]</b><br>
+      Liefert die in den FileLog-Dateien gefundenen device:reading-Paare als JSON. Wird intern vom Men&uuml; zur Auswahl der Readings verwendet.</li>
     <a id="EventCollector-get-readings"></a>
     <li><b>readings &lt;Device&gt;</b><br>
       Liefert die Reading-Namen eines Devices. Wird intern vom Men&uuml; verwendet.</li>
@@ -1885,6 +2418,20 @@ sub EventCollector_BuildHTML($$) {
     <li><b>chartRawArchive</b> gzip|delete<br>
       <code>gzip</code> (Standard): zu .log.gz packen, Verlauf und Stunden bleiben lesbar (langsamer).
       <code>delete</code>: Rohdaten l&ouml;schen, Verlauf und Stunden sind f&uuml;r diese Monate nicht mehr verf&uuml;gbar.</li>
+    <a id="EventCollector-attr-fileLog"></a>
+    <li><b>fileLog</b> &lt;FileLog-Device&gt;<br>
+      Liest die Diagrammdaten aus den Dateien eines vorhandenen FileLogs statt aus den eigenen Logdateien. Nicht gesetzt (Standard): das Modul sammelt und speichert wie bisher selbst.<br>
+      Mit <code>fileLog</code> schreibt das Modul <b>keine</b> Rohdaten selbst und &auml;ndert oder l&ouml;scht nie FileLog-Dateien; das FileLog l&auml;uft wie gewohnt weiter.
+      Live-Aktualisierung des Diagramms funktioniert weiterhin. Das Dateimuster des FileLogs darf monatlich, t&auml;glich oder j&auml;hrlich sein (<code>%Y-%m</code>, <code>%Y-%m-%d</code>, <code>%Y</code>).
+      Gelesen werden Zeilen <code>&lt;Device&gt; &lt;Reading&gt;: &lt;Wert&gt;</code> und state-Zeilen ohne Reading (<code>&lt;Device&gt; on</code>, Serie <code>device:state</code>).<br>
+      Beim Setzen oder Entfernen wird der Statistik-Cache verworfen, das Diagramm baut sich aus der neuen Quelle neu auf.
+      <a href="#EventCollector-attr-chartRawKeepMonths">chartRawKeepMonths</a> und <a href="#EventCollector-set-archiveNow">archiveNow</a> werden nicht verwendet,
+      <a href="#EventCollector-set-deleteLog">deleteLog</a> l&ouml;scht nur den Statistik-Cache.
+      Nur f&uuml;r displayMode <code>chart</code>.<br>
+      In der Detailansicht fragt ein neues Device bei <i>Chart</i>, ob das Modul selbst sammelt oder ein FileLog gelesen wird (Auswahl der definierten FileLogs);
+      das Men&uuml; unter dem Diagramm bietet danach die in der Datei gefundenen Readings zur Auswahl an.
+      Das Lesen geht schrittweise: der Beginn jedes Monats in der Datei wird gemerkt, danach werden nur neue Zeilen gelesen.<br>
+      Beispiel: <code>attr myChart fileLog FileLog_Temp</code></li>
   </ul>
   <br>
 
@@ -1892,7 +2439,8 @@ sub EventCollector_BuildHTML($$) {
   <ul>
     <li><code>&lt;name&gt;-YYYY-MM.log</code> &ndash; Rohwerte (chart), eine Zeile pro Wert, FileLog-kompatibel</li>
     <li><code>&lt;name&gt;-YYYY-MM.log.gz</code> &ndash; archivierte Rohwerte</li>
-    <li><code>&lt;name&gt;-YYYY-MM.stats.json</code> &ndash; Tageswerte eines abgeschlossenen Monats</li>
+    <li><code>&lt;name&gt;.stats.json</code> &ndash; Tageswerte aller abgeschlossenen Monate (eine Datei)</li>
+    <li><code>&lt;name&gt;.live.json</code> &ndash; nur fileLog: Zwischenstand des laufenden Monats inkl. Leseposition, damit ein Neustart nicht neu einlesen muss</li>
     <li><code>&lt;name&gt;-buffer.json</code> &ndash; Puffer von card / gauge</li>
   </ul>
   Bei <code>rename</code> werden alle diese Dateien auf den neuen Ger&auml;tenamen umbenannt. <code>delete</code> l&auml;sst sie stehen (siehe <a href="#EventCollector-set-deleteLog">deleteLog</a>).
