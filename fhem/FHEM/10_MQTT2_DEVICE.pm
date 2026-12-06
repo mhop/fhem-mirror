@@ -48,8 +48,10 @@ MQTT2_DEVICE_Initialize($)
   );
   use warnings 'qw';
   $hash->{AttrList} = join(" ", @attrList)." ".$readingFnAttributes;
-  my %h = ( re=>{}, cid=>{}, bridge=>{} );
-  $modules{MQTT2_DEVICE}{defptr} = \%h;
+  if(!$modules{MQTT2_DEVICE}{defptr}) {
+    my %h = ( re=>{}, cid=>{}, bridge=>{} );
+    $modules{MQTT2_DEVICE}{defptr} = \%h;
+  }
 
   # Create cache directory
   my $fn = $attr{global}{modpath}."/www/deviceimages";

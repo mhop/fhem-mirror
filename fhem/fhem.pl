@@ -2828,6 +2828,7 @@ CommandReload($$;$)
   $modules{$m} = \%hash;
   $modules{$m}{ORDER} = $order;
   $modules{$m}{LOADED} = 1;
+  $modules{$m}{MatchRe} = qr/$modules{$m}{Match}/ if($modules{$m}{Match});
   $modules{$m}{defptr} = $defptr if($defptr);
   $modules{$m}{ldata} = $ldata if($ldata);
 
@@ -5326,7 +5327,6 @@ computeClientArray($$)
   }
 
   map { $modules{$_}{MatchRe} = qr/$modules{$_}{Match}/ } @a; # 145484
-
 
   $hash->{".clientArray"} = \@a;
   return \@a;
