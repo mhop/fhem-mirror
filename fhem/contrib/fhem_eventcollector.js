@@ -2,11 +2,12 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0405 2026-12-05 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0423 2026-12-05 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
- *   fast-Modus : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
- *   log-Modus  : Vollständiges Diagramm mit Verlauf / Stunden / Tage / Monate / Jahre
+ *   card  : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
+ *   gauge : Rundinstrument je Serie (bricht bei Platzmangel um), optional Verlaufslinie
+ *   chart : Vollständiges Diagramm mit Verlauf / Stunden / Tage / Monate / Jahre
  *  Alle Serien liegen auf einer echten Zeitachse ([Zeitstempel, Wert]) -> unterschiedliche
  *  Event-Zeitpunkte mehrerer Devices passen ohne Ausrichtung zusammen.
  *
@@ -31,7 +32,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.05';
+  var VERSION = '4.23';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -64,10 +65,8 @@
     glass:    { pal: 'def',    bg: 'transparent', area: [0.30, 0.10], border: true },
     bars:     { pal: 'bar',    area: [0.45, 0.15], bar: true }
   };
-  var STYLE_ALIAS = { 'modern-area': 'gradient', 'clean-line': 'line', 'dark-neon': 'neon',
-                      'soft-pastel': 'pastel', 'soft-pastel-clean': 'pastel' };
   var CARD_BG = 'rgba(127,127,127,0.08)';
-  function styleOf(name) { return STYLES[STYLE_ALIAS[name] || name] || STYLES.gradient; }
+  function styleOf(name) { return STYLES[name] || STYLES.gradient; }
 
   var PERIODS = [
     { id: 'raw',   label: 'Verlauf', title: 'Rohdaten (heute: letzte 24 h)' },
@@ -166,35 +165,20 @@
     d.setFullYear(d.getFullYear() + 1); return d.getTime();
   }
 
-  function parseLabels(str) {
-    var map = {};
-    if (!str) return map;
-    var parts = str.split(/[,;]+/);
-    if (parts.length === 1 && /\s/.test(str) && str.indexOf('=') > -1) parts = str.split(/\s+/);
-    parts.forEach(function (p) {
-      p = p.trim();
-      var m = p.match(/^(.+?)=(.+)$/) || p.match(/^([^:]+):(.+)$/);
-      if (m) map[m[1].trim()] = m[2].trim();
-    });
-    return map;
-  }
-
-  // mode: auto | reading | device | full (Attribut seriesLabel)
-  function buildNames(series, labelStr, mode) {
-    var labels = parseLabels(labelStr), cnt = {}, rcnt = {}, used = {}, names = {};
-    mode = mode || 'auto';
+  // mode: reading (Standard) | device | full (Attribut seriesLabel)
+  function buildNames(series, mode) {
+    var cnt = {}, rcnt = {}, used = {}, names = {};
+    mode = mode || 'reading';
     series.forEach(function (s) {
       cnt[s.dev] = (cnt[s.dev] || 0) + 1;
       rcnt[s.reading] = (rcnt[s.reading] || 0) + 1;
     });
     series.forEach(function (s) {
-      var own = labels[s.key] || labels[s.dev + ':' + s.reading];
-      var dev = labels[s.dev] || s.dev, n;
+      var own = s.label, dev = s.dev, n;
       if (own) n = own;
-      else if (mode === 'reading') n = rcnt[s.reading] > 1 ? dev + ' · ' + s.reading : s.reading;
       else if (mode === 'device') n = dev;
       else if (mode === 'full') n = dev + ' · ' + s.reading;
-      else n = cnt[s.dev] > 1 ? dev + ' · ' + s.reading : dev;
+      else n = rcnt[s.reading] > 1 ? dev + ' · ' + s.reading : s.reading;   // reading
       var base = n, i = 2;
       while (used[n]) n = base + ' (' + (i++) + ')';
       used[n] = true;
@@ -381,14 +365,19 @@
     var maxLen = cfg.maxLen || 60;
     var hidden = hiddenSet(cfg.hideSeries);
     var series = (cfg.series || []).filter(function (s) { return !hidden[s.key] && !hidden[s.dev]; });
-    var gattr = parseGaugeAttr(cfg.gauge), gspecs = {};
-    series.forEach(function (s) { gspecs[s.key] = parseGaugeSpec(gaugeSpecFor(gattr, s)); });
-    var gSeries = series.filter(function (s) { return gspecs[s.key].on; }).slice(0, GAUGE_MAX);
-    var gaugeMode = gSeries.length > 0;
+    var gaugeMode = cfg.display === 'gauge';
+    // gauge: ohne gaugeScale automatisch ("on"), "off" blendet eine Serie aus
+    var gattr = parseGaugeAttr(gaugeMode ? cfg.gauge : ''), gspecs = {};
+    series.forEach(function (s) { gspecs[s.key] = parseGaugeSpec(gaugeSpecFor(gattr, s) || 'on'); });
+    var gSeries = gaugeMode ? series.filter(function (s) { return gspecs[s.key].on; }) : [];
     var side = cfg.cardLayout === 'side' && !gaugeMode;
-    var names = buildNames(series, cfg.deviceLabels, cfg.seriesLabel);
-    var ownLabels = parseLabels(cfg.deviceLabels);
-    var info = (cfg.info || []).map(function (x) { return { label: x.label, unit: x.unit || '', value: x.value }; });
+    var names = buildNames(series, cfg.seriesLabel);
+    // Zusatzwerte: eigene Beschriftung, sonst nach seriesLabel (reading = Reading, device = Gerät, full = Gerät · Reading)
+    var info = (cfg.info || []).map(function (x) {
+      var m = cfg.seriesLabel, lab = x.label;
+      if (!lab) lab = m === 'full' ? x.dev + ' · ' + x.reading : m === 'device' ? x.dev : x.reading;
+      return { label: lab || x.reading || '', unit: x.unit || '', value: x.value };
+    });
     var buf = {}, muted = {};
     applyColors(series, pal, cfg.seriesColors);
     series.forEach(function (s) { buf[s.key] = ((cfg.buffer || {})[s.key] || []).slice(-maxLen); });
@@ -415,10 +404,12 @@
     var chartEl, title, big, unitEl, trendEl, extEl, right, list, gaugeRow, gaugeEls = [], gauges = [];
     if (gaugeMode) {
       // Gauges nebeneinander, darunter Zusatzwerte und optional die Verlaufslinie
-      var gh = Math.max(120, Math.min(190, cfg.gaugeHeight || 150));
-      gaugeRow = mk('div', 'display:flex;gap:6px;');
+      var gh = Math.max(80, Math.min(400, cfg.height || 150));
+      gaugeRow = mk('div', 'display:flex;flex-wrap:wrap;justify-content:center;gap:6px;');   // zu wenig Platz: nächste Zeile
+      if (!gSeries.length) gaugeRow.appendChild(mk('div', 'font-size:12px;opacity:.7;padding:8px 0;',
+        series.length ? 'Alle Serien in gaugeScale auf off' : 'Keine Serien – Attribut watchList setzen'));
       gSeries.forEach(function (s) {
-        var g = mk('div', 'flex:1 1 0;min-width:0;height:' + gh + 'px;cursor:pointer;');
+        var g = mk('div', 'flex:1 1 ' + GAUGE_MINW + 'px;min-width:' + GAUGE_MINW + 'px;height:' + gh + 'px;cursor:pointer;');
         g.title = 'Klicken zum Ein-/Ausblenden im Verlauf';
         g.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
         gaugeEls.push(g); gaugeRow.appendChild(g);
@@ -468,11 +459,8 @@
       return String(v) + (x.unit ? ' ' + x.unit : '');
     }
 
-    function seriesLabel(s) {
-      var own = ownLabels[s.key] || ownLabels[s.dev + ':' + s.reading] || ownLabels[s.dev];
-      if (side && series.length === 1 && !own) return 'Jetzt';
-      return names[s.key];
-    }
+    // Name wie überall (Beschriftung / seriesLabel), kein fester Text
+    function seriesLabel(s) { return names[s.key]; }
 
     // In gleich breite Zeitabschnitte mitteln -> saubere Kurve.
     // Leere Abschnitte halten den letzten Wert, der Endpunkt ist exakt der aktuelle Wert.
@@ -757,7 +745,7 @@
 
 
   /* ------------------------------------------------------------------ */
-  /* Gauge (cardGauge): Bereich und Farben                                */
+  /* Gauge (gaugeScale): Bereich und Farben                               */
   /*   on | [min max] [vorlage | farbe,farbe,... | bis:farbe ...]         */
   /* ------------------------------------------------------------------ */
   var GAUGE_PRESETS = {
@@ -769,7 +757,7 @@
     co2:      { label: 'CO₂', min: 400, max: 2000,
                 stops: [[800, '#43a047'], [1000, '#c0ca33'], [1400, '#fb8c00'], [2000, '#e53935']] }
   };
-  var GAUGE_MAX = 3;
+  var GAUGE_MINW = 120;     // Mindestbreite je Gauge, darunter Umbruch in die nächste Zeile
 
   function presetForUnit(u) {
     u = (u || '').replace(/\s/g, '');
@@ -801,7 +789,7 @@
     return r;
   }
 
-  // cardGauge mit mehreren Einträgen (Zeilen oder |): "spec" = für alle, "dev:reading=spec" = nur diese Serie
+  // gaugeScale mit mehreren Einträgen (Zeilen oder |): "spec" = für alle, "dev:reading=spec" = nur diese Serie
   function parseGaugeAttr(str) {
     var r = { def: '', per: {}, order: [] };
     String(str || '').split(/\s*(?:\n|\|)\s*/).forEach(function (line) {
@@ -922,7 +910,7 @@
     var pal = PALETTES[st.pal];
     var hidden = hiddenSet(cfg.hideSeries);
     var allSeries = cfg.series || [];
-    var names = buildNames(allSeries, cfg.deviceLabels, cfg.seriesLabel);
+    var names = buildNames(allSeries, cfg.seriesLabel);
     var meta = {};
     applyColors(allSeries, pal, cfg.seriesColors);
     allSeries.forEach(function (s) { meta[s.key] = s; });
@@ -1371,6 +1359,7 @@
     var infos = (cfg.cardReadings || '').split(/\s+/).filter(Boolean);
     var colors = parseColors(cfg.seriesColors);
     var pal = PALETTES[styleOf(cfg.mode === 'log' ? cfg.chartStyle : cfg.cardStyle).pal];
+    var pfx = cfg.display === 'gauge' ? 'gauge' : 'card';      // cardReadings bzw. gaugeReadings
     var chipCss = 'display:inline-flex;align-items:center;gap:6px;padding:2px 4px 2px 8px;border-radius:10px;background:' + alpha(tc, 0.1) + ';';
     var pickCss = 'width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer;';
 
@@ -1401,10 +1390,13 @@
       var d = mk('input', 'width:160px;'); d.placeholder = 'Device …'; d.setAttribute('list', 'ec_devs_' + dev);
       var r = mk('input', 'width:130px;'); r.placeholder = 'Reading'; r.setAttribute('list', 'ec_reads_' + dev + suffix);
       var rl = mk('datalist'); rl.id = 'ec_reads_' + dev + suffix;
+      var loadedFor = '';      // Liste nur einmal je Device laden: Austausch bei offener Liste schließt sie wieder
       function load() {
         var dv = d.value.trim();
-        if (!dv) return;
+        if (!dv || dv === loadedFor) return;
+        loadedFor = dv;
         fhemCmd(cfg.fw, 'get ' + dev + ' readings ' + dv, function (res) {
+          if (d.value.trim() !== dv) return;       // Device inzwischen gewechselt
           rl.innerHTML = '';
           (res || '').trim().split(/\s+/).forEach(function (x) {
             if (!x) return;
@@ -1413,14 +1405,31 @@
         });
       }
       d.addEventListener('change', load);
+      d.addEventListener('input', function () {      // nur bei Eingabe des Nutzers (nicht beim Befüllen aus "Bearbeiten")
+        r.value = ''; rl.innerHTML = ''; loadedFor = '';     // anderes Device: altes Reading und Liste verwerfen
+        if (d.value.trim() in devSet) load();                // Auswahl aus der Liste: sofort laden
+      });
       r.addEventListener('focus', load);
       return { dev: d, rd: r, list: rl };
     }
 
+    var devSet = {};
+    (cfg.devices || []).forEach(function (x) { devSet[x] = 1; });
     var devList = mk('datalist');
     devList.id = 'ec_devs_' + dev;
     (cfg.devices || []).forEach(function (d) { var o = document.createElement('option'); o.value = d; devList.appendChild(o); });
     wrap.appendChild(devList);
+
+    // watchList-Eintrag zerlegen / zusammensetzen: dev:reading[:unit[:agg[:label]]]
+    function splitEntry(it) {
+      var p = it.split(':');
+      return { dev: p[0], rd: p[1] || '', unit: p[2] || '', agg: p[3] || 'mean', label: (p.slice(4).join(':') || '').replace(/_/g, ' ') };
+    }
+    function joinEntry(e) {
+      var lab = (e.label || '').trim().replace(/[\s]+/g, '_').replace(/:/g, '');
+      // Aggregation immer ausschreiben (mean, min, max, last, sum, delta), Beschriftung nur wenn gesetzt
+      return e.dev + ':' + e.rd + ':' + (e.unit || '') + ':' + (e.agg || 'mean') + (lab ? ':' + lab : '');
+    }
 
     /* ---- Serien mit Farben ---- */
     section('Serien im Diagramm');
@@ -1442,7 +1451,13 @@
       negOn.addEventListener('change', function () { neg.style.display = negOn.checked ? '' : 'none'; store(); });
 
       chip.appendChild(pos);
-      chip.appendChild(mk('span', '', it));
+      var pe = splitEntry(it);
+      var txt = mk('span', 'cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;',
+                   pe.dev + ':' + pe.rd + (pe.unit ? ':' + pe.unit : '') + (pe.agg !== 'mean' ? ' (' + pe.agg + ')' : '')
+                   + (pe.label ? ' – ' + pe.label : ''));
+      txt.title = 'Klicken zum Bearbeiten';
+      txt.onclick = function () { editSeries(i, chip); };
+      chip.appendChild(txt);
       chip.appendChild(negOn);
       chip.appendChild(mk('span', 'opacity:.6;', '±'));
       chip.appendChild(neg);
@@ -1460,6 +1475,7 @@
     var form = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;');
     var ri = readingInputs('');
     var unitInput = mk('input', 'width:70px;'); unitInput.placeholder = 'Einheit';
+    var labelInput = mk('input', 'width:120px;'); labelInput.placeholder = 'Beschriftung';
     var aggSel = mk('select');
     AGG_OPTS.forEach(function (a) { var o = document.createElement('option'); o.value = a[0]; o.textContent = a[1]; aggSel.appendChild(o); });
     aggSel.title = 'Aggregation für Stunden/Tage/Monate/Jahre (log-Modus)';
@@ -1468,30 +1484,79 @@
     var colorTouched = false;
     newColor.addEventListener('input', function () { colorTouched = true; });
     var addBtn = mk('button', '', 'Hinzufügen'); addBtn.type = 'button';
+    var cancelBtn = mk('button', 'display:none;', 'Abbrechen'); cancelBtn.type = 'button';
+    var editIdx = -1, editChip = null;
+    function markChip(c) {
+      if (editChip) editChip.style.outline = '';
+      editChip = c;
+      if (c) c.style.outline = '2px solid ' + alpha(tc, 0.5);
+    }
+    // Vorhandene Serie in die Felder laden; Speichern ersetzt sie an derselben Stelle
+    function editSeries(i, chip) {
+      var e = splitEntry(items[i]), k = e.dev + ':' + e.rd;
+      editIdx = i; markChip(chip);
+      ri.dev.value = e.dev; ri.rd.value = e.rd; unitInput.value = e.unit; labelInput.value = e.label;
+      aggSel.value = e.agg || 'mean';
+      newColor.value = (colors[k] && colors[k].pos) || pal[i % pal.length]; colorTouched = false;
+      addBtn.textContent = 'Speichern'; cancelBtn.style.display = '';
+      ri.dev.dispatchEvent(new Event('change'));
+      ri.dev.focus();
+    }
+    cancelBtn.onclick = function () {
+      editIdx = -1; markChip(null);
+      [ri.dev, ri.rd, unitInput, labelInput].forEach(function (x) { x.value = ''; });
+      aggSel.value = 'mean'; newColor.value = pal[items.length % pal.length]; colorTouched = false;
+      addBtn.textContent = 'Hinzufügen'; cancelBtn.style.display = 'none';
+    };
     addBtn.onclick = function () {
       var d = ri.dev.value.trim(), r = ri.rd.value.trim(), u = unitInput.value.trim().replace(/[\s:]/g, ''), a = aggSel.value;
       if (!d || !r) { statusSpan.textContent = 'Device und Reading angeben'; return; }
-      var entry = d + ':' + r + ((u || a !== 'mean') ? ':' + u : '') + (a !== 'mean' ? ':' + a : '');
+      var entry = joinEntry({ dev: d, rd: r, unit: u, agg: a, label: labelInput.value });
       var prefix = d + ':' + r;
-      var list = items.filter(function (it) { return it !== prefix && it.indexOf(prefix + ':') !== 0; });
-      list.push(entry);
-      var cmds = [attrCmd('watchList', list)];
-      if (colorTouched) { colors[prefix] = { pos: newColor.value, neg: '' }; cmds.push(colorsCmd()); }
+      var same = function (it) { return it === prefix || it.indexOf(prefix + ':') === 0; };
+      var list, cmds;
+      if (editIdx >= 0) {
+        var old = splitEntry(items[editIdx]), oldKey = old.dev + ':' + old.rd;
+        list = items.map(function (it, j) { return j === editIdx ? entry : it; })
+                    .filter(function (it, j) { return j === editIdx || !same(it); });
+        if (oldKey !== prefix && colors[oldKey] && !colorTouched) colors[prefix] = colors[oldKey];
+        if (oldKey !== prefix) delete colors[oldKey];
+      } else {
+        list = items.filter(function (it) { return !same(it); });
+        list.push(entry);
+      }
+      cmds = [attrCmd('watchList', list)];
+      if (colorTouched) colors[prefix] = { pos: newColor.value, neg: (colors[prefix] || {}).neg || '' };
+      if (colorTouched || editIdx >= 0) cmds.push(colorsCmd());
       run(cmds);
     };
-    [newColor, ri.dev, ri.rd, ri.list, unitInput, aggSel, addBtn].forEach(function (e) { form.appendChild(e); });
+    [newColor, ri.dev, ri.rd, ri.list, unitInput, labelInput, aggSel, addBtn, cancelBtn].forEach(function (e) { form.appendChild(e); });
     wrap.appendChild(form);
 
     /* ---- Info-Readings (nur Anzeige, Mini-Card) ---- */
     if (cfg.mode !== 'log') {
-      section('Zusätzliche Werte in der Karte (ohne Diagramm)');
+      section(pfx === 'gauge' ? 'Zusätzliche Werte unter der Gauge' : 'Zusätzliche Werte in der Karte (ohne Diagramm)');
       var ichips = mk('div', 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;');
+      var iEdit = -1, iChip = null;
       infos.forEach(function (it, i) {
         var chip = mk('span', chipCss);
-        chip.appendChild(mk('span', '', it.replace(/_/g, ' ')));
+        var txt = mk('span', 'cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;', it.replace(/_/g, ' '));
+        txt.title = 'Klicken zum Bearbeiten';
+        txt.onclick = function () {
+          var p = it.split(':');
+          iEdit = i;
+          if (iChip) iChip.style.outline = '';
+          iChip = chip; chip.style.outline = '2px solid ' + alpha(tc, 0.5);
+          ri2.dev.value = p[0] || ''; ri2.rd.value = p[1] || ''; iu.value = p[2] || '';
+          il.value = (p.slice(3).join(':') || '').replace(/_/g, ' ');
+          ibtn.textContent = 'Speichern'; icancel.style.display = '';
+          ri2.dev.dispatchEvent(new Event('change'));
+          ri2.dev.focus();
+        };
+        chip.appendChild(txt);
         var x = mk('span', 'cursor:pointer;opacity:.6;padding:0 4px;', '✕');
         x.title = 'Entfernen';
-        x.onclick = function () { run([attrCmd('cardReadings', infos.filter(function (_, j) { return j !== i; }))]); };
+        x.onclick = function () { run([attrCmd(pfx + 'Readings', infos.filter(function (_, j) { return j !== i; }))]); };
         chip.appendChild(x);
         ichips.appendChild(chip);
       });
@@ -1501,39 +1566,47 @@
       var iu = mk('input', 'width:70px;'); iu.placeholder = 'Einheit';
       var il = mk('input', 'width:120px;'); il.placeholder = 'Beschriftung';
       var ibtn = mk('button', '', 'Wert hinzufügen'); ibtn.type = 'button';
+      var icancel = mk('button', 'display:none;', 'Abbrechen'); icancel.type = 'button';
+      icancel.onclick = function () {
+        iEdit = -1; if (iChip) iChip.style.outline = ''; iChip = null;
+        [ri2.dev, ri2.rd, iu, il].forEach(function (x) { x.value = ''; });
+        ibtn.textContent = 'Wert hinzufügen'; icancel.style.display = 'none';
+      };
       ibtn.onclick = function () {
         var d = ri2.dev.value.trim(), r = ri2.rd.value.trim();
         var u = iu.value.trim().replace(/[\s:]/g, ''), l = il.value.trim().replace(/:/g, '').replace(/\s+/g, '_');
         if (!d || !r) { statusSpan.textContent = 'Device und Reading angeben'; return; }
+        var entry = d + ':' + r + ((u || l) ? ':' + u : '') + (l ? ':' + l : '');
         var list = infos.slice();
-        list.push(d + ':' + r + ((u || l) ? ':' + u : '') + (l ? ':' + l : ''));
-        run([attrCmd('cardReadings', list)]);
+        if (iEdit >= 0) list[iEdit] = entry; else list.push(entry);
+        run([attrCmd(pfx + 'Readings', list)]);
       };
-      [ri2.dev, ri2.rd, ri2.list, iu, il, ibtn].forEach(function (e) { iform.appendChild(e); });
+      [ri2.dev, ri2.rd, ri2.list, iu, il, ibtn, icancel].forEach(function (e) { iform.appendChild(e); });
       wrap.appendChild(iform);
     }
 
-    /* ---- Anzeige: Verlauf oder Gauge (nur Mini-Card), für alle oder je Serie ---- */
-    if (cfg.mode !== 'log') {
-      section('Anzeige');
+    /* ---- Gauge-Skala (nur gauge), für alle oder je Serie ---- */
+    if (cfg.display === 'gauge') {
+      section('Gauge-Skala');
       var ga = parseGaugeAttr(cfg.gauge);
       var eSeries = cfg.series || [];
       var gBox = mk('div', 'display:flex;flex-direction:column;gap:6px;');
       var row1 = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;');
       var tgtSel = mk('select'); tgtSel.title = 'Für welche Serie gilt die Einstellung';
+      tgtSel.style.minWidth = '0';
       var tgtOpt = function (v, t) { var e = document.createElement('option'); e.value = v; e.textContent = t; tgtSel.appendChild(e); };
-      tgtOpt('', 'Gilt für: alle Serien');
+      tgtOpt('', 'Gilt für: alle Serien (ersetzt Einzelwerte)');
       eSeries.forEach(function (x) { tgtOpt(x.dev + ':' + x.reading, 'Gilt für: ' + x.dev + ':' + x.reading); });
       var typeSel = mk('select');
       var gOpts = mk('div', 'display:flex;flex-direction:column;gap:6px;');
       var row2 = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;');
-      var minIn = mk('input', 'width:70px;'); minIn.type = 'number'; minIn.step = 'any'; minIn.placeholder = 'Min auto';
-      var maxIn = mk('input', 'width:70px;'); maxIn.type = 'number'; maxIn.step = 'any'; maxIn.placeholder = 'Max auto';
+      var minIn = mk('input', 'width:84px;'); minIn.type = 'number'; minIn.step = 'any'; minIn.placeholder = 'Min auto';
+      var maxIn = mk('input', 'width:84px;'); maxIn.type = 'number'; maxIn.step = 'any'; maxIn.placeholder = 'Max auto';
       var colSel = mk('select');
       var trendOn = mk('input', 'margin:0 4px 0 8px;cursor:pointer;'); trendOn.type = 'checkbox';
       trendOn.checked = cfg.gaugeTrend !== false && cfg.gaugeTrend !== 0;
       var trendLab = mk('label', 'display:inline-flex;align-items:center;cursor:pointer;');
-      trendLab.appendChild(trendOn); trendLab.appendChild(document.createTextNode('Verlaufslinie darunter (alle)'));
+      trendLab.appendChild(trendOn); trendLab.appendChild(document.createTextNode('Verlaufslinie darunter'));
       var gradColors = [], secStops = [];
       var gradRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;');
       var secRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;');
@@ -1542,11 +1615,11 @@
         var t = tgtSel.value;
         return eSeries.filter(function (x) { return x.dev + ':' + x.reading === t; })[0] || eSeries[0] || {};
       }
-      function fillTypes() {
+      function fillTypes() {      // nur je Serie: übernehmen, eigene Skala oder ausblenden
         typeSel.innerHTML = '';
-        var o = tgtSel.value ? [['inherit', 'wie alle Serien'], ['gauge', 'Gauge'], ['off', 'keine Gauge']]
-                             : [['line', 'Verlauf'], ['gauge', 'Gauge']];
-        o.forEach(function (x) { var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; typeSel.appendChild(e); });
+        [['inherit', 'wie alle Serien'], ['gauge', 'eigene Skala'], ['off', 'keine Gauge']]
+          .forEach(function (x) { var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; typeSel.appendChild(e); });
+        typeSel.style.display = tgtSel.value ? '' : 'none';
       }
       function fillColSel() {
         var ap = presetForUnit(tgtSeries().unit), keep = colSel.value;
@@ -1563,7 +1636,6 @@
         var t = tgtSel.value, own = t ? ga.per[t] : ga.def;
         var gs = parseGaugeSpec(own !== undefined ? own : ga.def);
         if (t) typeSel.value = own === undefined ? 'inherit' : (gs.on ? 'gauge' : 'off');
-        else typeSel.value = gs.on ? 'gauge' : 'line';
         minIn.value = gs.min !== null ? gs.min : ''; maxIn.value = gs.min !== null ? gs.max : '';
         colSel.value = gs.kind === 'preset' ? 'preset:' + gs.preset : gs.kind;
         gradColors = (gs.kind === 'gradient' ? gs.colors : GAUGE_PRESETS.power.colors).map(toHex);
@@ -1596,7 +1668,7 @@
         secStops.forEach(function (st, i) {
           var chip = mk('span', chipCss);
           chip.appendChild(mk('span', 'opacity:.7;', 'bis'));
-          var vi = mk('input', 'width:56px;'); vi.type = 'number'; vi.step = 'any'; vi.value = st[0];
+          var vi = mk('input', 'width:84px;'); vi.type = 'number'; vi.step = 'any'; vi.value = st[0];
           vi.addEventListener('input', function () { st[0] = vi.value === '' ? '' : Number(vi.value); });
           var pk = mk('input', pickCss); pk.type = 'color'; pk.value = st[1];
           pk.addEventListener('input', function () { st[1] = pk.value; });
@@ -1616,7 +1688,7 @@
         secRow.appendChild(add);
       }
       function showParts() {
-        var g = typeSel.value === 'gauge';
+        var g = !tgtSel.value || typeSel.value === 'gauge';
         gOpts.style.display = g ? 'flex' : 'none';
         gradRow.style.display = g && colSel.value === 'gradient' ? 'flex' : 'none';
         secRow.style.display = g && colSel.value === 'sections' ? 'flex' : 'none';
@@ -1640,21 +1712,27 @@
       }
       var saveG = mk('button', '', 'Übernehmen'); saveG.type = 'button';
       saveG.onclick = function () {
-        var t = tgtSel.value, ty = typeSel.value, sp = null;
+        var t = tgtSel.value, ty = t ? typeSel.value : 'gauge', sp = null;
         if (ty === 'gauge') { sp = specFromInputs(); if (sp === null) return; }
-        if (!t) ga.def = ty === 'gauge' ? sp : '';
+        // "alle" ersetzt alle Einzeleinträge; ein Einzeleintrag ist eine Ausnahme von "alle"
+        if (!t) { ga.def = sp === 'on' ? '' : sp; ga.per = {}; ga.order = []; }     // "on" ist Standard
         else if (ty === 'inherit') { delete ga.per[t]; }
         else { if (!(t in ga.per)) ga.order.push(t); ga.per[t] = ty === 'off' ? 'off' : sp; }
+        // hat jede Serie einen eigenen Eintrag, ist die "alle"-Zeile überflüssig
+        if (ga.def && eSeries.length && eSeries.every(function (x) { return (x.dev + ':' + x.reading) in ga.per; })) ga.def = '';
         var lines = ga.def ? [ga.def] : [];
         ga.order.forEach(function (k) { if (k in ga.per) lines.push(k + '=' + ga.per[k]); });
-        var cmds = [lines.length ? 'attr ' + dev + ' cardGauge ' + lines.join('\n') : 'deleteattr ' + dev + ' cardGauge'];
-        if (lines.length) cmds.push('attr ' + dev + ' cardGaugeTrend ' + (trendOn.checked ? 'on' : 'off'));
+        var cmds = [];
+        if (lines.length) cmds.push('attr ' + dev + ' gaugeScale ' + lines.join('\n'));
+        else if (cfg.gauge) cmds.push('deleteattr ' + dev + ' gaugeScale');
+        cmds.push('attr ' + dev + ' gaugeTrend ' + (trendOn.checked ? 'on' : 'off'));
         run(cmds);
       };
       tgtSel.onchange = loadTarget;
       typeSel.onchange = colSel.onchange = showParts;
       [tgtSel, typeSel, saveG].forEach(function (e) { row1.appendChild(e); });
-      [minIn, mk('span', 'opacity:.6;', '–'), maxIn, colSel, trendLab].forEach(function (e) { row2.appendChild(e); });
+      [minIn, mk('span', 'opacity:.6;', '–'), maxIn, colSel].forEach(function (e) { row2.appendChild(e); });
+      row1.appendChild(trendLab);
       gOpts.appendChild(row2); gOpts.appendChild(gradRow); gOpts.appendChild(secRow);
       gBox.appendChild(row1); gBox.appendChild(gOpts);
       wrap.appendChild(gBox);
@@ -1672,21 +1750,23 @@
     var tc = textColorOf(box);
     var wrap = mk('div', 'padding:8px 2px;');
     wrap.appendChild(mk('div', 'font-size:15px;font-weight:600;margin-bottom:4px;', 'Was soll ' + cfg.dev + ' anzeigen?'));
-    wrap.appendChild(mk('div', 'font-size:12px;opacity:.7;margin-bottom:10px;', 'Später änderbar über das Attribut storageMode.'));
+    wrap.appendChild(mk('div', 'font-size:12px;opacity:.7;margin-bottom:10px;', 'Später änderbar über das Attribut displayMode.'));
     var row = mk('div', 'display:flex;flex-wrap:wrap;gap:10px;');
     var status = mk('div', 'font-size:12px;margin-top:8px;opacity:.8;');
-    [['fast', 'Card', 'Kleine Live-Karte mit Kurve der letzten Werte und großem Aktualwert. Werte im RAM, wenig Schreibzugriffe.'],
-     ['log', 'Chart', 'Großes Diagramm mit Verlauf, Stunden, Tagen, Monaten und Jahren. Werte in Monats-Logdateien.']
+    [['card', 'Card', 'Kleine Live-Karte mit Kurve der letzten Werte und großem Aktualwert. Werte im RAM, wenig Schreibzugriffe.'],
+     ['gauge', 'Gauge', 'Rundinstrument je Serie, bei wenig Platz in mehreren Zeilen, optional mit Verlaufslinie. Werte im RAM wie bei Card.'],
+     ['chart', 'Chart', 'Großes Diagramm mit Verlauf, Stunden, Tagen, Monaten und Jahren. Werte in Monats-Logdateien.']
     ].forEach(function (o) {
       var t = mk('div', 'flex:1 1 200px;box-sizing:border-box;padding:12px 14px;border-radius:10px;cursor:pointer;'
         + 'border:1px solid ' + alpha(tc, 0.25) + ';background:' + alpha(tc, 0.05) + ';');
+      t.style.flexBasis = '160px';
       t.appendChild(mk('div', 'font-size:15px;font-weight:600;margin-bottom:4px;', o[1]));
       t.appendChild(mk('div', 'font-size:12px;opacity:.75;line-height:1.4;', o[2]));
       t.onmouseenter = function () { t.style.background = alpha(tc, 0.12); };
       t.onmouseleave = function () { t.style.background = alpha(tc, 0.05); };
       t.onclick = function () {
         status.textContent = 'Speichere …';
-        fhemCmd(cfg.fw, 'attr ' + cfg.dev + ' storageMode ' + o[0], function (res) {
+        fhemCmd(cfg.fw, 'attr ' + cfg.dev + ' displayMode ' + o[0], function (res) {
           if (res === null || (res && res.trim())) { status.textContent = 'Fehler: ' + (res ? res.trim() : 'HTTP'); return; }
           window.location.reload();
         });
@@ -1713,7 +1793,7 @@
     if (cfg.isDetail) buildWatchMenu(box, cfg);
     if (cfg.debug) {
       box.appendChild(mk('div', 'font:10px monospace;color:#0a0;text-align:center;margin-top:4px;',
-        'EventCollector ' + VERSION + ' | Modus: ' + cfg.mode + ' | Serien: ' + (cfg.series || []).length));
+        'EventCollector ' + VERSION + ' | Anzeige: ' + cfg.display + ' | Serien: ' + (cfg.series || []).length));
     }
   }
 
