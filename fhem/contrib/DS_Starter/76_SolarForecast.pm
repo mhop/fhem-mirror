@@ -16944,21 +16944,19 @@ sub __batChargeOptTargetPower {
               $diff = $hsurp->{$hod}{speff};                                                                     # Verbrauch
 
               if ($nhr eq '00') {
-                  my $gridreq          = ReadingsNum ($name, 'Battery_ChargeRequest_'.$sbn, 0);                  # Anforderungsladung: SoC unter Battery_OptimumBaseSoC
-				  my $surpMeasured     = ReadingsNum ($name, 'Current_Surplus',             0);                  # aktueller PV-Überschuß in W
-				  $diff                = $diff / 60 * (60 - int $minute);                                        # aktuelle (Rest)-Stunde -> zeitgewichteter Ladungsabfluß
+                  my $gridreq      = ReadingsNum ($name, 'Battery_ChargeRequest_'.$sbn, 0);                      # Anforderungsladung: SoC unter Battery_OptimumBaseSoC
+                  my $surpMeasured = ReadingsNum ($name, 'Current_Surplus',             0);                      # aktueller PV-Überschuß in W
+                  my $reqPower     = min ($bpinmax, max ($surpMeasured, $bpinreduced));                          # Anforderungsladung: höherer Wert aus Überschuß und pinreduced, höchstens pinmax
+
+                  $diff                = $diff / 60 * (60 - int $minute);                                        # aktuelle (Rest)-Stunde -> zeitgewichteter Ladungsabfluß
                   $otp->{$sbn}{ratio}  = 0;
                   $otp->{$sbn}{target} = ___batApplySocAreas ( { name       => $name,
-                                                                 target     => ($gridreq 
-																               ? ($surpMeasured 
-																			      ? max($surpMeasured, $bpinreduced) 
-																				  : $bpinreduced)
-																			   : $bpinmax),								# Anforderungsladung -> reduzierte Ladeleistung oder Überschußleistung, sonst bpinmax
-																 soc        => $csocwh,                          		# aktueller SoC in Wh
-                                                                 low        => $lowSocwh,                        		# lowSoC in Wh
-                                                                 lowph      => $bpinreduced,                     		# Ladeleistung bei SoC < lowSoC
-                                                                 barrier    => $barrierSocWh,                    		# Barriere SoC in Wh
-                                                                 barrierPar => $barrierPar,                      		# Aktionsparameter im Barriere SoC Bereich
+                                                                 target     => $gridreq ? $reqPower : $bpinmax,  # Ladeleistung zur Einordnung (Anforderungsladung: reduziert bzw. Überschuß)
+                                                                 soc        => $csocwh,                          # aktueller SoC in Wh
+                                                                 low        => $lowSocwh,                        # lowSoC in Wh
+                                                                 lowph      => $bpinreduced,                     # Ladeleistung bei SoC < lowSoC
+                                                                 barrier    => $barrierSocWh,                    # Barriere SoC in Wh
+                                                                 barrierPar => $barrierPar,                      # Aktionsparameter im Barriere SoC Bereich
                                                                  bpinmax    => $bpinmax
                                                                }
                                                              );
@@ -43510,8 +43508,10 @@ to ensure that the system configuration is correct.
            <tr><td> <b>pinmax</b>    </td><td>the maximum possible charging power in watts (optional)                                                       </td></tr>
            <tr><td>                  </td><td>                                                                                                              </td></tr>
            <tr><td> <b>pinreduced</b></td><td>The reduced charging power in watts (optional). The value is set in the Battery_ChargeOptTargetPower_XX       </td></tr>
-           <tr><td>                  </td><td>reading when the calculated charging power falls below this value, the SoC is < lowSoC, or a                  </td></tr>
-		   <tr><td>                  </td><td>charging request (SoC < Battery_OptimumBaseSoC_XX) exists without PV surplus in the current hour.             </td></tr>
+           <tr><td>                  </td><td>reading when the calculated charging power falls below this value or the SoC is &lt; lowSoC.                  </td></tr>
+           <tr><td>                  </td><td>If a charging request exists (Battery_ChargeRequest_XX = 1, i.e. SoC &lt; Battery_OptimumBaseSoC_XX) and      </td></tr>
+           <tr><td>                  </td><td>no PV surplus is forecast for the current hour, the higher of the current PV surplus (reading                 </td></tr>
+           <tr><td>                  </td><td>Current_Surplus) and pinreduced is set, but at most pinmax.                                                   </td></tr>
            <tr><td>                  </td><td>Thus, the value can also be applied in the case of on-demand charging from the public grid.                   </td></tr>
            <tr><td>                  </td><td>                                                                                                              </td></tr>
            <tr><td> <b>poutmax</b>   </td><td>the maximum possible discharge power in watts (optional)                                                      </td></tr>
@@ -46713,62 +46713,64 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
        <ul>
         <table>
         <colgroup> <col width="15%"> <col width="85%"> </colgroup>
-           <tr><td> <b>pin</b>       </td><td>Reading welches die aktuelle Batterieladeleistung liefert                                                </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>pout</b>      </td><td>Reading welches die aktuelle Batterieentladeleistung liefert                                             </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>pinmax</b>    </td><td>die maximal mögliche Ladeleistung in Watt (optional)                                                     </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>pinreduced</b></td><td>Die reduzierte Ladeleistung in Watt (optional). Der Wert wird im Reading Battery_ChargeOptTargetPower_XX </td></tr>
-           <tr><td>                  </td><td>gesetzt wenn die kalkulierte Ladeleistung unter diesen Wert fällt, der SoC < lowSoC beträgt oder eine    </td></tr>
-		   <tr><td>                  </td><td>Ladeanforderung (SoC < Battery_OptimumBaseSoC_XX) ohne PV-Überschuß in der aktuellen Stunde besteht.     </td></tr>
-           <tr><td>                  </td><td>Somit kann der Wert auch im Fall der Anforderungsladung aus dem öffentlichen Netz zur Anwendung kommen.  </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>poutmax</b>   </td><td>die maximal mögliche Entladeleistung in Watt (optional)                                                  </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>intotal</b>   </td><td>Reading welches die totale Batterieladung als fortlaufenden Zähler liefert (optional)                    </td></tr>
-           <tr><td>                  </td><td>Sollte des Reading die Vorgabe eines stetig aufsteigenden Zählers verletzen, behandelt                   </td></tr>
-           <tr><td>                  </td><td>SolarForecast diesen Fehler und meldet die aufgetretene Situation durch einen Logeintrag mit verbose 3.  </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>outtotal</b>  </td><td>Reading welches die totale Batterieentladung als fortlaufenden Zähler liefert (optional)                 </td></tr>
-           <tr><td>                  </td><td>Sollte des Reading die Vorgabe eines stetig aufsteigenden Zählers verletzen, behandelt                   </td></tr>
-           <tr><td>                  </td><td>SolarForecast diesen Fehler und meldet die aufgetretene Situation durch einen Logeintrag mit verbose 3.  </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>cap</b>       </td><td>installierte Batteriekapazität. Option kann sein:                                                        </td></tr>
-           <tr><td>                  </td><td><b>Ganzzahl</b> - direkte Angabe der Batteriekapazität in Wh ohne die Einheit anzugeben!                 </td></tr>
-           <tr><td>                  </td><td><b>&lt;Readingname&gt;:&lt;Einheit&gt;</b> - Reading welches die Kapazität liefert und Einheit (Wh, kWh) </td></tr>
-           <tr><td> <b>charge</b>    </td><td>Reading welches den aktuellen Ladezustand (SOC in Prozent) liefert (optional)                            </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>Einheit</b>   </td><td>die jeweilige Einheit (W,Wh,kW,kWh)                                                                      </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td><b>efficiency</b> </td><td>Optionale Angabe des Wirkungsgrades der Energiespeicherung in %. Dieser Wirkungsgrad beschreibt nicht    </td></tr>
-           <tr><td>                  </td><td>nur die Batterie selbst, sondern die Wirkkette inkl. der betroffenen Wechselrichter.                     </td></tr>
-           <tr><td>                  </td><td>Je nach Koppelart und anderen Faktoren liegt der typische Wirkungsgrad zwischen 75 - 90 %.               </td></tr>
-           <tr><td>                  </td><td>Wert: <b>1..100</b> default: 87                                                                          </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>icon</b>      </td><td>Icon und/oder (nur) Farbe der Batterie in der Balkengrafik entsprechend des Status (optional).           </td></tr>
-           <tr><td>                  </td><td>Als Farbe kann der Bezeichner (z.B. blue), HEX-Wert (z.B. #d9d9d9) oder 'dyn' angegeben werden.          </td></tr>
-           <tr><td>                  </td><td>Wird 'dyn' verwendet, erfolgt eine vom SoC-Wert abhängige Einfärbung des Icon.                           </td></tr>
-           <tr><td>                  </td><td><b>&lt;empfohlen&gt;</b> - Icon wenn die Aufladung empfohlen, aber inaktiv ist (kein Aufladen / Entladen)</td></tr>
-           <tr><td>                  </td><td><b>&lt;aufladen&gt;</b> - Icon wird verwendet wenn die Batterie aktuell aufgeladen wird                  </td></tr>
-           <tr><td>                  </td><td><b>&lt;entladen&gt;</b> - Icon wird verwendet wenn die Batterie aktuell entladen wird                    </td></tr>
-           <tr><td>                  </td><td><b>&lt;unterlassen&gt;</b> - Icon wenn Aufladen nur bei Überschreitung des Einspeiselimits empfohlen     </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>label</b>     </td><td>Wird die Batterie in der Balkengrafik mit dem Schlüssel 'show' angezeigt, kann das Symbol mit dem        </td></tr>
-           <tr><td>                  </td><td>aktuellen SOC-Wert (%) beschriftet werden.                                                               </td></tr>
-           <tr><td>                  </td><td><b>none</b>   - keine Beschriftung (default)                                                             </td></tr>
-           <tr><td>                  </td><td><b>below</b>  - Beschriftung unterhalb des Batteriesymbols                                               </td></tr>
-           <tr><td>                  </td><td><b>beside</b> - Beschriftung neben dem Batteriesymbol                                                    </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>show</b>      </td><td>Steuerung der Anzeige der Batterie in der Balkengrafik (optional)                                        </td></tr>
-           <tr><td>                  </td><td><b>0</b> - keine Anzeige des Gerätes (default)                                                           </td></tr>
-           <tr><td>                  </td><td><b>1..3[:top|bottom]</b> - Anzeige des Gerätes in der Ebene 1,2 oder 3 (über|unter) den Balken           </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
-           <tr><td> <b>asynchron</b> </td><td>Modus der Datensammlung entsprechend Einstellung plantControl->cycleInterval (synchron) oder             </td></tr>
-           <tr><td>                  </td><td>zusätzlich durch Eventverarbeitung (asynchron).                                                          </td></tr>
-           <tr><td>                  </td><td><b>0</b> - keine Datensammlung nach Empfang eines Events des Gerätes (default)                           </td></tr>
-           <tr><td>                  </td><td><b>1</b> - auslösen einer Datensammlung bei Empfang eines Events des Gerätes                             </td></tr>
-           <tr><td>                  </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>pin</b>         </td><td>Reading welches die aktuelle Batterieladeleistung liefert                                                </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>pout</b>        </td><td>Reading welches die aktuelle Batterieentladeleistung liefert                                             </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>pinmax</b>      </td><td>die maximal mögliche Ladeleistung in Watt (optional)                                                     </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>pinreduced</b>  </td><td>Die reduzierte Ladeleistung in Watt (optional). Der Wert wird im Reading Battery_ChargeOptTargetPower_XX </td></tr>
+           <tr><td>                    </td><td>gesetzt wenn die kalkulierte Ladeleistung unter diesen Wert fällt oder der SoC &lt; lowSoC beträgt.      </td></tr>
+           <tr><td>                    </td><td>Besteht eine Ladeanforderung (Battery_ChargeRequest_XX = 1, d.h. SoC &lt; Battery_OptimumBaseSoC_XX) und </td></tr>
+           <tr><td>                    </td><td>ist für die aktuelle Stunde kein PV-Überschuß prognostiziert, wird der höhere Wert aus aktuellem         </td></tr>
+           <tr><td>                    </td><td>PV-Überschuß (Reading Current_Surplus) und pinreduced gesetzt, höchstens jedoch pinmax.                  </td></tr>
+           <tr><td>                    </td><td>Somit kann der Wert auch im Fall der Anforderungsladung aus dem öffentlichen Netz zur Anwendung kommen.  </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>poutmax</b>     </td><td>die maximal mögliche Entladeleistung in Watt (optional)                                                  </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>intotal</b>     </td><td>Reading welches die totale Batterieladung als fortlaufenden Zähler liefert (optional)                    </td></tr>
+           <tr><td>                    </td><td>Sollte des Reading die Vorgabe eines stetig aufsteigenden Zählers verletzen, behandelt                   </td></tr>
+           <tr><td>                    </td><td>SolarForecast diesen Fehler und meldet die aufgetretene Situation durch einen Logeintrag mit verbose 3.  </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>outtotal</b>    </td><td>Reading welches die totale Batterieentladung als fortlaufenden Zähler liefert (optional)                 </td></tr>
+           <tr><td>                    </td><td>Sollte des Reading die Vorgabe eines stetig aufsteigenden Zählers verletzen, behandelt                   </td></tr>
+           <tr><td>                    </td><td>SolarForecast diesen Fehler und meldet die aufgetretene Situation durch einen Logeintrag mit verbose 3.  </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>cap</b>         </td><td>installierte Batteriekapazität. Option kann sein:                                                        </td></tr>
+           <tr><td>                    </td><td><b>Ganzzahl</b> - direkte Angabe der Batteriekapazität in Wh ohne die Einheit anzugeben!                 </td></tr>
+           <tr><td>                    </td><td><b>&lt;Readingname&gt;:&lt;Einheit&gt;</b> - Reading welches die Kapazität liefert und Einheit (Wh, kWh) </td></tr>
+           <tr><td> <b>charge</b>      </td><td>Reading welches den aktuellen Ladezustand (SOC in Prozent) liefert (optional)                            </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>Einheit</b>     </td><td>die jeweilige Einheit (W,Wh,kW,kWh)                                                                      </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td><b>efficiency</b>   </td><td>Optionale Angabe des Wirkungsgrades der Energiespeicherung in %. Dieser Wirkungsgrad beschreibt nicht    </td></tr>
+           <tr><td>                    </td><td>nur die Batterie selbst, sondern die Wirkkette inkl. der betroffenen Wechselrichter.                     </td></tr>
+           <tr><td>                    </td><td>Je nach Koppelart und anderen Faktoren liegt der typische Wirkungsgrad zwischen 75 - 90 %.               </td></tr>
+           <tr><td>                    </td><td>Wert: <b>1..100</b> default: 87                                                                          </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>icon</b>        </td><td>Icon und/oder (nur) Farbe der Batterie in der Balkengrafik entsprechend des Status (optional).           </td></tr>
+           <tr><td>                    </td><td>Als Farbe kann der Bezeichner (z.B. blue), HEX-Wert (z.B. #d9d9d9) oder 'dyn' angegeben werden.          </td></tr>
+           <tr><td>                    </td><td>Wird 'dyn' verwendet, erfolgt eine vom SoC-Wert abhängige Einfärbung des Icon.                           </td></tr>
+           <tr><td>                    </td><td><b>&lt;empfohlen&gt;</b> - Icon wenn die Aufladung empfohlen, aber inaktiv ist (kein Aufladen / Entladen)</td></tr>
+           <tr><td>                    </td><td><b>&lt;aufladen&gt;</b> - Icon wird verwendet wenn die Batterie aktuell aufgeladen wird                  </td></tr>
+           <tr><td>                    </td><td><b>&lt;entladen&gt;</b> - Icon wird verwendet wenn die Batterie aktuell entladen wird                    </td></tr>
+           <tr><td>                    </td><td><b>&lt;unterlassen&gt;</b> - Icon wenn Aufladen nur bei Überschreitung des Einspeiselimits empfohlen     </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>label</b>       </td><td>Wird die Batterie in der Balkengrafik mit dem Schlüssel 'show' angezeigt, kann das Symbol mit dem        </td></tr>
+           <tr><td>                    </td><td>aktuellen SOC-Wert (%) beschriftet werden.                                                               </td></tr>
+           <tr><td>                    </td><td><b>none</b>   - keine Beschriftung (default)                                                             </td></tr>
+           <tr><td>                    </td><td><b>below</b>  - Beschriftung unterhalb des Batteriesymbols                                               </td></tr>
+           <tr><td>                    </td><td><b>beside</b> - Beschriftung neben dem Batteriesymbol                                                    </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>show</b>        </td><td>Steuerung der Anzeige der Batterie in der Balkengrafik (optional)                                        </td></tr>
+           <tr><td>                    </td><td><b>0</b> - keine Anzeige des Gerätes (default)                                                           </td></tr>
+           <tr><td>                    </td><td><b>1..3[:top|bottom]</b> - Anzeige des Gerätes in der Ebene 1,2 oder 3 (über|unter) den Balken           </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
+           <tr><td> <b>asynchron</b>   </td><td>Modus der Datensammlung entsprechend Einstellung plantControl->cycleInterval (synchron) oder             </td></tr>
+           <tr><td>                    </td><td>zusätzlich durch Eventverarbeitung (asynchron).                                                          </td></tr>
+           <tr><td>                    </td><td><b>0</b> - keine Datensammlung nach Empfang eines Events des Gerätes (default)                           </td></tr>
+           <tr><td>                    </td><td><b>1</b> - auslösen einer Datensammlung bei Empfang eines Events des Gerätes                             </td></tr>
+           <tr><td>                    </td><td>                                                                                                         </td></tr>
          </table>
        </ul>
        <br>
