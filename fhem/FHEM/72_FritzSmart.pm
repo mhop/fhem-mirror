@@ -41,7 +41,7 @@ use strict;
 use warnings;
 our $UserAgentParaU;
 our $UserAgentParaP;
-our $ModulVersion = "26.11.11";
+our $ModulVersion = "26.12.07";
 
 ###############################################################################
 # handle package UserAgentClient
@@ -5203,22 +5203,7 @@ sub Fritz_Get_Modul($@)
    my $mesh = main::ReadingsVal($name, "box_meshRole", "master");
 
    my $retMsg = "";
-   my $list   = "list:normal,full";
-
-   if ($cmd eq "list") {
-     my $globAttr = main::AttrVal("global","showInternalValues","undef");
-
-     $attr{global}{showInternalValues} = $val[0] eq "full" ? 1 : 0;
-     my $ret = main::CommandList(undef,$name);
-
-     if ($globAttr eq "undef"){
-       delete $attr{global}{showInternalValues};
-     } else{
-       $attr{global}{showInternalValues} = $globAttr;
-     }
-     return $ret;
-   }
-
+   my $list   = "";
 
    # available, if password is set correctly
    if ($hash->{WEBCONNECT} && !$hash->{WARNING_PERL}&& !$hash->{WARNING_NETWORK}) {
@@ -6264,7 +6249,7 @@ sub Fritz_Readout_Start($)
 
       } elsif(exists($hash->{WARNING_NETWORK}) ) {
 #        main::readingsSingleUpdate( $hash, "state", $hash->{WARNING_NETWORK}, 1 );
-        main::readingsSingleUpdate( $hash, "state", "warning", 1 );
+        main::readingsSingleUpdate( $hash, "state", "warning network access", 1 );
         Fritz_Log $hash, 2, $hash->{WARNING_NETWORK};
 
       } elsif(exists($hash->{WARNING_BOXUSER}) && exists($hash->{WARNING_PASSWORD})) {
@@ -12120,27 +12105,6 @@ sub Fritz_Readout_API_Check($)
        Fritz_Log $hash, 4, "ReadOut gestartet: $queryStr";
        $response = Fritz_call_Lua_Query( $hash, $queryStr, "", "luaQuery") ;
 
-       if ( defined $response->{Error} && $response->{Error} eq "no valid SID" ) {
-         $apiError .= "no valid SID";
-
-         Fritz_Readout_Add_Reading $hash, \@roReadings, "->APICHECK_RET_CODES", $apiError;
-         Fritz_Readout_Add_Reading $hash, \@roReadings, "Error", $apiError;
-
-         Fritz_Readout_Add_Reading $hash, \@roReadings, ".calledFrom", "checkApis";
-         Fritz_Readout_Add_Reading $hash, \@roReadings, "->CKECKAPI_TMOUT", $hash->{CKECKAPI_MAX_TMOUT};
-         Fritz_Readout_Add_Reading $hash, \@roReadings, "->APICHECKED", -1;
-
-         $hash->{fhem}{sidTime} = 0;
-         Fritz_Readout_Add_Reading $hash, \@roReadings, "fhem->sidTime", 0;
-         Fritz_Readout_Add_Reading $hash, \@roReadings, "fhem->sidErrCount", (-1);
-
-         push @roReadings, "readoutTime", sprintf( "%.2f", time() - $startTime);
-
-         my $returnStr = join('|', @roReadings );
-         Fritz_Log $hash, 4-$myVerbose, "0 - Handover to main process: (" . length ($returnStr) . "): " . $returnStr;
-         return $name . "|" . encode_base64($returnStr,"");
-       }
-
        if ( !defined $response->{sid} || defined $response->{Error} || defined $response->{AuthorizationRequired} ) {
 
          Fritz_Log $hash, 4, "Lua_Query: " . Dumper($response);
@@ -12149,6 +12113,9 @@ sub Fritz_Readout_API_Check($)
          Fritz_Readout_Add_Reading $hash, \@roReadings, "->CKECKAPI_TMOUT", $hash->{CKECKAPI_MAX_TMOUT};
 
          Fritz_Readout_Add_Reading $hash, \@roReadings, "->WEBCONNECT", 0;
+
+         Fritz_Readout_Add_Reading $hash, \@roReadings, "fhem->sid", "";
+
          $apiError = "luaQuery:";
          $apiError .= " empty sid" if !defined $response->{sid};
          $apiError .= " error: $response->{Error}" if defined $response->{Error};
@@ -18307,8 +18274,11 @@ sub Fritz_call_Lua_Query($$@)
 
    my $result = Fritz_open_Web_Connection( $hash );
 
-   # Fritz_Log $hash, 3, "open_Web_Connection: " . Dumper($result);
-   return $result unless $result->{sid};
+   Fritz_Log $hash, 4, "open_Web_Connection: " . Dumper($result);
+
+   if (!$result->{sid}) {
+     return $result;
+   }
 
    $sidNew = $result->{sidNew} if defined $result->{sidNew};
 
@@ -18374,7 +18344,7 @@ sub Fritz_call_Lua_Query($$@)
 
    if( $luaContent =~ /"sid":"0000000000000000"/ ) {
      my %retHash = ("Error" => "no valid SID", "ResetSID" => "1");
-     Fritz_Log $hash, 2, "no valid SID (0000000000000000)" . $response->status_line;
+     Fritz_Log $hash, 2, "no valid SID (0000000000000000) with status: " . $response->status_line . " and content: " . $luaContent;
      return \%retHash;
    }
 
