@@ -916,14 +916,16 @@ FileLog_Get($@)
 
   # Return the the plain file data, $outf is ignored
   if(!@a) {
-    return "" if(!$ifh);
     my $out = "";
-    while(my $l = <$ifh>) {
-      if($reformatFn) { no strict; $l = &$reformatFn($l); use strict; }
-      next if($l lt $from);
-      last if($l gt $to);
-      $out .= $l;
+    if($ifh) {
+      while(my $l = <$ifh>) {
+        if($reformatFn) { no strict; $l = &$reformatFn($l); use strict; }
+        next if($l lt $from);
+        last if($l gt $to);
+        $out .= $l;
+      }
     }
+    unlink($tempfileName) if($tempfileName);
     return $out;
   }
 
