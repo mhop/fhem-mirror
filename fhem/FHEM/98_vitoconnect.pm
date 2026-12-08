@@ -113,6 +113,8 @@ use FHEM::SynoModules::SMUtils qw (
                                   );                                                 # Hilfsroutinen Modul
 
 my %vNotesIntern = (
+  "1.3.3"  => "08.12.2026  JSON::PP::Boolean (*.active) wurde vom Ref-Schutz in 1.3.2 mitverschluckt, Fix",
+  "1.3.2"  => "03.12.2026  Fix 'uninitialized value \$Value' Warnung (Z.4429): device.serial.materialId liefert value=null, device.serial.vin value als Hash (uid). Generischer else-Zweig faengt undef und Hash-Refs ab (uid/value/id-Extraktion) statt HASH(0x...) ins Reading zu schreiben.",
   "1.3.1"  => "30.11.2026  Perl 5.28, memory leak if Value is no UTF-8-String",
   "1.3.0"  => "04.11.2026  Remove Path::Tiny and use FileWrite",
   "1.2.0"  => "22.08.2026  Quota Warning erst ab 90%",
@@ -4360,6 +4362,10 @@ sub vitoconnect_getResourceCallback {
                 
                 my $Type  = $properties->{$key}->{type};
                 my $Value = $properties->{$key}->{value};
+                # JSON-Booleans (JSON::PP::Boolean) sind Referenzen, stringifizieren aber zu 0/1.
+                # Vor allen ref()-Checks in echten Skalar wandeln, sonst landen alle *.active-Features
+                # im "Referenz uebersprungen"-Zweig (Regression WP An/WP Enteisung seit Ref-Schutz).
+                $Value = $Value ? 1 : 0 if ref($Value) eq q{JSON::PP::Boolean};
                 $Value =~ s/\x{FFFD}+/[VUC]/g if defined($Value) && !ref($Value) && utf8::is_utf8($Value); # Ersetze aufeinanderfolgende Vorkommen von U+FFFD durch "unknown characters" siehe https://forum.fhem.de/index.php?msg=1334504
                 #$Value =~ s/[^[:print:]]+//g; # Behalte alle druckbaren Zeichen 
                 my $comma_separated_string = "";
@@ -4425,9 +4431,35 @@ sub vitoconnect_getResourceCallback {
                     Log3($name, 5, "$name - $Reading: $Result ($Type)");
                 }
                 else {
-                    readingsBulkUpdate($hash,$Reading,$Value);
-                    Log3 $name, 5, "$name - $Reading: $Value ($Type)";
-                    #Log3 $name, 1, "$name - $Reading: $Value ($Type)";
+                    # Viessmann liefert manche Felder als verschachtelte Entry-Typen
+                    # (z.B. MaterialIdEntry mit value=null, VinEntry mit value={uid,profile}).
+                    # Diese fallen hier in den generischen else-Zweig:
+                    #  - value=undef  -> fruehere "uninitialized value $Value" Warnung
+                    #  - value=HASHREF -> wurde als "HASH(0x...)" ins Reading geschrieben
+                    if (!defined($Value)) {
+                        # kein Wert geliefert -> Reading nicht schreiben, keine Warnung
+                        Log3 $name, 5, "$name - $Reading: (kein Wert, uebersprungen) ($Type)";
+                    }
+                    elsif (ref($Value) eq 'HASH') {
+                        # echten Wert aus bekannten Unterfeldern ziehen (z.B. VinEntry->uid)
+                        my $flat = $Value->{value} // $Value->{uid} // $Value->{id};
+                        if (defined($flat) && !ref($flat)) {
+                            readingsBulkUpdate($hash,$Reading,$flat);
+                            Log3 $name, 5, "$name - $Reading: $flat ($Type)";
+                        }
+                        else {
+                            Log3 $name, 5, "$name - $Reading: (kein skalarer Unterwert, uebersprungen) ($Type)";
+                        }
+                    }
+                    elsif (ref($Value)) {
+                        # sonstige Referenz (ARRAY/CODE/...) -> nicht als Reading schreiben
+                        Log3 $name, 5, "$name - $Reading: (Referenz ".ref($Value).", uebersprungen) ($Type)";
+                    }
+                    else {
+                        readingsBulkUpdate($hash,$Reading,$Value);
+                        Log3 $name, 5, "$name - $Reading: $Value ($Type)";
+                        #Log3 $name, 1, "$name - $Reading: $Value ($Type)";
+                    }
                 }
                 
                 # Store power readings as asSingleValue
