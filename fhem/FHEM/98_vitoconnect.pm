@@ -113,6 +113,7 @@ use FHEM::SynoModules::SMUtils qw (
                                   );                                                 # Hilfsroutinen Modul
 
 my %vNotesIntern = (
+  "1.3.4"  => "08.12.2026  Kaeltekreislauf-Grafik: Zusatz-Waermeerzeuger-Status jetzt aus secondaryHeatGenerator.status.value (standby/off=aus) statt active (bleibt dauerhaft 1). Zusatzbetrieb wird wie normaler Betrieb dargestellt (Ventil-Weiche Heizen/Warmwasser, kein Orange), Status mit (Zusatz)-Suffix. Overlay nur grau wenn WP UND Zusatz aus.",
   "1.3.3"  => "08.12.2026  JSON::PP::Boolean (*.active) wurde vom Ref-Schutz in 1.3.2 mitverschluckt, Fix",
   "1.3.2"  => "03.12.2026  Fix 'uninitialized value \$Value' Warnung (Z.4429): device.serial.materialId liefert value=null, device.serial.vin value als Hash (uid). Generischer else-Zweig faengt undef und Hash-Refs ab (uid/value/id-Extraktion) statt HASH(0x...) ins Reading zu schreiben.",
   "1.3.1"  => "30.11.2026  Perl 5.28, memory leak if Value is no UTF-8-String",
@@ -5176,6 +5177,10 @@ sub vitoconnect_FW_detailFn {
     my $isDefrost = ReadingsVal($d, 'heating.outdoor.defrosting.active', undef) // ReadingsVal($d, 'heating.circuits.1.frostprotection.status', 0);
     my $compActive  = ReadingsVal($d, 'heating.compressors.0.active', 0);
     my $secState    = ReadingsVal($d, 'heating.secondaryHeatGenerator.status.value', 'off');
+    my $secActive   = ReadingsVal($d, 'heating.secondaryHeatGenerator.active', 0);
+    # active=1 heisst nur 'konfiguriert/verfuegbar', NICHT 'laeuft gerade'.
+    # Echter Laufzustand steckt in status.value: standby/off = aus, sonst laeuft.
+    my $secRunning  = ($secState ne 'standby' && $secState ne 'off' && $secState ne '') ? 1 : 0;
     my $secTemp     = ReadingsVal($d, 'heating.secondaryHeatGenerator.temperature.current.value', '--');
 
     # Standardwerte (Standby / Aus)
@@ -5202,16 +5207,33 @@ sub vitoconnect_FW_detailFn {
             $overlayColor = "rgba(255, 255, 255, 0)";  
             $statusStr    = "Heizbetrieb";
         }
+    } elsif ($secRunning == 1) {
+        # WP aus, aber Zusatz heizt → wie normaler Betrieb darstellen (Ventil-Weiche)
+        $wpIconClr = "#bdc3c7"; # WP-Icon silbergrau (Kompressor aus)
+        if ($valvePos eq "domesticHotWater") {
+            # Warmwasser (Bernstein) - wie WP-Warmwasser
+            $overlayColor = "rgba(255, 235, 150, 0.5)";
+            $statusStr    = "Warmwasser (Zusatz)";
+        } else {
+            # Heizbetrieb - wie normaler WP-Heizbetrieb (keine Färbung)
+            $overlayColor = "rgba(255, 255, 255, 0)";
+            $statusStr    = "Heizbetrieb (Zusatz)";
+        }
     } else {
-        # Kompressor ist AUS, aber vielleicht läuft die interne Pumpe noch?
+        # Alles aus (WP + Zusatz) → echter Standby
         $overlayColor = "rgba(200, 200, 200, 0.5)";
         $statusStr    = "WP Standby";
     }
 
+    # Zusatz läuft PARALLEL zur WP → an den aktiven WP-Status anhängen
+    if ($compActive == 1 && $secRunning == 1) {
+        $statusStr .= " + Zusatz";
+    }
+
 
     # Brenner-Status kombiniert mit Temperatur
-    my $secStatusStr = ($secState eq "on") ? "Aktiv (" . $secTemp . " &#176;C)" : "Aus";
-    my $secIconClr   = ($secState eq "on") ? "#ff4500" : "#999999";
+    my $secStatusStr = ($secRunning == 1) ? (($secTemp ne '--' && $secTemp ne '0') ? "Aktiv (" . $secTemp . " &#176;C)" : "Aktiv") : "Aus";
+    my $secIconClr   = ($secRunning == 1) ? "#ff4500" : "#999999";
 
     # --- Die Map (Präzise Kleinschreibung für die Ersetzung) ---
 my %map = (
