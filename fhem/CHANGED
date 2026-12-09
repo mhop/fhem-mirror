@@ -1,5 +1,6 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix: 98_vitoconnect: Fix Kaeltekreislauf additional heatsource
  - bugfix: 98_vitoconnect: Fix 'uninitialized value(Z.4429) + bool
  - bugfix: 72_FritzSmart: Fehler, wenn Fritz Gerät neu startet, behoben.
  - change:  76_SolarForecast: Version 2.14.0, Vorhersagehorizont anpassbar
