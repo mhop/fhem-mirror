@@ -917,7 +917,7 @@ sub Handshake {
 
     my $name  = $hash->{NAME};
     my $host  = $hash->{HOST};
-    my $wsKey = ::encode_base64( ::gettimeofday() );
+    my $wsKey = ::encode_base64( ::gettimeofday(), '' );
 
     my $wsHandshakeCmd = "";
     $wsHandshakeCmd .= "GET / HTTP/1.1\r\n";
@@ -927,6 +927,7 @@ sub Handshake {
     $wsHandshakeCmd .= "Connection: Upgrade\r\n";
     $wsHandshakeCmd .= "Sec-WebSocket-Version: 13\r\n";
     $wsHandshakeCmd .= "Sec-WebSocket-Key: " . $wsKey . "\r\n";
+    $wsHandshakeCmd .= "\r\n";
 
     Write( $hash, $wsHandshakeCmd );
 

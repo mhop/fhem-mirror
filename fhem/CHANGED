@@ -1,5 +1,12 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix: 82_LGTV_WebOS: fix incomplete WebSocket HTTP handshake for webOS 2025
+           Strip trailing newline from Sec-WebSocket-Key by passing
+             empty EOL parameter ('') to encode_base64()
+           Terminate HTTP Upgrade request headers with required
+             empty line (\r\n) per RFC 6455 / RFC 7230
+           Resolves HTTP 400 Bad Request errors during pairing/connection
+             caused by stricter HTTP header parsing in webOS 2025 firmware.
  - bugfix: 98_vitoconnect: Fix Kaeltekreislauf additional heatsource
  - bugfix: 98_vitoconnect: Fix 'uninitialized value(Z.4429) + bool
  - bugfix: 72_FritzSmart: Fehler, wenn Fritz Gerät neu startet, behoben.

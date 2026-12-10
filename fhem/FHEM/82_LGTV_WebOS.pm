@@ -369,7 +369,7 @@ __END__
   ],
   "release_status": "stable",
   "license": "GPL_3",
-  "version": "v3.7.2",
+  "version": "v3.8.0",
   "author": [
     "Marko Oldenburg <fhemdevelopment@cooltux.net>"
   ],
