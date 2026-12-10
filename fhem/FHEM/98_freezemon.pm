@@ -1039,7 +1039,7 @@ sub freezemon_start($) {
     my ($hash) = @_;
     my $name = $hash->{NAME};
 
-    return IsDisabled($name);
+    return if(IsDisabled($name));
     if ( exists( $hash->{helper}{DISABLED} )
         and $hash->{helper}{DISABLED} == 1 )
     {
