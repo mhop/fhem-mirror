@@ -2,11 +2,12 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0439 2026-12-05 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0455 2026-12-10 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
  *   card  : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
  *   gauge : Rundinstrument je Serie (bricht bei Platzmangel um), optional Verlaufslinie
+ *   donut : Donut / Halbring / Torte (Anteile der aktuellen Werte) oder Ringe je Serie
  *   chart : Vollständiges Diagramm mit Verlauf / Stunden / Tage / Monate / Jahre
  *  Alle Serien liegen auf einer echten Zeitachse ([Zeitstempel, Wert]) -> unterschiedliche
  *  Event-Zeitpunkte mehrerer Devices passen ohne Ausrichtung zusammen.
@@ -32,7 +33,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.39';
+  var VERSION = '4.55';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -78,7 +79,8 @@
 
   var AGG_OPTS = [
     ['mean', 'Mittelwert'], ['min', 'Minimum'], ['max', 'Maximum'],
-    ['last', 'Letzter Wert'], ['sum', 'Summe'], ['delta', 'Zähler → Verbrauch']
+    ['last', 'Letzter Wert'], ['sum', 'Summe'], ['delta', 'Zähler → Verbrauch'],
+    ['balance', 'Plus/Minus getrennt (W → Wh)'], ['balancek', 'Plus/Minus getrennt (W → kWh)']
   ];
 
   var WD    = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -167,18 +169,14 @@
 
   // mode: reading (Standard) | device | full (Attribut seriesLabel)
   function buildNames(series, mode) {
-    var cnt = {}, rcnt = {}, used = {}, names = {};
+    var used = {}, names = {};
     mode = mode || 'reading';
-    series.forEach(function (s) {
-      cnt[s.dev] = (cnt[s.dev] || 0) + 1;
-      rcnt[s.reading] = (rcnt[s.reading] || 0) + 1;
-    });
     series.forEach(function (s) {
       var own = s.label, dev = s.dev, n;
       if (own) n = own;
       else if (mode === 'device') n = dev;
       else if (mode === 'full') n = dev + ' · ' + s.reading;
-      else n = rcnt[s.reading] > 1 ? dev + ' · ' + s.reading : s.reading;   // reading
+      else n = s.reading;   // reading: nie mit Gerätename
       var base = n, i = 2;
       while (used[n]) n = base + ' (' + (i++) + ')';
       used[n] = true;
@@ -282,7 +280,40 @@
     box.appendChild(holder);
   }
 
-  function tooltipBase() {
+  // Sichtbarer Bereich eines Elements: Fenster, beschnitten durch Vorfahren mit overflow != visible (Kacheln, Skins, Dashboards)
+  function visibleBox(el) {
+    var b = { l: 0, t: 0, r: window.innerWidth || document.documentElement.clientWidth, b: window.innerHeight || document.documentElement.clientHeight };
+    for (var n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      var cs;
+      try { cs = getComputedStyle(n); } catch (e) { continue; }
+      if (!/(hidden|auto|scroll|clip)/.test(cs.overflow + cs.overflowX + cs.overflowY)) continue;
+      var q = n.getBoundingClientRect();
+      b.l = Math.max(b.l, q.left); b.t = Math.max(b.t, q.top); b.r = Math.min(b.r, q.right); b.b = Math.min(b.b, q.bottom);
+    }
+    return b;
+  }
+
+  // outsideEl: Tooltip darf über das (flache) Diagramm hinausragen. Bleibt im Widget (nicht an <body>, das zeigen manche
+  // FHEM-Seiten nicht an); die Card hat dafür kein overflow:hidden. Position im Fenster halten: über dem Zeiger,
+  // an Rändern auf die andere Seite klappen.
+  function tooltipBase(outsideEl) {
+    if (outsideEl) {
+      var t = tooltipBase();
+      t.confine = false;
+      t.position = function (pt, params, dom, rect, size) {
+        var r = outsideEl.getBoundingClientRect(), tw = size.contentSize[0], th = size.contentSize[1];
+        var b = visibleBox(outsideEl);       // sichtbarer Bereich: Fenster ∩ alle abschneidenden Vorfahren (z.B. Kachel)
+        var x = pt[0] + 14, y = pt[1] - th - 12;
+        if (r.left + x + tw > b.r - 4) x = pt[0] - tw - 14;   // rechts kein Platz: links vom Zeiger
+        if (r.left + x < b.l + 4) x = b.l + 4 - r.left;
+        if (r.left + x + tw > b.r - 4) x = Math.max(b.l + 4, b.r - 4 - tw) - r.left;
+        if (r.top + y < b.t + 4) y = pt[1] + 16;              // oben kein Platz: unter den Zeiger
+        if (r.top + y + th > b.b - 4) y = b.b - 4 - th - r.top;
+        if (r.top + y < b.t + 4) y = b.t + 4 - r.top;         // höher als der Bereich: oben bündig
+        return [x, y];
+      };
+      return t;
+    }
     return {
       trigger: 'axis',
       triggerOn: 'mousemove|click',
@@ -293,13 +324,6 @@
       textStyle: { color: '#fff', fontSize: 12 },
       extraCssText: 'border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.25);'
     };
-  }
-
-  function posNegVisualMap(str, seriesIdx) {
-    var pc = (str || '').split(/[\s,]+/).filter(Boolean);
-    if (pc.length < 2 || !seriesIdx.length) return null;
-    return { show: false, type: 'piecewise', dimension: 1, seriesIndex: seriesIdx,
-             pieces: pnPieces(pc[0], pc[1]) };
   }
 
   // seriesColors: "dev:reading=#rrggbb[|#rrggbb] ..." (zweite Farbe = negative Werte)
@@ -321,18 +345,29 @@
     });
   }
 
-  // visualMaps für Serien mit Negativ-Farbe; globales positiveNegativeColors gilt für Serie 0
-  function colorVisualMaps(series, posNegStr) {
+  // visualMaps für Serien mit Negativ-Farbe (seriesColors "pos|neg")
+  function colorVisualMaps(series) {
     var vms = [];
     series.forEach(function (s, i) {
       if (s.neg) vms.push({ show: false, type: 'piecewise', dimension: 1, seriesIndex: i,
                            pieces: pnPieces(s.color, s.neg) });
     });
-    if (series.length && !series[0].neg) {
-      var g = posNegVisualMap(posNegStr, [0]);
-      if (g) vms.push(g);
-    }
     return vms;
+  }
+
+  // Balken mit Rundung "oben": ECharts rundet negative Balken an der Nulllinie. Für Werte < 0 Rundung spiegeln (unten statt oben).
+  function flipNegRadius(data, r, negColor) {
+    var fl = [r[2], r[3], r[0], r[1]];
+    return data.map(function (d) {
+      var v = Array.isArray(d) ? d[1] : (d && d.value ? d.value[1] : null);
+      if (v === null || v === undefined || !(v < 0)) return d;
+      var is = { borderRadius: fl };
+      if (negColor) is.color = negColor;
+      if (Array.isArray(d)) return { value: d, itemStyle: is };
+      var o = {}; for (var k in d) o[k] = d[k];
+      o.itemStyle = is;
+      return o;
+    });
   }
 
   // Plus/Minus-Stufen mit endlichen Grenzen (offene Grenzen gte/lt -> ECharts-5-Fehler 'coord')
@@ -348,11 +383,79 @@
              lineStyle: { type: 'dotted', width: 1, color: alpha(tc, 0.6) } };
   }
 
+  // Größenbeobachter für Flex-Skins mit vielen kleinen Größenänderungen:
+  //  - gesammelt: erst wenn ms lang Ruhe ist (mehrere Mini-Resizes beim Umbrechen = 1 Neuzeichnen)
+  //  - außerhalb des Beobachters (nächster Frame): kein "ResizeObserver loop"
+  //  - nur bei echter Änderung (ganze Pixel) der beobachteten Elemente
+  function observeSize(els, cb, ms) {
+    if (!window.ResizeObserver) return null;
+    var last = els.map(function () { return ''; }), t = null;
+    var ro = new window.ResizeObserver(function () {
+      clearTimeout(t);
+      t = setTimeout(function () {
+        (window.requestAnimationFrame || setTimeout)(function () {
+          var changed = [];
+          els.forEach(function (el, i) {
+            var k = el.clientWidth + 'x' + el.clientHeight;
+            if (k !== last[i] && el.clientWidth > 0) { last[i] = k; changed.push(i); }
+          });
+          if (changed.length) cb(changed);
+        });
+      }, ms);
+    });
+    els.forEach(function (el) { ro.observe(el); });
+    return ro;
+  }
+
   function track(inst) {
     INSTANCES.push(inst);
-    if (window.ResizeObserver && inst.el) {
-      try { new window.ResizeObserver(function () { if (inst.chart) { inst.chart.resize(); if (inst.onResize) inst.onResize(); } }).observe(inst.el); } catch (e) { /* ignore */ }
+    if (inst.el) {
+      try {
+        inst.ro = observeSize([inst.el], function () {
+          if (!inst.chart) return;
+          inst.chart.resize();
+          if (inst.onResize) inst.onResize();
+        }, 120);
+      } catch (e) { /* ignore */ }
     }
+  }
+
+  // Nebeneinander stehende Wertelisten (Card side, Donut-Legende, Chart-Header links/rechts): Breite wächst nur.
+  // Sonst ändert jeder neue Wert ("998 W" -> "1002 W") die Breite des Diagramms daneben -> Resize bei jedem Event.
+  var GROW = [];
+  function growOnly(el) {
+    var w = el.offsetWidth;
+    if (!w) return;
+    if (w > (el.__ecMinW || 0)) { el.__ecMinW = w; el.style.minWidth = w + 'px'; }
+    if (GROW.indexOf(el) < 0) GROW.push(el);
+  }
+  // echte Fenstergröße geändert (Drehen, Fenster): Sperre lösen, damit die Liste wieder schmaler werden darf
+  var growReset = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(growReset);
+    growReset = setTimeout(function () {
+      GROW = GROW.filter(function (el) { return attached(el); });
+      GROW.forEach(function (el) { el.__ecMinW = 0; el.style.minWidth = ''; });
+      GROW.forEach(function (el) { growOnly(el); });
+    }, 300);
+  });
+
+  // Widget aus der Seite entfernt: Diagramme und Beobachter freigeben (sonst wachsen Speicher und Timer mit jedem Seitenwechsel)
+  function dispose(inst) {
+    (inst.ros || []).concat(inst.ro ? [inst.ro] : []).forEach(function (o) { try { o.disconnect(); } catch (e) { /* ignore */ } });
+    inst.ro = null; inst.ros = [];
+    if (inst.chart) { try { inst.chart.dispose(); } catch (e) { /* ignore */ } }
+    inst.chart = null;
+    (inst.extra || []).forEach(function (c) { try { c.dispose(); } catch (e) { /* ignore */ } });
+    inst.extra = [];
+    INSTANCES = INSTANCES.filter(function (i) { return i !== inst; });
+  }
+
+  // Hintergrund-Tab: nicht zeichnen, nur merken; beim Zurückkehren einmal nachholen
+  function hiddenNow(inst) {
+    if (!document.hidden) return false;
+    inst.stale = true;
+    return true;
   }
 
   /* ------------------------------------------------------------------ */
@@ -366,11 +469,14 @@
     var hidden = hiddenSet(cfg.hideSeries);
     var series = (cfg.series || []).filter(function (s) { return !hidden[s.key] && !hidden[s.dev]; });
     var gaugeMode = cfg.display === 'gauge';
-    // gauge: ohne gaugeScale automatisch ("on"), "off" blendet eine Serie aus
-    var gattr = parseGaugeAttr(gaugeMode ? cfg.gauge : ''), gspecs = {};
+    var donutMode = cfg.display === 'donut';
+    var dType = /^(donut|half|pie|rings|radial)$/.test(cfg.donutType) ? cfg.donutType : 'donut';
+    // gauge/donut: ohne gaugeScale/donutScale automatisch ("on"), "off" blendet eine Serie aus
+    var gattr = parseGaugeAttr(gaugeMode || donutMode ? cfg.gauge : ''), gspecs = {};
     series.forEach(function (s) { gspecs[s.key] = parseGaugeSpec(gaugeSpecFor(gattr, s) || 'on'); });
-    var gSeries = gaugeMode ? series.filter(function (s) { return gspecs[s.key].on; }) : [];
-    var side = cfg.cardLayout === 'side' && !gaugeMode;
+    var gSeries = gaugeMode || donutMode ? series.filter(function (s) { return gspecs[s.key].on; }) : [];
+    var roundMode = gaugeMode || donutMode;      // eigenes Rundinstrument, Verlaufslinie nur optional
+    var side = cfg.cardLayout === 'side' && !roundMode;
     var names = buildNames(series, cfg.seriesLabel);
     // Zusatzwerte: eigene Beschriftung, sonst nach seriesLabel (reading = Reading, device = Gerät, full = Gerät · Reading)
     var info = (cfg.info || []).map(function (x) {
@@ -382,14 +488,14 @@
     applyColors(series, pal, cfg.seriesColors);
     series.forEach(function (s) { buf[s.key] = ((cfg.buffer || {})[s.key] || []).slice(-maxLen); });
 
-    var card = mk('div', 'position:relative;box-sizing:border-box;padding:10px 12px ' + (side ? '10px' : '0') + ' 12px;border-radius:12px;overflow:hidden;'
+    var card = mk('div', 'position:relative;box-sizing:border-box;padding:10px 12px ' + (side ? '10px' : '0') + ' 12px;border-radius:12px;overflow:visible;'
       + 'background:' + (cs.bg !== undefined ? cs.bg : (cfg.cardBg ? CARD_BG : 'transparent')) + ';'   // Kachel nur mit cardBackground on
       + (cs.fg ? 'color:' + cs.fg + ';' : '')
       + (cs.border ? 'border:1px solid rgba(127,127,127,0.25);' : ''));
     box.appendChild(card);
 
     // Titelzeile (Icon + Titel): immer im side-Layout, sonst nur wenn gesetzt
-    if (side || cfg.cardTitle || cfg.iconHtml) {
+    if (cfg.iconHtml || (!cfg.hideTitle && (side || cfg.cardTitle))) {
       var tRow = mk('div', 'display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;margin-bottom:' + (side ? '10px' : '4px') + ';');
       if (cfg.iconHtml) {
         var ic = mk('span', 'display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex-shrink:0;');
@@ -397,19 +503,41 @@
         Array.prototype.forEach.call(ic.querySelectorAll('svg,img'), function (e) { e.style.width = '28px'; e.style.height = '28px'; });
         tRow.appendChild(ic);
       }
-      tRow.appendChild(mk('span', 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;', cfg.cardTitle || (series[0] ? series[0].dev : dev)));
+      if (!cfg.hideTitle) tRow.appendChild(mk('span', 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;', cfg.cardTitle || (series[0] ? series[0].dev : dev)));
       card.appendChild(tRow);
     }
 
-    var chartEl, title, big, unitEl, trendEl, extEl, right, list, gaugeRow, gaugeEls = [], gauges = [];
-    if (gaugeMode) {
+    var chartEl, title, big, unitEl, trendEl, extEl, right, list, gaugeRow, gaugeEls = [], gauges = [], donutEl, donutList;
+    if (donutMode) {
+      // Diagramm links, Legende mit Wert und Anteil rechts (bei wenig Platz darunter)
+      var dh = Math.max(100, Math.min(400, cfg.height || 170));
+      gaugeRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px;');
+      var radialT = dType === 'radial';      // radial: Namen stehen an den Ringen, keine Legende daneben
+      donutEl = mk('div', 'contain:inline-size;flex:1 1 ' + Math.round(dh * (dType === 'half' ? 1.6 : radialT ? 1.4 : 1)) + 'px;min-width:120px;max-width:'
+                   + (radialT ? '100%' : Math.round(dh * (dType === 'half' ? 2.2 : 1.6)) + 'px') + ';height:' + dh + 'px;');
+      donutList = mk('div', 'display:grid;grid-template-columns:auto auto auto;column-gap:12px;row-gap:5px;font-size:12px;flex:0 1 auto;align-content:center;');
+      if (radialT && gSeries.length) donutList.style.display = 'none';
+      if (!gSeries.length) donutList.appendChild(mk('div', 'font-size:12px;opacity:.7;padding:8px 0;',
+        series.length ? 'Alle Serien in donutScale auf off' : 'Keine Serien – Attribut watchList setzen'));
+      else gaugeEls.push(donutEl);
+      gaugeRow.appendChild(donutEl); gaugeRow.appendChild(donutList);
+      extEl = mk('div', 'font-size:11px;opacity:.65;margin-top:2px;');
+      card.appendChild(gaugeRow); card.appendChild(extEl);
+      if (cfg.gaugeTrend) {
+        chartEl = mk('div', 'contain:inline-size;height:50px;margin:2px -12px 0 -12px;');
+        card.appendChild(chartEl);
+      } else {
+        chartEl = mk('div', 'display:none;');
+        card.style.paddingBottom = '8px';
+      }
+    } else if (gaugeMode) {
       // Gauges nebeneinander, darunter Zusatzwerte und optional die Verlaufslinie
       var gh = Math.max(80, Math.min(400, cfg.height || 150));
       gaugeRow = mk('div', 'display:flex;flex-wrap:wrap;justify-content:center;gap:6px;');   // zu wenig Platz: nächste Zeile
       if (!gSeries.length) gaugeRow.appendChild(mk('div', 'font-size:12px;opacity:.7;padding:8px 0;',
         series.length ? 'Alle Serien in gaugeScale auf off' : 'Keine Serien – Attribut watchList setzen'));
       gSeries.forEach(function (s) {
-        var g = mk('div', 'flex:1 1 ' + GAUGE_MINW + 'px;min-width:' + GAUGE_MINW + 'px;height:' + gh + 'px;cursor:pointer;');
+        var g = mk('div', 'contain:inline-size;flex:1 1 ' + GAUGE_MINW + 'px;min-width:' + GAUGE_MINW + 'px;height:' + gh + 'px;cursor:pointer;');
         g.title = 'Klicken zum Ein-/Ausblenden im Verlauf';
         g.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
         gaugeEls.push(g); gaugeRow.appendChild(g);
@@ -417,7 +545,7 @@
       extEl = mk('div', 'font-size:11px;opacity:.65;margin-top:2px;');
       card.appendChild(gaugeRow); card.appendChild(extEl);
       if (cfg.gaugeTrend) {
-        chartEl = mk('div', 'height:50px;margin:2px -12px 0 -12px;');
+        chartEl = mk('div', 'contain:inline-size;height:50px;margin:2px -12px 0 -12px;');
         card.appendChild(chartEl);
       } else {
         chartEl = mk('div', 'display:none;');
@@ -426,7 +554,7 @@
     } else if (side) {
       var body = mk('div', 'display:flex;align-items:center;gap:16px;');
       list = mk('div', 'display:grid;grid-template-columns:auto auto;column-gap:18px;row-gap:5px;font-size:12px;flex:0 0 auto;align-content:center;');
-      chartEl = mk('div', 'flex:1 1 auto;min-width:0;height:' + (cfg.height || 110) + 'px;');
+      chartEl = mk('div', 'contain:inline-size;flex:1 1 auto;min-width:0;height:' + (cfg.height || 110) + 'px;');
       body.appendChild(list); body.appendChild(chartEl);
       card.appendChild(body);
     } else {
@@ -443,11 +571,11 @@
       valRow.appendChild(big); valRow.appendChild(unitEl); valRow.appendChild(trendEl);
       left.appendChild(title); left.appendChild(valRow); left.appendChild(extEl);
       head.appendChild(left); head.appendChild(right);
-      chartEl = mk('div', 'height:' + (cfg.height || 110) + 'px;margin:4px -12px 0 -12px;');
+      chartEl = mk('div', 'contain:inline-size;height:' + (cfg.height || 110) + 'px;margin:4px -12px 0 -12px;');
       card.appendChild(head); card.appendChild(chartEl);
     }
 
-    var inst = { el: chartEl, chart: null, box: box };
+    var inst = { el: chartEl, chart: null, box: box, ros: [], extra: [] };
 
     function lastOf(k) { var a = buf[k]; return a && a.length ? a[a.length - 1] : null; }
 
@@ -494,7 +622,7 @@
         if (series.length > 1) lab.appendChild(mk('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + s.color));
         lab.appendChild(mk('span', '', seriesLabel(s)));
         var l = lastOf(s.key);
-        var val = mk('b', 'white-space:nowrap;cursor:pointer;' + (muted[s.key] ? 'opacity:.35;' : ''), l ? withUnit(l[1], s.unit) : '–');
+        var val = mk('b', 'white-space:nowrap;cursor:pointer;font-variant-numeric:tabular-nums;' + (muted[s.key] ? 'opacity:.35;' : ''), l ? withUnit(l[1], s.unit) : '–');
         lab.title = val.title = 'Klicken zum Ein-/Ausblenden';
         lab.onclick = val.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
         list.appendChild(lab); list.appendChild(val);
@@ -503,6 +631,7 @@
         list.appendChild(mk('span', 'opacity:.8;white-space:nowrap;', x.label));
         list.appendChild(mk('b', 'white-space:nowrap;', infoText(x)));
       });
+      growOnly(list);
     }
 
     function updateGauges() {
@@ -528,7 +657,7 @@
           pointer: { show: false }, anchor: { show: false },
           axisTick: { show: false }, splitLine: { show: false },
           axisLabel: { show: R >= 55, distance: aw + 3, color: alpha(tc, 0.55), fontSize: 9, formatter: function (x) { return fmtNum(x); } },
-          title: { show: true, offsetCenter: [0, Math.round(R * 0.62)], color: alpha(tc, 0.8), fontSize: 11, overflow: 'truncate', width: R * 1.1 },
+          title: { show: !cfg.hideTitle, offsetCenter: [0, Math.round(R * 0.62)], color: alpha(tc, 0.8), fontSize: 11, overflow: 'truncate', width: R * 1.1 },
           detail: { offsetCenter: [0, 0], valueAnimation: true,
                     formatter: function (x) { return '{v|' + fmtNum(x) + '}' + (s.unit ? '{u| ' + s.unit + '}' : ''); },
                     rich: { v: { fontSize: Math.max(14, Math.min(34, Math.round(R * 0.4))), fontWeight: 600, color: tc },
@@ -552,7 +681,227 @@
       });
     }
 
+    // Donut / Halbring / Torte: Anteile der aktuellen Werte (Betrag, negativ in Negativfarbe). Ringe: je Serie ein Ring über ihre Skala.
+    function donutRows() {
+      return gSeries.map(function (s) {
+        var l = lastOf(s.key), v = l ? l[1] : null;
+        return { s: s, v: v, a: v === null ? 0 : Math.abs(v), col: (s.neg && v !== null && v < 0) ? s.neg : s.color, off: !!muted[s.key] };
+      });
+    }
+    function updateDonutList(rows, total, rings) {
+      donutList.innerHTML = '';
+      rows.forEach(function (r) {
+        var op = r.off ? '.35' : '1';
+        var lab = mk('span', 'display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;opacity:' + (r.off ? '.35' : '.8') + ';');
+        lab.appendChild(mk('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + r.col));
+        lab.appendChild(mk('span', 'overflow:hidden;text-overflow:ellipsis;max-width:12em;', names[r.s.key]));
+        var val = mk('b', 'white-space:nowrap;text-align:right;cursor:pointer;font-variant-numeric:tabular-nums;opacity:' + op + ';', r.v === null ? '–' : withUnit(r.v, r.s.unit));
+        var pc = rings ? r.pct : (total > 0 && !r.off ? r.a / total * 100 : null);
+        var pct = mk('span', 'white-space:nowrap;text-align:right;opacity:' + (r.off ? '.35' : '.6') + ';', pc === null || pc === undefined ? '' : fmtNum(pc) + ' %');
+        lab.title = val.title = pct.title = 'Klicken zum Ein-/Ausblenden';
+        lab.onclick = val.onclick = pct.onclick = function () { muted[r.s.key] = !muted[r.s.key]; render(); };
+        donutList.appendChild(lab); donutList.appendChild(val); donutList.appendChild(pct);
+      });
+      growOnly(donutList);
+    }
+    // Umrechnung zwischen Einheiten mit SI-Vorsatz (W <-> kW, Wh <-> kWh, kW -> MW ...); sonst 1
+    function unitFactor(from, to) {
+      var P = { m: 1e-3, k: 1e3, M: 1e6, G: 1e9 };
+      function split(u) { var m = /^([mkMG])(.+)$/.exec(u); return m ? [P[m[1]], m[2]] : [1, u]; }
+      var a = split(from), b = split(to);
+      if (a[1] === b[1] && a[1] !== '') return a[0] / b[0];
+      if (from === b[1] && b[0] !== 1) return 1 / b[0];
+      if (to === a[1] && a[0] !== 1) return a[0];
+      return 1;
+    }
+    var measureCtx = null;
+    function textW(t, fs, ff) {
+      try {
+        measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+        measureCtx.font = '600 ' + fs + 'px ' + ff;
+        return Math.ceil(measureCtx.measureText(t).width);
+      } catch (e) { return String(t).length * fs * 0.6; }
+    }
+    function ringScale(rows) {
+      rows.forEach(function (r) {
+        var g = gaugeScale(gspecs[r.s.key], r.s, (buf[r.s.key] || []).map(function (x) { return x[1]; }));
+        r.g = g;
+        r.pct = r.v === null ? null : Math.max(0, Math.min(1, (r.v - g.min) / (g.max - g.min))) * 100;
+        // Farbe nach Wert nur bei eigener Skala (Vorlage, Verlauf, Abschnitte), sonst Serienfarbe
+        if (r.v !== null && gspecs[r.s.key].kind !== 'auto') r.col = gaugeColorAt(g, Math.max(g.min, Math.min(g.max, r.v)));
+      });
+    }
+    function ringTip(list) {
+      return Object.assign(tooltipBase(donutEl), { trigger: 'item', formatter: function (p) {
+        var r = list[p.dataIndex]; if (!r || p.seriesId !== 'rings') return '';
+        return '<div>' + p.marker + esc(names[r.s.key]) + ': <b>' + esc(r.v === null ? '–' : withUnit(r.v, r.s.unit)) + '</b>'
+             + (r.pct === null ? '' : ' <span style="opacity:.7">(' + esc(fmtNum(r.pct)) + ' %)</span>') + '</div>'
+             + '<div style="opacity:.7">Skala ' + esc(fmtNum(r.g.min)) + ' … ' + esc(withUnit(r.g.max, r.s.unit)) + '</div>';
+      } });
+    }
+    // radial: Ringe über 270° (oben beginnend im Uhrzeigersinn), Name + Wert links am Ringanfang, Prozentskala außen
+    function updateRadial(rows, ch, tc) {
+      ringScale(rows);
+      if (!ch) return;
+      var n = rows.length, w = ch.getWidth() || 200, h = ch.getHeight() || 200;
+      var axOff = cfg.donutAxis === 'off';
+      // Skala außen: percent (Standard) | value (Werte der Skala der ersten Serie) | off; Einheit über donutAxisUnit (none = ohne)
+      var axMode = /^(percent|value|off)$/.test(cfg.donutAxis) ? cfg.donutAxis : 'percent';
+      var g0 = rows[0].g, span0 = g0.max - g0.min;
+      var axUnit = cfg.donutAxisUnit === 'none' ? '' : (cfg.donutAxisUnit || (axMode === 'value' ? (rows[0].s.unit || '') : '%'));
+      var axF = unitFactor(rows[0].s.unit || '', axUnit);      // z.B. W -> kW: Werte durch 1000
+      var axLabel = function (v) {
+        if (v > 100.001) return '';
+        if (axMode === 'value') { var x = (g0.min + v / 100 * span0) * axF; return fmtNum(Math.abs(x) < 1e-9 ? 0 : x) + (axUnit ? ' ' + axUnit : ''); }
+        return Math.round(v) + (axUnit === '%' ? '%' : axUnit ? ' ' + axUnit : '');
+      };
+      function stepFor(R) {
+        if (axMode === 'value' && span0 > 0) {      // runde Werte als Teilung (je nach Größe etwa 3 bis 10 Striche)
+          var vs = niceCeil(span0 * axF / (R >= 110 ? 10 : R >= 70 ? 5 : 3)) / axF;
+          return vs / span0 * 100;
+        }
+        return R >= 110 ? 10 : R >= 70 ? 25 : 50;
+      }
+      function sideFor(R) {          // Platz links/rechts für die Skalenbeschriftung (breitestes Label)
+        if (axOff) return 4;
+        var st = stepFor(R), mw = 0;
+        for (var v = 0; v <= 100.001; v += st) mw = Math.max(mw, textW(axLabel(v), 10, 'sans-serif'));
+        return mw + 12;
+      }
+      var R = Math.max(30, axOff ? Math.min(h / 2 - 4, w / 2 - 4) : Math.min(h / 2 - 16, w / 2 - 34));
+      if (!axOff) R = Math.max(30, Math.min(h / 2 - 16, w / 2 - sideFor(R)));
+      var side = sideFor(R), step = stepFor(R);
+      var inner = Math.max(R * 0.22, R - n * Math.max(10, Math.min(26, R * 0.78 / n)) * 1.2);
+      var band = (R - inner) / n, bw = Math.max(5, band * 0.8);
+      var cx = w / 2, cy = h / 2;
+      var rev = rows.slice().reverse();      // Kategorie 0 = innen -> erste Serie außen
+      var fs = Math.max(10, Math.min(14, Math.round(bw * 0.6))), FF = 'sans-serif', GAP = 8;
+      // Beschriftung links oben: Wert + Einheit immer vollständig, nur der Name wird gekürzt.
+      // Reicht der Platz links nicht, rückt das Diagramm nach rechts (soweit die Skala rechts noch passt).
+      var txt = rows.map(function (r) {
+        var val = r.v === null ? '–' : withUnit(r.v, r.s.unit), nm = cfg.hideTitle ? '' : names[r.s.key];
+        return { val: val, nm: nm, wv: textW(val, fs, FF), wn: nm ? textW(nm, fs, FF) : 0 };
+      });
+      var need = 0;
+      txt.forEach(function (t) { need = Math.max(need, t.wv + (t.nm ? GAP + t.wn : 0)); });
+      var cxMax = w - R - side;
+      cx = Math.max(w / 2, Math.min(cxMax, need + bw / 2 + 10));
+      var labels = [];
+      rows.forEach(function (r, i) {
+        var rr = inner + (n - 1 - i + 0.5) * band, x = cx - bw / 2 - 6, y = cy - rr, t = txt[i];
+        labels.push({ id: 'val_' + i, type: 'text', silent: true, x: x, y: y,
+                      style: { text: t.val, align: 'right', verticalAlign: 'middle', fill: r.col, fontSize: fs, fontWeight: 600, fontFamily: FF } });
+        var room = x - t.wv - GAP - 2;
+        if (t.nm && room >= 16) labels.push({ id: 'nam_' + i, type: 'text', silent: true, x: x - t.wv - GAP, y: y,
+                      style: { text: t.nm, align: 'right', verticalAlign: 'middle', fill: r.col, fontSize: fs, fontWeight: 600, fontFamily: FF,
+                               opacity: 0.85, width: room, overflow: 'truncate' } });
+      });
+      ch.setOption({
+        tooltip: ringTip(rev),
+        polar: { radius: [inner, R], center: [cx, cy] },
+        angleAxis: { type: 'value', min: 0, max: 400 / 3, startAngle: 90, clockwise: true, interval: step,      // 100 % = 270°
+                     axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
+                     axisLabel: { show: R >= 50 && axMode !== 'off', color: alpha(tc, 0.6), fontSize: 10, margin: 6, formatter: axLabel } },
+        radiusAxis: { type: 'category', data: rev.map(function (r) { return r.s.key; }), show: false },
+        series: [
+          { id: 'rings', type: 'bar', coordinateSystem: 'polar', roundCap: true, barWidth: bw, z: 2, animationDurationUpdate: 700,
+            data: rev.map(function (r) {
+              return { value: r.pct || 0, itemStyle: { color: r.col, shadowBlur: cs.glow || 0, shadowColor: cs.glow ? r.col : 'transparent' } };
+            }) }],
+        graphic: labels
+      }, { replaceMerge: ['series', 'graphic'] });
+      // Spur (grau, 270°) als Grafik unter den Balken: eine zweite Balkenserie mit barGap -100% wird im Polar-Koordinatensystem zu schmal
+      var tracks = [];
+      try {
+        var d = ch.getModel().getSeriesByIndex(0).getData();
+        for (var k = 0; k < d.count(); k++) {
+          var l = d.getItemLayout(k);
+          if (!l) continue;
+          tracks.push({ id: 'trk_' + k, type: 'sector', silent: true, z: 0,
+                        shape: { cx: cx, cy: cy, r0: l.r0, r: l.r, startAngle: -Math.PI / 2, endAngle: Math.PI, clockwise: true, cornerRadius: (l.r - l.r0) / 2 },
+                        style: { fill: alpha(tc, 0.1) } });
+        }
+      } catch (e) { /* ignore */ }
+      ch.setOption({ graphic: labels.concat(tracks) }, { replaceMerge: ['graphic'] });
+    }
+
+    function updateDonut() {
+      var ch = gauges[0];
+      var rows = donutRows();
+      var tc = cs.fg || textColorOf(box);
+      if (!rows.length) return;
+      if (dType === 'radial') { updateRadial(rows, ch, tc); return; }
+      if (dType === 'rings') {
+        ringScale(rows);
+        updateDonutList(rows, 0, true);
+        if (!ch) return;
+        var vis = rows.filter(function (r) { return !r.off; }), n = vis.length || 1;
+        var w = ch.getWidth() || 150, h = ch.getHeight() || 150, R = Math.max(30, Math.min(w, h) / 2 - 4);
+        var inner = Math.max(R * 0.28, R - n * Math.max(9, Math.min(22, R * 0.7 / n)) * 1.25);
+        var bw = Math.max(5, (R - inner) / n * 0.78);
+        var rev = vis.slice().reverse();      // Kategorie 0 = innen -> erste Serie außen
+        ch.setOption({
+          tooltip: ringTip(rev),
+          polar: { radius: [inner, R], center: ['50%', '50%'] },
+          angleAxis: { type: 'value', min: 0, max: 100, startAngle: 90, clockwise: true, show: false },
+          radiusAxis: { type: 'category', data: rev.map(function (r) { return r.s.key; }), show: false },
+          series: [{ id: 'rings', type: 'bar', coordinateSystem: 'polar', roundCap: true, barWidth: bw, barCategoryGap: '0%',
+                     showBackground: true, backgroundStyle: { color: alpha(tc, 0.1) }, animationDurationUpdate: 700,
+                     data: rev.map(function (r) {
+                       return { value: r.pct || 0, itemStyle: { color: r.col, shadowBlur: cs.glow || 0, shadowColor: cs.glow ? r.col : 'transparent' } };
+                     }) }],
+          graphic: [{ id: 'ctr', type: 'text', left: 'center', top: 'middle', silent: true, style: { text: '' } }]
+        }, { replaceMerge: ['series'] });
+        return;
+      }
+      var total = 0, units = {};
+      rows.forEach(function (r) { if (!r.off) { total += r.a; units[r.s.unit || ''] = 1; } });
+      updateDonutList(rows, total, false);
+      if (!ch) return;
+      var half = dType === 'half', pie = dType === 'pie';
+      var w2 = ch.getWidth() || 150, h2 = ch.getHeight() || 150;
+      var Rr = half ? Math.max(30, Math.min(w2 / 2 - 4, h2 - 12)) : Math.max(30, Math.min(w2, h2) / 2 - 4);
+      var cy = half ? (h2 + Rr) / 2 : h2 / 2;      // Halbring senkrecht mittig
+      var data = rows.filter(function (r) { return !r.off && r.a > 0; }).map(function (r) {
+        return { name: names[r.s.key], value: r.a, key: r.s.key, itemStyle: { color: r.col, shadowBlur: cs.glow || 0, shadowColor: cs.glow ? r.col : 'transparent' } };
+      });
+      if (!data.length) data.push({ name: '', value: 1, itemStyle: { color: alpha(tc, 0.12) }, tooltip: { show: false }, emphasis: { disabled: true }, silent: true });
+      if (half) data.push({ name: '', value: data.reduce(function (a, d) { return a + d.value; }, 0),   // unsichtbare untere Hälfte
+                            itemStyle: { color: 'none' }, tooltip: { show: false }, emphasis: { disabled: true }, label: { show: false }, silent: true });
+      var uk = Object.keys(units), ctr = '';
+      if (!pie && uk.length === 1 && total > 0) ctr = '{v|' + fmtNum(total) + '}' + (uk[0] ? '{u| ' + uk[0] + '}' : '') + (cfg.hideTitle ? '' : '\n{t|Gesamt}');
+      var fs = Math.max(13, Math.min(30, Math.round(Rr * (half ? 0.3 : 0.26))));
+      ch.setOption({
+        tooltip: Object.assign(tooltipBase(donutEl), { trigger: 'item', formatter: function (p) {
+          if (!p.data || !p.data.key) return '';
+          var r = rows.filter(function (x) { return x.s.key === p.data.key; })[0];
+          return '<div>' + p.marker + esc(p.name) + ': <b>' + esc(withUnit(r.v, r.s.unit)) + '</b> <span style="opacity:.7">('
+               + esc(fmtNum(total > 0 ? r.a / total * 100 : 0)) + ' %)</span></div>';
+        } }),
+        series: [{ id: 'donut', type: 'pie', radius: pie ? [0, Rr] : [Rr * (half ? 0.62 : 0.64), Rr], center: [w2 / 2, cy],
+                   startAngle: half ? 180 : 90, clockwise: true, avoidLabelOverlap: false, label: { show: false }, labelLine: { show: false },
+                   padAngle: data.length > 1 ? (pie ? 1 : 2) : 0,      // Lücke zwischen den Segmenten (ECharts >= 5.5)
+                   itemStyle: { borderRadius: 0 },
+                   emphasis: { scale: true, scaleSize: 4 }, animationDurationUpdate: 700, data: data }],
+        graphic: [{ id: 'ctr', type: 'text', silent: true, x: w2 / 2, y: half ? cy - fs * 0.35 : cy,
+                    style: { text: ctr, align: 'center', verticalAlign: half ? 'bottom' : 'middle',
+                             rich: { v: { fontSize: fs, fontWeight: 600, fill: tc }, u: { fontSize: Math.max(10, Math.round(fs * 0.5)), fill: alpha(tc, 0.7) },
+                                     t: { fontSize: 11, fill: alpha(tc, 0.6), lineHeight: 16 } } } }]
+      }, { replaceMerge: ['series'] });
+    }
+
     function updateHead() {
+      if (donutMode) {
+        updateDonut();
+        extEl.innerHTML = '';
+        info.forEach(function (x) {
+          var r = mk('div', 'text-align:center;');
+          r.appendChild(mk('span', '', x.label + ': '));
+          r.appendChild(mk('b', '', infoText(x)));
+          extEl.appendChild(r);
+        });
+        return;
+      }
       if (gaugeMode) {
         updateGauges();
         extEl.innerHTML = '';
@@ -573,6 +922,7 @@
       var p = series[0];
       if (!p) { title.textContent = 'Keine Serien – Attribut watchList setzen'; big.textContent = '–'; return; }
       title.textContent = names[p.key];
+      title.style.display = cfg.hideTitle ? 'none' : '';
       var l = lastOf(p.key), a = buf[p.key];
       big.textContent = l ? fmtNum(l[1]) : '–';
       unitEl.textContent = p.unit || '';
@@ -608,6 +958,7 @@
     }
 
     function render() {
+      if (hiddenNow(inst)) return;
       updateHead();
       var chart = inst.chart;
       if (!chart) return;
@@ -630,18 +981,21 @@
       var opt = {
         animationDurationUpdate: 700,
         animationEasingUpdate: 'cubicOut',
-        grid: { left: side ? 4 : 0, right: 14, top: gaugeMode ? 8 : 14, bottom: side ? 4 : 0 },   // Platz für den Puls
+        grid: { left: side ? 4 : 0, right: 14, top: roundMode ? 8 : 14, bottom: side ? 4 : 0 },   // Platz für den Puls
         xAxis: { type: 'time', show: false, min: winStart, max: now },
         yAxis: (units.length ? units : ['']).map(function () {
           return { type: 'value', show: false, scale: true,
                    min: function (v) { return v.min - (v.max - v.min || 1) * 0.15; },
                    max: function (v) { return v.max + (v.max - v.min || 1) * 0.12; } };
         }),
-        tooltip: tooltipBase(),
+        tooltip: tooltipBase(chartEl),      // Card/Verlaufslinie ist flach: Tooltip darf über das Widget hinausragen
         series: []
       };
       opt.tooltip.formatter = function (ps) {
-        ps = (ps || []).filter(function (p) { return String(p.seriesId).indexOf('ser_') === 0; });
+        // ausgeblendete Serien (leere Daten) liefern Einträge ohne Wert -> überspringen
+        ps = (ps || []).filter(function (p) {
+          return String(p.seriesId).indexOf('ser_') === 0 && Array.isArray(p.value) && series[p.seriesIndex] && !muted[series[p.seriesIndex].key];
+        });
         if (!ps.length) return '';
         var ts = ps[0].value[0];
         var h = '<div style="opacity:.75;margin-bottom:3px">' + (sameDay(new Date(ts), new Date()) ? '' : fmtDate(ts) + ' ') + fmtTime(ts, true) + '</div>';
@@ -665,11 +1019,11 @@
         };
         if (s.neg) {   // Plus/Minus-Farben: Farbe kommt aus visualMap, Nulllinie gepunktet
           delete line.lineStyle.color; delete line.itemStyle.color;
-          if (!cs.bar && cs.area) line.areaStyle = { opacity: 0.25 };
+          if (!cs.bar && cs.area) line.areaStyle = { origin: 'start', opacity: 0.25 };
         } else if (!cs.bar && cs.area) {
-          line.areaStyle = { color: gradient(s.color, i === 0 ? cs.area[0] : cs.area[1]) };
+          line.areaStyle = { origin: 'start', color: gradient(s.color, i === 0 ? cs.area[0] : cs.area[1]) };
         }
-        if (cs.bar) { line.itemStyle.borderRadius = [2, 2, 0, 0]; line.itemStyle.opacity = i === 0 ? 0.9 : 0.75; }
+        if (cs.bar) { line.itemStyle.borderRadius = [2, 2, 0, 0]; line.itemStyle.opacity = i === 0 ? 0.9 : 0.75; line.data = flipNegRadius(line.data, [2, 2, 0, 0]); }
         if (cs.glow) { line.lineStyle.shadowBlur = cs.glow; line.lineStyle.shadowColor = s.color; }
         opt.series.push(line);
       });
@@ -686,7 +1040,7 @@
       series.forEach(function (s) {
         if (s.neg && !muted[s.key]) opt.series.push(zeroSeries(s.key, axisOf[s.key], winStart, now, tc));
       });
-      opt.visualMap = colorVisualMaps(series, cfg.posNeg);
+      opt.visualMap = colorVisualMaps(series);
       chart.setOption(opt, { replaceMerge: ['visualMap', 'series'] });
       if (cs.bar) alignPulses();
     }
@@ -728,25 +1082,33 @@
     loadECharts(cfg.echarts, function (err) {
       if (err) { chartEl.innerHTML = '<div style="font-size:11px;opacity:.6;padding:8px 12px">ECharts konnte nicht geladen werden</div>'; return; }
       gaugeEls.forEach(function (el) { gauges.push(window.echarts.init(el, null, { renderer: 'canvas' })); });
+      inst.extra = gauges;
       if (gaugeEls.length) {
-        var gResize = function () { gauges.forEach(function (c) { c.resize(); }); updateGauges(); };
-        try { new window.ResizeObserver(throttle(gResize, 150)).observe(gaugeRow); } catch (e) { window.addEventListener('resize', gResize); }
+        // nur Instrumente mit geänderter Größe neu skalieren, gesammelt nach kurzer Ruhe
+        var gResize = function (idx) {
+          (idx || gauges.map(function (c, i) { return i; })).forEach(function (i) { if (gauges[i]) gauges[i].resize(); });
+          if (donutMode) updateDonut(); else updateGauges();
+        };
+        var gro = null;
+        try { gro = observeSize(gaugeEls, gResize, 120); } catch (e) { gro = null; }
+        if (gro) inst.ros.push(gro); else window.addEventListener('resize', throttle(gResize, 150));
       }
-      if (!gaugeMode || cfg.gaugeTrend) {
+      if (!roundMode || cfg.gaugeTrend) {
         inst.chart = window.echarts.init(chartEl, null, { renderer: 'canvas' });
-        track(inst);
+        // Ecken der Card: nur die Zeichenfläche abrunden (die Card selbst schneidet nicht mehr ab, sonst wäre der Tooltip weg)
+        var vp = chartEl.firstChild;
+        if (vp && vp.style && !side) { vp.style.borderRadius = '0 0 12px 12px'; vp.style.overflow = 'hidden'; }
       }
+      inst.refresh = render;
+      track(inst);
       render();
     });
 
     var iv = setInterval(function () {      // Kante "jetzt" mitwandern lassen
-      if (!attached(box)) {
-        clearInterval(iv); if (inst.chart) inst.chart.dispose(); inst.chart = null;
-        gauges.forEach(function (c) { c.dispose(); }); gauges = [];
-        return;
-      }
+      if (!attached(box)) { clearInterval(iv); dispose(inst); gauges = []; return; }
       render();
     }, 30000);
+    return { card: card, chart: chartEl };
   }
 
 
@@ -929,8 +1291,23 @@
     var hours = Number(store(hoursKey)) || cfg.chartHours || 24;
     var period = store(storeKey) || cfg.defaultView || 'raw';
     if (!PERIODS.some(function (p) { return p.id === period; })) period = 'raw';
+    // Ansichten (kommen aus den Vorlagen chartPresetRaw / chartPresetPeriod)
+    var VIEWS = ['auto', 'line', 'area', 'band', 'range', 'rangeLine', 'bar', 'barRange', 'stacked', 'lollipop', 'box', 'ticks', 'stripes', 'layers'];
+    // Aussehen je Ansicht (Verlauf / Stunden bis Jahre): kommt fertig aufgelöst aus Perl (Vorlage chartPresetRaw / chartPresetPeriod)
+    var LOOKD = { view: 'auto', lineMode: 'step', grid: 'y', lw: 0, fill: -1, colorBy: 'series', dash: 'solid', points: 0, barW: 28, radius: 3,
+                  tick: 1, halo: 0, shadow: 0, fillFrom: 'start', track: 0, bandOp: 0, netLine: 0 };
+    var HEAT = ['#1e88e5', '#26c6da', '#43a047', '#fdd835', '#fb8c00', '#e53935'];     // colorBy value: kalt -> warm
+    var curLook = LOOKD;
+    function lookOf(per) {
+      var l = {}, src = per === 'raw' ? cfg.lookRaw : cfg.lookPeriod, k;
+      for (k in LOOKD) l[k] = LOOKD[k];
+      for (k in (src || {})) l[k] = src[k];
+      if (VIEWS.indexOf(l.view) < 0) l.view = 'auto';
+      return l;
+    }
+    function viewOf(per) { return lookOf(per).view; }
     var anchor = new Date(); anchor.setHours(12, 0, 0, 0);
-    var data = null, reqId = 0, refetchTimer = null, legendSel = {}, freshLoad = true;
+    var data = null, reqId = 0, refetchTimer = null, partialTimer = null, legendSel = {}, freshLoad = true;
 
     /* ---- DOM ---- */
     // Container: bei Stilen mit eigenem Hintergrund/Rahmen als Karte
@@ -1002,7 +1379,7 @@
       ? 'display:grid;grid-template-columns:auto auto;column-gap:14px;row-gap:6px;align-content:center;flex:0 1 auto;max-width:45%;padding:0 2px;'
       : 'display:flex;flex-wrap:wrap;gap:4px 16px;margin:0 2px 6px 2px;');
     var wrap = mk('div', 'position:relative;' + (headerLeft ? 'flex:1 1 240px;min-width:0;' : ''));
-    var chartEl = mk('div', 'width:100%;height:' + (cfg.height || 280) + 'px;');
+    var chartEl = mk('div', 'contain:inline-size;width:100%;height:' + (cfg.height || 280) + 'px;');
     var status = mk('div', 'position:absolute;top:4px;left:50%;transform:translateX(-50%);font-size:11px;padding:2px 8px;border-radius:6px;background:rgba(33,33,33,.75);color:#fff;display:none;pointer-events:none;');
     wrap.appendChild(chartEl); wrap.appendChild(status);
     panel.appendChild(bar);
@@ -1017,6 +1394,8 @@
     }
 
     var inst = { el: chartEl, chart: null, box: box };
+    var parts = { panel: panel, bar: bar, header: header, wrap: wrap, chart: chartEl };
+    function dbg(t) { if (parts.log) parts.log(t); }
 
     function setStatus(t) { status.textContent = t || ''; status.style.display = t ? 'block' : 'none'; }
 
@@ -1119,34 +1498,236 @@
         item.appendChild(v);
         header.appendChild(item);
       });
+      if (headerLeft) growOnly(header);      // Werte neben dem Diagramm: Breite nur wachsen lassen
+    }
+
+    // Linienansichten im Verlauf: Server dünnt auf ~4 Punkte je Pixel aus (gleiches Bild, viel weniger Daten).
+    // Ansichten mit Zeitraster (Balken, Spannen …) brauchen alle Rohwerte für korrekte Mittelwerte.
+    function rawMaxPts() {
+      var v = viewOf('raw');
+      if (v !== 'auto' && v !== 'line' && v !== 'area') return 0;
+      return Math.max(200, Math.round((chartEl.clientWidth || cfg.refWidth || 600) * Math.min(2, window.devicePixelRatio || 1)));
     }
 
     function load(silent) {
       updateBar();
+      clearTimeout(partialTimer); partialTimer = null;
       var my = ++reqId;
+      dbg('load ' + period + ' ' + ymd(anchor) + (silent ? ' (still)' : ''));
       if (!silent) setStatus('lädt …');
-      fhemCmd(cfg.fw, 'get ' + dev + ' chartData ' + period + ' ' + ymd(anchor) + (period === 'raw' ? ' ' + hours : ''), function (txt, code) {
+      fhemCmd(cfg.fw, 'get ' + dev + ' chartData ' + period + ' ' + ymd(anchor) + (period === 'raw' ? ' ' + hours + ' ' + rawMaxPts() : ''), function (txt, code) {
         if (my !== reqId) return;
         if (txt === null) { setStatus('Fehler beim Laden (HTTP ' + code + ')'); return; }
         var res;
         try { res = JSON.parse(txt); } catch (e) { setStatus('Ungültige Antwort: ' + String(txt).slice(0, 100)); return; }
         if (res.error) { setStatus('Fehler: ' + res.error); return; }
         data = res;
-        setStatus('');
+        dbg('geladen ' + res.period + ', ' + txt.length + ' Bytes' + (res.partial ? ', partial' : ''));
+        setStatus(res.partial ? 'Statistik wird aufgebaut …' : '');
         render();
+        if (res.partial) partialTimer = setTimeout(function () { partialTimer = null; load(true); }, 2500);   // Rest kommt nach
       });
     }
 
-    // chartType: auto (delta/sum = Balken, sonst Linie) | line | bar | stacked  (nur Stunden/Tage/Monate/Jahre)
-    var chartType = cfg.chartType || 'auto';
+    // Ansicht: auto (Verlauf: Linie; sonst delta/sum = Balken, alles andere Linie + Min/Max-Band) | line | area | range | bar | stacked
+    // Aggregation balance/balancek: je Zeitabschnitt Energie (Wert*Zeit) getrennt für positive und negative Werte
+    // Beschriftung der Seiten (Attribut chartBalanceLabels "Bezug,Einspeisung"): erste = positive Werte, zweite = negative
+    var BL = String(cfg.balanceLabels || '').split(/\s*,\s*/);
+    var lblP = BL[0] || 'positiv', lblN = BL[1] || 'negativ';
+    function isBalance(s) { return s.agg === 'balance' || s.agg === 'balancek'; }
     function isBarSeries(s, per) {
-      if (per === 'raw') return false;
-      if (chartType === 'bar' || chartType === 'stacked') return true;
-      if (chartType === 'line') return false;
-      return s.agg === 'delta' || s.agg === 'sum';
+      if (per !== 'raw' && isBalance(s)) return true;
+      var v = viewOf(per);
+      if (v === 'bar' || v === 'stacked' || v === 'barRange') return true;
+      if (v === 'line' || v === 'area') return false;
+      return per !== 'raw' && (s.agg === 'delta' || s.agg === 'sum');       // auto, dots, range: Zähler/Summen als Balken
+    }
+
+    // Rohdaten auf ein festes Zeitraster bringen (Balken): zeitgewichteter Mittelwert je Intervall
+    var STEPS_F = [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400];
+    function bucketRaw(a, t0, t1, n) {
+      if (!a.length || t1 <= t0) return [];
+      var raw = (t1 - t0) / n / 1000, step = STEPS_F[STEPS_F.length - 1];
+      for (var q = 0; q < STEPS_F.length; q++) { if (STEPS_F[q] >= raw) { step = STEPS_F[q]; break; } }
+      step *= 1000;
+      var out = [], i = 0, held = null;
+      while (i < a.length && a[i][0] <= t0) { held = a[i][1]; i++; }
+      for (var bs = Math.floor(t0 / step) * step; bs < t1; bs += step) {
+        var be = bs + step, cur = Math.max(bs, t0), acc = 0, dur = 0, h = held, mn = h, mx = h;
+        while (i < a.length && a[i][0] < be) {
+          if (h !== null) { acc += h * (a[i][0] - cur); dur += a[i][0] - cur; }
+          cur = a[i][0]; h = a[i][1]; held = h; i++;
+          if (mn === null || h < mn) mn = h;
+          if (mx === null || h > mx) mx = h;
+        }
+        var end = Math.min(be, t1);
+        if (h !== null && end > cur) { acc += h * (end - cur); dur += end - cur; }
+        out.push([bs + step / 2, dur ? acc / dur : null, mn, mx, bs, bs + step, bs + step / 2]);
+      }
+      return out;
+    }
+
+    function bad(v) { return v === null || v === undefined || v !== v; }
+    function notNull(r) { return r[1] !== null && r[1] !== undefined; }
+
+    // Zeilen je Zeitabschnitt: [Mitte, Mittelwert, Min, Max, Beginn, Ende, Zeit für den Tooltip]
+    function rowsOf(s, per, wMin, wMax) {
+      if (per === 'raw') return bucketRaw(s.data, wMin, wMax, 72);
+      var mean = s.agg === 'mean';
+      return s.data.map(function (d) {
+        var e = slotEnd(d[0], per);
+        return [d[0] + (e - d[0]) / 2, d[1], mean && d[2] !== undefined ? d[2] : null, mean && d[3] !== undefined ? d[3] : null, d[0], e, d[0]];
+      });
+    }
+    function pointsOf(rows) {
+      return rows.map(function (r) { return { value: [r[0], r[1]], ts: r[6], min: r[2], max: r[3] }; });
+    }
+
+    // Ansicht "range": senkrechter Strich von Min bis Max je Intervall, darauf der Mittelwert als Punkt
+    function pushRange(out, s, c, yi, name, rows) {
+      out.push({ id: 'range_' + s.key, name: name, type: 'custom', yAxisIndex: yi, silent: true, z: 4, tooltip: { show: false },
+                 itemStyle: { color: c }, encode: { x: 0, y: [2, 3] }, data: rows,
+                 renderItem: function (params, api) {
+                   if (bad(api.value(2)) || bad(api.value(3))) return null;
+                   var lo = api.coord([api.value(0), api.value(2)]), hi = api.coord([api.value(0), api.value(3)]);
+                   var ng = meta[s.key] && meta[s.key].neg;
+                   return { type: 'line', shape: { x1: lo[0], y1: lo[1], x2: hi[0], y2: hi[1] },
+                            style: { stroke: (ng && api.value(1) < 0) ? ng : c, lineWidth: 3, opacity: 0.45, lineCap: 'round' } };
+                 } });
+      out.push({ id: 'ser_' + s.key, name: name, type: 'scatter', yAxisIndex: yi, symbolSize: curLook.points || 7, z: 5, itemStyle: { color: c },
+                 data: pointsOf(rows) });
+    }
+
+    // Ansicht "rangeLine": dünne Linie durch die Mittelwerte (zusätzlich zu pushRange)
+    function pushMeanLine(out, s, c, yi, name, rows, lineMode, lw, stepMid) {
+      out.push({ id: 'mline_' + s.key, name: name, type: 'line', yAxisIndex: yi, silent: true, tooltip: { show: false }, z: 4,
+                 data: rows.map(function (r) { return [r[0], r[1]]; }), showSymbol: false, connectNulls: false,
+                 step: stepMid ? 'middle' : false, smooth: (!stepMid && lineMode === 'smooth') ? 0.25 : false, smoothMonotone: 'x',
+                 lineStyle: { width: Math.max(1, lw - 0.5), color: c, opacity: 0.85 }, itemStyle: { color: c } });
+    }
+
+    // Min/Max-Band um die Mittelwertlinie. Band = Minimum + (Maximum-Minimum) gestapelt. Bei negativen Werten stapelt ECharts je
+    // Vorzeichen getrennt -> stackStrategy 'all' (ab 5.4); ältere Versionen: Band nur ohne negative Werte
+    function pushBand(out, s, c, yi, name, rows, op) {
+      var ev = String((window.echarts && window.echarts.version) || '0').split('.'), evOk = (+ev[0] > 5) || (+ev[0] === 5 && +ev[1] >= 4);
+      var neg = rows.some(function (r) { return r[2] !== null && r[2] !== undefined && r[2] < 0; });
+      if (!evOk && neg) return;
+      out.push({ id: 'band_lo_' + s.key, name: name, type: 'line', yAxisIndex: yi, stack: 'band_' + s.key, stackStrategy: 'all',
+                 data: rows.map(function (r) { return [r[0], r[2] === undefined ? null : r[2]]; }),
+                 lineStyle: { opacity: 0 }, symbol: 'none', silent: true, z: 1 });
+      out.push({ id: 'band_hi_' + s.key, name: name, type: 'line', yAxisIndex: yi, stack: 'band_' + s.key, stackStrategy: 'all',
+                 data: rows.map(function (r) { return [r[0], (r[2] === null || r[3] === null || r[2] === undefined) ? null : r[3] - r[2]]; }),
+                 lineStyle: { opacity: 0 }, symbol: 'none', silent: true, areaStyle: { color: alpha(c, op || 0.14) }, z: 1 });
+    }
+
+    // Ansicht "barRange": Balken (Mittelwert bzw. Summe/Verbrauch) mit Min/Max-Strich samt Kappen.
+    // Balken selbst gezeichnet, damit der Strich mittig auf dem Balken sitzt (auch bei mehreren Serien nebeneinander)
+    function pushBarRange(out, s, c, yi, name, rows, idx, cnt) {
+      var wc = alpha(textColorOf(panel), 0.8);
+      out.push({ id: 'barr_' + s.key, name: name, type: 'custom', yAxisIndex: yi, silent: true, z: 5, tooltip: { show: false },
+                 itemStyle: { color: c }, encode: { x: [4, 5], y: [1, 2, 3] }, data: rows,
+                 renderItem: function (params, api) {
+                   var m = api.value(1);
+                   if (bad(m)) return null;
+                   var t0 = api.value(4), t1 = api.value(5), lo = api.value(2), hi = api.value(3);
+                   var a = api.coord([t0, m]), b = api.coord([t1, m]), base = api.coord([t0, 0])[1];
+                   var slot = b[0] - a[0], bw = Math.max(2, Math.min(curLook.barW, slot * 0.8 / cnt));
+                   var x = a[0] + (slot - bw * cnt) / 2 + bw * idx, w = bw * 0.92, cx = x + bw / 2;
+                   var ng = meta[s.key] && meta[s.key].neg, col = (ng && m < 0) ? ng : c;
+                   var kids = [{ type: 'rect', shape: { x: x + bw * 0.04, y: Math.min(a[1], base), width: w, height: Math.abs(base - a[1]), r: m >= 0 ? [curLook.radius, curLook.radius, 0, 0] : [0, 0, curLook.radius, curLook.radius] },
+                                 style: { fill: col, opacity: 0.88 } }];
+                   if (!bad(lo) && !bad(hi)) {
+                     var yl = api.coord([t0, lo])[1], yh = api.coord([t0, hi])[1], cap = Math.min(w * 0.35, 6);
+                     var ls = { stroke: wc, lineWidth: 1.5 };
+                     kids.push({ type: 'line', shape: { x1: cx, y1: yh, x2: cx, y2: yl }, style: ls });
+                     kids.push({ type: 'line', shape: { x1: cx - cap, y1: yh, x2: cx + cap, y2: yh }, style: ls });
+                     kids.push({ type: 'line', shape: { x1: cx - cap, y1: yl, x2: cx + cap, y2: yl }, style: ls });
+                   }
+                   return { type: 'group', children: kids };
+                 } });
+      out.push({ id: 'ser_' + s.key, name: name, type: 'scatter', yAxisIndex: yi, symbolSize: 1, z: 5, itemStyle: { color: c, opacity: 0 },
+                 emphasis: { disabled: true }, data: pointsOf(rows) });
+    }
+
+    // unsichtbare Punkte: liefern Tooltip und Legende für selbst gezeichnete Ansichten
+    function pushTip(out, s, c, yi, name, rows) {
+      out.push({ id: 'ser_' + s.key, name: name, type: 'scatter', yAxisIndex: yi, symbolSize: 1, z: 5, itemStyle: { color: c, opacity: 0 },
+                 emphasis: { disabled: true }, data: pointsOf(rows) });
+    }
+
+    // Ansicht "lollipop": dünner Stiel von der Nulllinie, oben ein Punkt
+    function pushLolli(out, s, c, yi, name, rows) {
+      var r = curLook.points || 5, ng = meta[s.key] && meta[s.key].neg;
+      out.push({ id: 'lolli_' + s.key, name: name, type: 'custom', yAxisIndex: yi, silent: true, z: 5, tooltip: { show: false },
+                 itemStyle: { color: c }, encode: { x: 0, y: 1 }, data: rows,
+                 renderItem: function (params, api) {
+                   var m = api.value(1);
+                   if (bad(m)) return null;
+                   var p = api.coord([api.value(0), m]), b = api.coord([api.value(0), 0]), col = (ng && m < 0) ? ng : c;
+                   return { type: 'group', children: [
+                     { type: 'line', shape: { x1: p[0], y1: b[1], x2: p[0], y2: p[1] }, style: { stroke: col, lineWidth: 2, opacity: 0.6 } },
+                     { type: 'circle', shape: { cx: p[0], cy: p[1], r: r }, style: { fill: col } } ] };
+                 } });
+      pushTip(out, s, c, yi, name, rows);
+    }
+
+    // Ansicht "box": schwebender Balken von Min bis Max (leicht gefüllt, farbiger Rand), darin ein dicker Strich beim Mittelwert
+    function pushBox(out, s, c, yi, name, rows, idx, cnt) {
+      var ng = meta[s.key] && meta[s.key].neg;
+      out.push({ id: 'box_' + s.key, name: name, type: 'custom', yAxisIndex: yi, silent: true, z: 5, tooltip: { show: false },
+                 itemStyle: { color: c }, encode: { x: [4, 5], y: [1, 2, 3] }, data: rows,
+                 renderItem: function (params, api) {
+                   var m = api.value(1);
+                   if (bad(m)) return null;
+                   var t0 = api.value(4), t1 = api.value(5), lo = api.value(2), hi = api.value(3);
+                   var a = api.coord([t0, m]), b = api.coord([t1, m]), slot = b[0] - a[0];
+                   var bw = Math.max(3, Math.min(curLook.barW, slot * 0.7 / cnt)), x = a[0] + (slot - bw * cnt) / 2 + bw * idx + bw * 0.04, w = bw * 0.92;
+                   var col = (ng && m < 0) ? ng : c, kids = [];
+                   if (!bad(lo) && !bad(hi)) {
+                     var yl = api.coord([t0, lo])[1], yh = api.coord([t0, hi])[1];
+                     kids.push({ type: 'rect', shape: { x: x, y: yh, width: w, height: Math.max(2, yl - yh), r: Math.min(curLook.radius, w / 2, Math.max(2, yl - yh) / 2) },
+                                 style: { fill: alpha(col, 0.28), stroke: col, lineWidth: 1.2 } });
+                   }
+                   if (curLook.tick) kids.push({ type: 'line', shape: { x1: x, y1: a[1], x2: x + w, y2: a[1] }, style: { stroke: col, lineWidth: 3, lineCap: 'round' } });
+                   return { type: 'group', children: kids };
+                 } });
+      pushTip(out, s, c, yi, name, rows);
+    }
+
+    // Ansicht "ticks": nur ein waagerechter Strich je Zeitabschnitt auf Höhe des Mittelwerts
+    function pushTicks(out, s, c, yi, name, rows) {
+      var ng = meta[s.key] && meta[s.key].neg, tw = curLook.lw || 4;
+      out.push({ id: 'tick_' + s.key, name: name, type: 'custom', yAxisIndex: yi, silent: true, z: 5, tooltip: { show: false },
+                 itemStyle: { color: c }, encode: { x: [4, 5], y: 1 }, data: rows,
+                 renderItem: function (params, api) {
+                   var m = api.value(1);
+                   if (bad(m)) return null;
+                   var a = api.coord([api.value(4), m]), b = api.coord([api.value(5), m]), gap = Math.min(3, (b[0] - a[0]) * 0.1);
+                   return { type: 'line', shape: { x1: a[0] + gap, y1: a[1], x2: b[0] - gap, y2: a[1] },
+                            style: { stroke: (ng && m < 0) ? ng : c, lineWidth: tw, lineCap: 'round' } };
+                 } });
+      pushTip(out, s, c, yi, name, rows);
+    }
+
+    // Ansicht "stripes": Wärmestreifen. Je Zeitabschnitt ein farbiger Streifen (kalt blau -> warm rot), jede Serie in einer eigenen Spur
+    function pushStripes(out, s, c, yi, name, rows, idx, cnt) {
+      var vals = rows.map(function (r) { return r[1]; }), lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+      var cols = rows.map(function (r) { return gradAt(HEAT, hi > lo ? (r[1] - lo) / (hi - lo) : 0.5); });
+      out.push({ id: 'strp_' + s.key, name: name, type: 'custom', yAxisIndex: yi, silent: true, z: 5, tooltip: { show: false },
+                 itemStyle: { color: c }, encode: { x: [4, 5], y: 1 }, data: rows,
+                 renderItem: function (params, api) {
+                   var m = api.value(1);
+                   if (bad(m)) return null;
+                   var a = api.coord([api.value(4), m]), b = api.coord([api.value(5), m]);
+                   var cs = params.coordSys, h = cs.height / cnt, y = cs.y + h * idx;
+                   return { type: 'rect', shape: { x: a[0], y: y + 1, width: Math.max(1, b[0] - a[0] + 0.5), height: Math.max(1, h - 2) },
+                            style: { fill: cols[params.dataIndex] } };
+                 } });
+      pushTip(out, s, c, yi, name, rows);
     }
 
     function render() {
+      if (hiddenNow(inst)) return;
       updateBar();
       updateHeader();
       var chart = inst.chart;
@@ -1154,8 +1735,8 @@
 
       var tc = textColorOf(panel), gridC = alpha(tc, 0.12);
       var per = data.period;
-      var lineMode = cfg.lineMode || 'step';
-      var gl = cfg.gridLines || 'y';
+      var lk = lookOf(per), vw = lk.view, lineMode = lk.lineMode, gl = lk.grid;
+      curLook = lk;
       var srs = (data.series || []).filter(function (s) { return meta[s.key] && !hidden[s.key] && !hidden[s.dev]; });
 
       // Y-Achsen nach Einheit: 1. links, weitere rechts nebeneinander (max. 4 sichtbar, danach eigene unsichtbare Skala)
@@ -1166,29 +1747,90 @@
         if (i < 0) { units.push(u); i = units.length - 1; }
         axisOf[s.key] = i;
         if (!axisCol[i]) axisCol[i] = meta[s.key].color;
-        if (isBarSeries(s, per)) barAxis[i] = true;
+        if (isBarSeries(s, per) || vw === 'lollipop' || vw === 'layers') barAxis[i] = true;
       });
       if (!units.length) units.push('');
       var multiAx = units.length > 2;          // ab 3 Achsen: Skalen in Serienfarbe, damit die Zuordnung klar ist
       var yAxis = units.map(function (u, i) {
-        var vis = i < MAX_AX, col = multiAx ? (axisCol[i] || tc) : tc;
+        var vis = i < MAX_AX && vw !== 'stripes', col = multiAx ? (axisCol[i] || tc) : tc;
         return {
           type: 'value', name: vis ? u : '', show: vis, position: i ? 'right' : 'left',
           offset: i > 1 ? (i - 1) * AX_GAP : 0, scale: !barAxis[i],
           nameTextStyle: { color: col, fontSize: 10, align: i ? 'right' : 'left' },
           axisLine: { show: multiAx && i > 0, lineStyle: { color: alpha(col, 0.5) } }, axisTick: { show: false },
           axisLabel: { color: col, fontSize: 10, formatter: function (v) { return fmtNum(v); } },
-          splitLine: { show: i === 0 && (gl === 'y' || gl === 'both'), lineStyle: { color: gridC, type: 'dashed' } }
+          splitLine: { show: vis && i === 0 && (gl === 'y' || gl === 'both'), lineStyle: { color: gridC, type: 'dashed' } }
         };
       });
 
-      var out = [], legendNames = [], mainIdx = [], hasData = false;
+      var out = [], legendNames = [], mainIdx = [], hasData = false, netMap = null, netYi = 0, netPos = {}, netNeg = {}, netTop = {};
+      var brIdx = {}, brCnt = {}, stIdx = {};      // barRange / box: Position der Serie innerhalb ihrer Y-Achse; stripes: Spur
+      if (vw === 'barRange' || vw === 'box') srs.forEach(function (s) { var a = axisOf[s.key]; brIdx[s.key] = brCnt[a] || 0; brCnt[a] = (brCnt[a] || 0) + 1; });
+      srs.forEach(function (s, i) { stIdx[s.key] = i; });
       var center = function (ts) { return ts + (slotEnd(ts, per) - ts) / 2; };
-      var lw = st.width || 2;
+      var lw = lk.lw || st.width || 2;
+      var rad = lk.radius;
       function deco(ser, c, top) {      // Stil auf Linie anwenden: Fläche + Leuchten
-        if (st.area && top) ser.areaStyle = { color: gradient(c, top) };
+        if (st.area && top) ser.areaStyle = { origin: 'start', color: gradient(c, top) };
         if (st.glow) { ser.lineStyle.shadowBlur = st.glow; ser.lineStyle.shadowColor = c; }
         return ser;
+      }
+      function lineBase(id, name, yi, data, c, step) {
+        var o = { id: id, name: name, type: 'line', yAxisIndex: yi, data: data, connectNulls: false,
+                  step: step || false, smooth: (!step && lineMode === 'smooth') ? 0.25 : false, smoothMonotone: 'x',
+                  showSymbol: lk.points > 0, symbolSize: lk.points > 0 ? lk.points : 5,
+                  lineStyle: { width: lw, color: c, type: lk.dash }, itemStyle: { color: c }, z: 5 };
+        if (lk.shadow) { o.lineStyle.shadowBlur = 10; o.lineStyle.shadowColor = alpha(c, 0.55); o.lineStyle.shadowOffsetY = 6; }
+        return o;
+      }
+      function fillOf(ser, c, dflt) {   // Ansicht area: kräftige Fläche, sonst nur wenn die Vorlage eine Füllung verlangt
+        var op = lk.fill > 0 ? lk.fill : (vw === 'area' ? dflt : 0);
+        if (op > 0) ser.areaStyle = lk.fillFrom === 'end' ? { origin: 'end', color: alpha(c, op * 0.45) } : { origin: 'start', color: gradient(c, op) };
+        return ser;
+      }
+      function addLine(ser) {           // Linie ablegen, bei halo mit breitem, blassem Schein darunter
+        out.push(ser);
+        if (lk.halo) out.push({ id: 'halo_' + ser.id, name: ser.name, type: 'line', yAxisIndex: ser.yAxisIndex, data: ser.data, step: ser.step,
+                                smooth: ser.smooth, smoothMonotone: 'x', showSymbol: false, silent: true, tooltip: { show: false }, z: 3,
+                                connectNulls: false, lineStyle: { width: lw * 5, color: ser.lineStyle.color, opacity: 0.14 }, itemStyle: { color: ser.lineStyle.color } });
+      }
+      // gestapelte Balken: nur das äußerste Segment je Vorzeichen bekommt die Rundung (positiv oben, negativ unten)
+      var stkTop = {};
+      function stackKey(yi, x, v) { return yi + '|' + x + '|' + (v < 0 ? 'n' : 'p'); }
+      var hasBal = per !== 'raw' && (data.series || []).some(function (s) { return isBalance(s) && meta[s.key] && !hidden[s.key] && !hidden[s.dev]; });
+      var stackedMode = vw === 'stacked' || hasBal;
+      if (stackedMode && lk.radius > 0) {
+        var sMax = data.live ? Date.now() : data.end, sMin = data.live ? sMax - (data.end - data.start) : data.start;
+        srs.forEach(function (s) {
+          if (!isBarSeries(s, per)) return;
+          if (per !== 'raw' && isBalance(s)) {
+            s.data.forEach(function (d) {
+              if (d[1] === null || d[1] === undefined) return;
+              [d[2], d[3]].forEach(function (v) { if (v) stkTop[stackKey(axisOf[s.key], center(d[0]), v)] = s.key; });
+            });
+            return;
+          }
+          var pr = per === 'raw' ? rowsOf(s, per, sMin, sMax).filter(notNull).map(function (r) { return [r[0], r[1]]; })
+                                 : s.data.map(function (d) { return [center(d[0]), d[1]]; });
+          pr.forEach(function (q) { if (q[1] !== null && q[1] !== undefined && q[1] !== 0) stkTop[stackKey(axisOf[s.key], q[0], q[1])] = s.key; });
+        });
+      }
+      function stackRound(s, yi, data) {
+        return data.map(function (d) {
+          var x = d.value[0], v = d.value[1];
+          if (v === null || v === undefined || v === 0 || stkTop[stackKey(yi, x, v)] !== s.key) return d;
+          var o = {}; for (var k in d) o[k] = d[k];
+          o.itemStyle = { borderRadius: v < 0 ? [0, 0, rad, rad] : [rad, rad, 0, 0] };
+          return o;
+        });
+      }
+      function barOf(s, c, yi, name, data, extra) {
+        var o = Object.assign({ id: 'ser_' + s.key, name: name, type: 'bar', yAxisIndex: yi, data: data, barMaxWidth: lk.barW, barGap: '15%',
+                                showBackground: lk.track > 0, backgroundStyle: { color: alpha(tc, 0.09), borderRadius: rad } }, extra);
+        if (o.itemStyle && Array.isArray(o.itemStyle.borderRadius)) o.data = flipNegRadius(o.data, o.itemStyle.borderRadius, extra && extra.negColor);
+        delete o.negColor;
+        if (stackedMode && lk.radius > 0) o.data = stackRound(s, yi, o.data);
+        return o;
       }
 
       srs.forEach(function (s) {
@@ -1198,41 +1840,130 @@
         mainIdx.push(out.length);
 
         if (per === 'raw') {
-          var ser = {
-            id: 'ser_' + s.key, name: name, type: 'line', yAxisIndex: yi, data: s.data,
-            showSymbol: false, symbolSize: 5, sampling: 'lttb', connectNulls: false,
-            step: lineMode === 'step' ? 'end' : false, smooth: lineMode === 'smooth' ? 0.25 : false, smoothMonotone: 'x',
-            lineStyle: { width: lw, color: c }, itemStyle: { color: c }, z: 5
-          };
-          out.push(deco(ser, c, st.area ? st.area[0] * 0.7 : 0));
+          var wMax = data.live ? Date.now() : data.end, wMin = data.live ? wMax - (data.end - data.start) : data.start;
+          var rows = function () { return rowsOf(s, per, wMin, wMax); };
+          if (vw === 'barRange') { pushBarRange(out, s, c, yi, name, rows().filter(notNull), brIdx[s.key], brCnt[yi]); return; }
+          if (vw === 'box')      { pushBox(out, s, c, yi, name, rows().filter(notNull), brIdx[s.key], brCnt[yi]); return; }
+          if (vw === 'lollipop') { pushLolli(out, s, c, yi, name, rows().filter(notNull)); return; }
+          if (vw === 'ticks')    { pushTicks(out, s, c, yi, name, rows().filter(notNull)); return; }
+          if (vw === 'stripes')  { pushStripes(out, s, c, yi, name, rows().filter(notNull), stIdx[s.key], srs.length); return; }
+          if (vw === 'layers') {
+            var lsr = lineBase('ser_' + s.key, name, yi, pointsOf(rows()), c, false);
+            lsr.stack = 'stk_' + yi; lsr.stackStrategy = 'all'; lsr.showSymbol = false;
+            lsr.areaStyle = { color: gradient(c, lk.fill > 0 ? lk.fill : 0.7) };
+            out.push(lsr);
+            return;
+          }
+          if (isBarSeries(s, per)) {      // Balken: Rohwerte auf Zeitraster
+            var rb = rows().filter(notNull).map(function (r) { return { value: [r[0], r[1]], ts: r[0], min: r[2], max: r[3] }; });
+            out.push(barOf(s, c, yi, name, rb, { stack: vw === 'stacked' ? 'stk_' + yi : undefined,
+                                                 itemStyle: { color: c, borderRadius: vw === 'stacked' ? 0 : [rad, rad, 0, 0] }, z: 5 }));
+            return;
+          }
+          if (vw === 'range' || vw === 'rangeLine') {
+            var rr = rows().filter(notNull);
+            pushRange(out, s, c, yi, name, rr);
+            if (vw === 'rangeLine') pushMeanLine(out, s, c, yi, name, rr, lineMode, lw, lineMode === 'step');
+            return;
+          }
+          if (vw === 'band') {
+            var rbd = rows();
+            out.push(deco(lineBase('ser_' + s.key, name, yi, pointsOf(rbd), c, lineMode === 'step' ? 'middle' : false), c, 0));
+            pushBand(out, s, c, yi, name, rbd, lk.bandOp || 0.24);
+            return;
+          }
+          var ser = lineBase('ser_' + s.key, name, yi, s.data, c, lineMode === 'step' ? 'end' : false);
+          ser.sampling = 'lttb';
+          deco(ser, c, (vw === 'auto' && st.area) ? st.area[0] * 0.7 : 0);
+          fillOf(ser, c, 0.5);
+          addLine(ser);
           return;
         }
 
-        var pts = s.data.map(function (d) { return { value: [center(d[0]), d[1]], ts: d[0], min: d[2], max: d[3] }; });
-        if (isBarSeries(s, per)) {
-          var stacked = chartType === 'stacked';
-          out.push({ id: 'ser_' + s.key, name: name, type: 'bar', yAxisIndex: yi, data: pts, barMaxWidth: 28, barGap: '15%',
-                     stack: stacked ? 'stk_' + yi : undefined,
-                     itemStyle: { color: st.area ? new window.echarts.graphic.LinearGradient(0, 0, 0, 1,
-                                    [{ offset: 0, color: c }, { offset: 1, color: alpha(c, 0.55) }]) : c,
-                                  borderRadius: stacked ? 0 : [3, 3, 0, 0],
-                                  shadowBlur: st.glow || 0, shadowColor: st.glow ? c : 'transparent' }, z: 5 });
+        if (isBalance(s)) {      // positive und negative Energie gestapelt (Einheit kommt vom Server, z.B. Wh)
+          var bp = [], bn = [];
+          s.data.forEach(function (d) {
+            if (d[1] === null || d[1] === undefined) return;
+            var x = center(d[0]), bal = { pos: d[2], neg: d[3], net: d[1], unit: s.unit };
+            bp.push({ value: [x, d[2]], ts: d[0], bal: bal });
+            bn.push({ value: [x, d[3]], ts: d[0], bal: bal });
+          });
+          var tp = 0, tn = 0;       // Gesamt über den angezeigten Zeitraum (Jahr bei Monaten, Monat bei Tagen, Tag bei Stunden)
+          bp.forEach(function (d) { tp += d.bal.pos || 0; tn += d.bal.neg || 0; });
+          bp.forEach(function (d) { d.bal.totPos = tp; d.bal.totNeg = tn; });
+          out.push(barOf(s, c, yi, name, bp, { stack: 'stk_' + yi, itemStyle: { color: c, borderRadius: 0 }, z: 5 }));
+          var nbc = m.neg || '#43a047';
+          var nbs = barOf(s, nbc, yi, name, bn, { stack: 'stk_' + yi, itemStyle: { color: nbc, borderRadius: 0 }, z: 5 });
+          nbs.id = 'bneg_' + s.key; nbs.tooltip = { show: false };
+          out.push(nbs);
           return;
         }
-        var hasBand = s.agg === 'mean' && cfg.showBand;
-        out.push(deco({ id: 'ser_' + s.key, name: name, type: 'line', yAxisIndex: yi, data: pts, connectNulls: false,
-                   smooth: lineMode === 'smooth' ? 0.25 : false, smoothMonotone: 'x',
-                   showSymbol: pts.length <= 62, symbolSize: 5, lineStyle: { width: lw, color: c }, itemStyle: { color: c }, z: 5 },
-                   c, hasBand ? 0 : (st.area ? st.area[1] : 0)));
-        if (s.agg === 'mean' && cfg.showBand) {   // Min/Max-Band um den Mittelwert
-          out.push({ id: 'band_lo_' + s.key, name: name, type: 'line', yAxisIndex: yi, stack: 'band_' + s.key,
-                     data: s.data.map(function (d) { return [center(d[0]), d[2] === undefined ? null : d[2]]; }),
-                     lineStyle: { opacity: 0 }, symbol: 'none', silent: true, z: 1 });
-          out.push({ id: 'band_hi_' + s.key, name: name, type: 'line', yAxisIndex: yi, stack: 'band_' + s.key,
-                     data: s.data.map(function (d) { return [center(d[0]), (d[2] === null || d[3] === null || d[2] === undefined) ? null : d[3] - d[2]]; }),
-                     lineStyle: { opacity: 0 }, symbol: 'none', silent: true, areaStyle: { color: alpha(c, 0.14) }, z: 1 });
+        var pts = s.data.map(function (d) { return { value: [center(d[0]), d[1]], ts: d[0], min: d[2], max: d[3] }; });
+        if (vw === 'barRange') { pushBarRange(out, s, c, yi, name, rowsOf(s, per).filter(notNull), brIdx[s.key], brCnt[yi]); return; }
+        if (vw === 'box')      { pushBox(out, s, c, yi, name, rowsOf(s, per).filter(notNull), brIdx[s.key], brCnt[yi]); return; }
+        if (vw === 'lollipop') { pushLolli(out, s, c, yi, name, rowsOf(s, per).filter(notNull)); return; }
+        if (vw === 'ticks')    { pushTicks(out, s, c, yi, name, rowsOf(s, per).filter(notNull)); return; }
+        if (vw === 'stripes')  { pushStripes(out, s, c, yi, name, rowsOf(s, per).filter(notNull), stIdx[s.key], srs.length); return; }
+        if (vw === 'layers') {
+          var lsp = lineBase('ser_' + s.key, name, yi, pts, c, false);
+          lsp.stack = 'stk_' + yi; lsp.stackStrategy = 'all'; lsp.showSymbol = false;
+          lsp.areaStyle = { color: gradient(c, lk.fill > 0 ? lk.fill : 0.7) };
+          out.push(lsp);
+          return;
         }
+        if (isBarSeries(s, per)) {
+          var stacked = vw === 'stacked';
+          out.push(barOf(s, c, yi, name, pts, { stack: stacked ? 'stk_' + yi : undefined,
+                     negColor: st.area ? new window.echarts.graphic.LinearGradient(0, 0, 0, 1,
+                                    [{ offset: 0, color: alpha(c, 0.55) }, { offset: 1, color: c }]) : null,
+                     itemStyle: { color: st.area ? new window.echarts.graphic.LinearGradient(0, 0, 0, 1,
+                                    [{ offset: 0, color: c }, { offset: 1, color: alpha(c, 0.55) }]) : c,
+                                  borderRadius: stacked ? 0 : [rad, rad, 0, 0],
+                                  shadowBlur: st.glow || 0, shadowColor: st.glow ? c : 'transparent' }, z: 5 }));
+          return;
+        }
+        if ((vw === 'range' || vw === 'rangeLine') && s.agg === 'mean') {
+          var rp = rowsOf(s, per).filter(notNull);
+          pushRange(out, s, c, yi, name, rp);
+          if (vw === 'rangeLine') pushMeanLine(out, s, c, yi, name, rp, lineMode, lw, lineMode === 'step');
+          return;
+        }
+        var hasBand = s.agg === 'mean' && (vw === 'auto' || vw === 'band');
+        var lineSer = deco(lineBase('ser_' + s.key, name, yi, pts, c, lineMode === 'step' ? 'middle' : false),
+                           c, (vw === 'auto' && !hasBand && st.area) ? st.area[1] : 0);
+        lineSer.showSymbol = lk.points > 0 ? true : (lk.points < 0 ? false : pts.length <= 62);
+        fillOf(lineSer, c, 0.5);
+        addLine(lineSer);
+        if (hasBand) pushBand(out, s, c, yi, name, rowsOf(s, per), lk.bandOp || (vw === 'band' ? 0.24 : 0.14));
       });
+
+      if ((vw === 'stacked' || hasBal) && lk.netLine) {       // Saldo-Linie: Summe aller gestapelten Balken je Zeitabschnitt
+        var nsum = {}, nyi = null, nkey = null, ncnt = 0;
+        out.forEach(function (o) {
+          var id = String(o.id);
+          if (o.type !== 'bar' || !(id.indexOf('ser_') === 0 || id.indexOf('bneg_') === 0)) return;
+          if (nyi === null) { nyi = o.yAxisIndex; nkey = id.slice(id.indexOf('_') + 1); }
+          if (o.yAxisIndex !== nyi) return;
+          ncnt++;
+          (o.data || []).forEach(function (d) {
+            var x = d.value ? d.value[0] : d[0], v = d.value ? d.value[1] : d[1];
+            if (v === null || v === undefined) return;
+            nsum[x] = (nsum[x] || 0) + v;
+            var t = netTop[x] = netTop[x] || { p: null, n: null };
+            if (v > 0) { netPos[x] = (netPos[x] || 0) + v; if (!t.p || v > t.p.v) t.p = { v: v, name: o.name }; }
+            if (v < 0) { netNeg[x] = (netNeg[x] || 0) + v; if (!t.n || v < t.n.v) t.n = { v: v, name: o.name }; }
+          });
+        });
+        var nd = Object.keys(nsum).map(function (k) { return [Number(k), nsum[k]]; }).sort(function (a, b) { return a[0] - b[0]; });
+        if (nd.length) {
+          if (ncnt > 1) netMap = nsum;     // Summen-Text im Tooltip nur bei mindestens zwei Balkenserien auf derselben Achse
+          netYi = srs.filter(function (x) { return x.key === nkey; })[0] || {};
+          out.push({ id: 'net_all', name: 'Saldo', type: 'line', yAxisIndex: nyi, data: nd, showSymbol: nd.length <= 40, symbolSize: 5, silent: true,
+                     tooltip: { show: false }, z: 8, smooth: lineMode === 'smooth' ? 0.25 : false, smoothMonotone: 'x',
+                     lineStyle: { width: Math.max(2, lw), color: '#1e88e5' }, itemStyle: { color: '#1e88e5' } });
+          legendNames.push('Saldo');
+        }
+      }
 
       var xMin = data.start, xMax = data.end;
       if (data.live) { xMax = Date.now(); xMin = xMax - (data.end - data.start); }   // gleitendes Fenster
@@ -1274,34 +2005,84 @@
         var h = '<div style="opacity:.75;margin-bottom:4px">' + esc(fmtSlot(ts, per)) + '</div>';
         ps.forEach(function (p) {
           var k = String(p.seriesId).slice(4), m = meta[k];
+          if (p.data && p.data.bal) {       // Bilanz: Anteil positiv/negativ, Saldo und was überwiegt
+            var bl = p.data.bal, bs = function (x) { return (x > 0 ? '+' : '') + withUnit(x, bl.unit); };
+            h += '<div>' + p.marker + esc(names[k]) + '</div>';
+            h += '<div style="padding-left:14px">' + esc(lblP) + ': <b>' + esc(bs(bl.pos)) + '</b></div>';
+            h += '<div style="padding-left:14px">' + esc(lblN) + ': <b>' + esc(bs(bl.neg)) + '</b></div>';
+            h += '<div style="padding-left:14px;margin-top:2px;border-top:1px solid rgba(127,127,127,.35)">Saldo: <b>' + esc(bs(bl.net)) + '</b>'
+               + (bl.net > 0 ? ' <span style="opacity:.75">&rarr; mehr ' + esc(lblP) + '</span>' : bl.net < 0 ? ' <span style="opacity:.75">&rarr; mehr ' + esc(lblN) + '</span>' : '') + '</div>';
+            var tl = { hour: 'Tag', day: 'Monat', month: 'Jahr', year: 'alle Jahre' }[per] || 'Zeitraum';
+            h += '<div style="padding-left:14px;margin-top:4px;opacity:.85">Gesamt ' + esc(tl) + ': ' + esc(lblP) + ' <b>' + esc(bs(bl.totPos)) + '</b> · ' + esc(lblN) + ' <b>' + esc(bs(bl.totNeg))
+               + '</b> · Saldo <b>' + esc(bs(bl.totPos + bl.totNeg)) + '</b></div>';
+            return;
+          }
           var v = p.data && p.data.value ? p.data.value[1] : (Array.isArray(p.value) ? p.value[1] : p.value);
           var extra = '';
-          if (per !== 'raw' && m.agg === 'mean' && p.data && p.data.min !== null && p.data.min !== undefined) {
-            extra = ' <span style="opacity:.65">(' + esc(fmtNum(p.data.min)) + ' – ' + esc(fmtNum(p.data.max)) + ')</span>';
+          if ((per === 'raw' || m.agg === 'mean') && p.data && p.data.min !== null && p.data.min !== undefined && p.data.max !== null && p.data.max !== undefined) {
+            extra = ' <span style="opacity:.65">(' + 'min ' + esc(fmtNum(p.data.min)) + ' · max ' + esc(fmtNum(p.data.max)) + ')</span>';
           }
-          var pre = per === 'raw' ? '' : ({ mean: 'Ø ', min: 'min ', max: 'max ', delta: 'Δ ', sum: 'Σ ' }[m.agg] || '');
+          var pre = per === 'raw' ? '' : ({ mean: 'Mittelwert ', min: 'Minimum ', max: 'Maximum ', delta: 'Verbrauch ', sum: 'Summe ' }[m.agg] || '');
           h += '<div>' + p.marker + esc(names[k]) + ': <b>' + pre + esc(withUnit(v, m.unit)) + '</b>' + extra + '</div>';
         });
+        if (netMap && !hasBal && d0 && d0.value && netMap[d0.value[0]] !== undefined) {
+          var nx = d0.value[0], nv = netMap[nx], tp = netTop[nx] || {};
+          var sg = function (v) { return (v > 0 ? '+' : '') + withUnit(v, netYi.unit); };
+          h += '<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(127,127,127,.35)">';
+          h += '<div style="opacity:.8">Summe ' + esc(lblP) + ': <b>' + esc(sg(netPos[nx] || 0)) + '</b></div>';
+          h += '<div style="opacity:.8">Summe ' + esc(lblN) + ': <b>' + esc(sg(netNeg[nx] || 0)) + '</b></div>';
+          h += '<div><span style="display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background:#1e88e5"></span>Saldo: <b>' + esc(sg(nv)) + '</b>';
+          var who = nv > 0 ? (tp.p && tp.p.name) : (nv < 0 ? (tp.n && tp.n.name) : '');
+          if (who) h += ' <span style="opacity:.75">&rarr; mehr ' + esc(who) + '</span>';
+          h += '</div></div>';
+        }
         return h;
       };
       var vms = [], zeros = [];
       srs.forEach(function (s, j) {
         var m = meta[s.key];
-        if (m.neg) {
-          vms.push({ show: false, type: 'piecewise', dimension: 1, seriesIndex: mainIdx[j],
-                     pieces: pnPieces(m.color, m.neg) });
-          var o = out[mainIdx[j]];
+        var ng = m.neg;
+        if (ng) {
+          var o = out[mainIdx[j]], pcs = pnPieces(m.color, ng);
+          if (lk.colorBy === 'value' && o && String(o.id).indexOf('ser_') === 0 && (o.type === 'line' || o.type === 'bar')) {
+            // Farbe nach Wert + eigene Farbe für negative Werte: negativ = Negativfarbe, positiv = Skala von 0 bis zum Maximum in Stufen
+            var hi2 = -Infinity, N = 10;
+            (s.data || []).forEach(function (d) { if (d[1] !== null && d[1] !== undefined && d[1] > hi2) hi2 = d[1]; });
+            if (hi2 > 0) {
+              var rmp = srs.length > 1 ? [mixHex(m.color, '#ffffff', 0.6), m.color, mixHex(m.color, '#000000', 0.4)] : HEAT;
+              pcs = [{ min: -PN_BIG, max: 0, maxOpen: true, color: ng }];
+              for (var q = 0; q < N; q++) {
+                var pc = { min: hi2 * q / N, color: gradAt(rmp, (q + 0.5) / N) };
+                if (q < N - 1) { pc.max = hi2 * (q + 1) / N; pc.maxOpen = true; } else pc.max = PN_BIG;
+                pcs.push(pc);
+              }
+            }
+          }
+          vms.push({ show: false, type: 'piecewise', dimension: 1, seriesIndex: mainIdx[j], pieces: pcs });
           zeros.push(zeroSeries(s.key, o.yAxisIndex, xMin, xMax, tc));
           if (o.lineStyle) delete o.lineStyle.color;
           if (o.itemStyle) delete o.itemStyle.color;
           if (o.areaStyle) o.areaStyle = { opacity: 0.2 };
+        } else if (lk.colorBy === 'value') {        // Linie/Balken färben sich nach dem Wert (Skala je Serie)
+          var o2 = out[mainIdx[j]];
+          if (o2 && String(o2.id).indexOf('ser_') === 0 && (o2.type === 'line' || o2.type === 'bar')) {
+            var lo = Infinity, hi = -Infinity;
+            (s.data || []).forEach(function (d) { var v = d[1]; if (v !== null && v !== undefined) { if (v < lo) lo = v; if (v > hi) hi = v; } });
+            if (isFinite(lo) && hi > lo) {
+              // eine Serie: kalt -> warm; mehrere Serien: hell -> dunkel in der Serienfarbe (sonst nicht mehr zu unterscheiden)
+              var ramp = srs.length > 1 ? [mixHex(m.color, '#ffffff', 0.6), m.color, mixHex(m.color, '#000000', 0.4)] : HEAT;
+              vms.push({ show: false, type: 'continuous', dimension: 1, seriesIndex: mainIdx[j], min: lo, max: hi, inRange: { color: ramp } });
+              if (o2.lineStyle) delete o2.lineStyle.color;
+              if (o2.itemStyle) delete o2.itemStyle.color;
+              if (o2.areaStyle) o2.areaStyle = { opacity: 0.22 };
+            }
+          }
         }
       });
-      if (!vms.length) { var vm = posNegVisualMap(cfg.posNeg, mainIdx); if (vm) vms.push(vm); }
       opt.visualMap = vms;
       zeros.forEach(function (z) { out.push(z); });
 
-      if (freshLoad) zoomed = false;          // neuer Zeitraum: Zoom ist weg
+      if (freshLoad) { zoomed = false; dbg('render neu (notMerge)'); }          // neuer Zeitraum: Zoom ist weg
       chart.setOption(opt, { notMerge: freshLoad, replaceMerge: ['visualMap', 'series'] });
       if (freshLoad && zoomOn) zoomCursor();
       freshLoad = false;
@@ -1321,11 +2102,20 @@
         s.data.push([ts, v]);
         s.data.push([Math.max(Date.now(), ts), v]);
         s.ext = 1;
+        pruneRaw(s);
         renderSoon();
       } else {
         updateHeader();
         if (!refetchTimer) refetchTimer = setTimeout(function () { refetchTimer = null; load(true); }, 60000);
       }
+    }
+
+    // gleitendes Fenster: Punkte links außerhalb verwerfen (einer bleibt als Startwert), sonst wächst das Array den ganzen Tag
+    function pruneRaw(s) {
+      if (!data || !data.live || s.data.length < 3) return;
+      var wMin = Date.now() - (data.end - data.start), i = 0;
+      while (i + 1 < s.data.length && s.data[i + 1][0] <= wMin) i++;
+      if (i > 0) { s.data.splice(0, i); s.data[0] = [wMin, s.data[0][1]]; }
     }
 
     registerInforms(box, dev, visible.map(function (s) { return s.key; }), onTick);
@@ -1341,19 +2131,247 @@
         if (zoomOn) { zoomOn = false; zoomCursor(); }
         updateZoomBtns();
       });
+      inst.refresh = render;
       track(inst);
       load();
     });
 
     var iv = setInterval(function () {       // "jetzt"-Kante / 24h-Fenster nachziehen
-      if (!attached(box)) { clearInterval(iv); if (inst.chart) inst.chart.dispose(); inst.chart = null; return; }
+      if (!attached(box)) { clearInterval(iv); clearTimeout(refetchTimer); clearTimeout(partialTimer); dispose(inst); return; }
       if (data && data.period === 'raw' && isCurrent()) {
         (data.series || []).forEach(function (s) {
           if (s.ext && s.data.length) s.data[s.data.length - 1][0] = Date.now();
+          pruneRaw(s);
         });
         render();
       }
     }, 60000);
+    return parts;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Debug (ecDebug on): Layout-/Scroll-Protokoll zum Kopieren           */
+  /*   Modul-Teile (box, bar, header …) und Elemente außen herum (Skin)  */
+  /*   werden getrennt protokolliert -> wer verursacht einen Sprung?     */
+  /* ------------------------------------------------------------------ */
+  // Scroll-Aufrufe von Skripten (Skin, FHEMWEB, jQuery) mit Aufrufer protokollieren. Einmal je Seite, an alle Debug-Leisten.
+  var DBG = [];
+  function dbgAll(t) { DBG.forEach(function (f) { try { f(t); } catch (e) { /* ignore */ } }); }
+  function callerOf() {
+    return (new Error().stack || '').split('\n').slice(3, 7).map(function (x) {
+      return x.trim().replace(/^at /, '').replace(/https?:\/\/[^\/]+/g, '').replace(/\?[^:)\s]*/g, '');
+    }).filter(Boolean).join(' < ') || '?';
+  }
+  function hookScrollApis() {
+    if (window.__ecScrollHook) return;
+    window.__ecScrollHook = true;
+    function nm(el) {
+      if (!el || el === window) return 'window';
+      if (el === document.documentElement) return 'html';
+      if (el === document.body) return 'body';
+      return (el.tagName || '?').toLowerCase() + (el.id ? '#' + el.id : '') + (el.getAttribute && el.getAttribute('informId') ? '[' + el.getAttribute('informId') + ']' : '');
+    }
+    function wrap(obj, fn, label) {
+      var orig = obj && obj[fn];
+      if (typeof orig !== 'function') return;
+      obj[fn] = function () {
+        var a = Array.prototype.slice.call(arguments).map(function (x) { return typeof x === 'object' ? JSON.stringify(x) : String(x); }).join(',');
+        dbgAll('API ' + label + ' ' + nm(this) + '(' + a.slice(0, 60) + ') von ' + callerOf());
+        return orig.apply(this, arguments);
+      };
+    }
+    wrap(window, 'scrollTo', 'scrollTo'); wrap(window, 'scroll', 'scroll'); wrap(window, 'scrollBy', 'scrollBy');
+    wrap(Element.prototype, 'scrollIntoView', 'scrollIntoView');
+    wrap(Element.prototype, 'scrollTo', 'el.scrollTo'); wrap(Element.prototype, 'scrollBy', 'el.scrollBy');
+    wrap(HTMLElement.prototype, 'focus', 'focus');
+    try {
+      var d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      if (d && d.set) Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, enumerable: d.enumerable, get: d.get,
+        set: function (v) {
+          if (this === document.documentElement || this === document.body) dbgAll('API scrollTop= ' + nm(this) + ' ' + v + ' von ' + callerOf());
+          d.set.call(this, v);
+        } });
+    } catch (e) { /* ignore */ }
+  }
+
+  function buildDebug(box, cfg, parts) {
+    var t0 = Date.now(), lines = [], MAX = 600;
+    var row = mk('div', 'font:11px monospace;margin-top:4px;padding:3px 6px;border-radius:6px;background:rgba(127,127,127,.12);'
+      + 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;');
+    var info = mk('span', 'opacity:.8;', '');
+    var bCopy = mk('button', 'font:inherit;', 'Kopieren'); bCopy.type = 'button';
+    var bMark = mk('button', 'font:inherit;', 'Sprung!'); bMark.type = 'button';
+    var bShow = mk('button', 'font:inherit;', 'Log'); bShow.type = 'button';
+    var bClr  = mk('button', 'font:inherit;', 'Leeren'); bClr.type = 'button';
+    // A/B-Tests: verschwindet der Sprung damit, ist die Ursache eingegrenzt
+    var bAnc  = mk('button', 'font:inherit;', 'Anker: an'); bAnc.type = 'button';
+    var bPad  = mk('button', 'font:inherit;', 'Puffer: aus'); bPad.type = 'button';
+    bAnc.title = 'Scroll-Anchoring des Browsers abschalten (overflow-anchor:none)';
+    bPad.title = '300 px Leerraum unter der Seite: Seite kann beim Neuaufbau eines Elements nicht kürzer werden';
+    bMark.title = 'Drücken, sobald ein Sprung zu sehen war: setzt eine Markierung mit dem aktuellen Stand';
+    // Log eingeklappt: die Leiste hat feste Höhe und verändert die Seite nicht beim Protokollieren
+    var ta = mk('textarea', 'display:none;width:100%;box-sizing:border-box;height:180px;font:10px monospace;');
+    ta.readOnly = true;
+    [info, bCopy, bMark, bShow, bClr, bAnc, bPad].forEach(function (e) { row.appendChild(e); });
+    box.appendChild(row); box.appendChild(ta);
+
+    function r(n) { return Math.round(n * 10) / 10; }
+    function h(el) { return el ? r(el.getBoundingClientRect().height) : '-'; }
+    function snap() {
+      var de = document.documentElement, vv = window.visualViewport, b = box.getBoundingClientRect();
+      var maxY = de.scrollHeight - window.innerHeight;
+      var s = 'y=' + r(window.scrollY) + '/' + r(maxY) + ' docH=' + de.scrollHeight + ' winH=' + window.innerHeight
+            + (vv ? ' vvH=' + r(vv.height) + ' vvTop=' + r(vv.offsetTop) : '')
+            + ' boxTop=' + r(b.top + window.scrollY) + ' boxH=' + r(b.height)
+            + ' unterBox=' + r(de.scrollHeight - (b.bottom + window.scrollY));
+      Object.keys(parts).forEach(function (k) { if (parts[k] && parts[k].nodeType === 1) s += ' ' + k + '=' + h(parts[k]); });
+      return s;
+    }
+    function log(t) {
+      lines.push('+' + ((Date.now() - t0) / 1000).toFixed(3) + 's ' + t);
+      if (lines.length > MAX) lines.splice(0, lines.length - MAX);
+      info.textContent = 'EC ' + VERSION + ' | ' + lines.length + ' Zeilen';
+      if (ta.style.display !== 'none') { ta.value = lines.join('\n'); ta.scrollTop = ta.scrollHeight; }
+    }
+    parts.log = function (t) { log('[modul] ' + t + ' | ' + snap()); };
+    DBG.push(function (t) { if (attached(box)) log(t + ' | ' + snap()); });
+    hookScrollApis();
+
+    // Finger auf dem Display? Scrollt die Seite ohne Finger, war es ein Skript oder der Browser
+    var touching = false, lastTouch = 0;
+    document.addEventListener('touchstart', function () { touching = true; lastTouch = Date.now(); }, { capture: true, passive: true });
+    document.addEventListener('touchend', function () { touching = false; lastTouch = Date.now(); }, { capture: true, passive: true });
+    function finger() { return touching ? ' [Finger]' : (Date.now() - lastTouch < 400 ? ' [Finger los]' : ' [OHNE Finger ' + ((Date.now() - lastTouch) / 1000).toFixed(1) + 's nach Tipp]'); }
+
+    function nameOf(el) {
+      if (el === document.documentElement) return 'html';
+      if (el === document.body) return 'body';
+      var inf = el.getAttribute && el.getAttribute('informId');
+      return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (inf ? '[' + inf + ']' : '')
+           + (el.className && typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
+    }
+
+    // Kopf: Umgebung und Skin
+    var css = Array.prototype.map.call(document.querySelectorAll('link[rel=stylesheet]'), function (l) { return (l.getAttribute('href') || '').split('/').pop(); });
+    log('Start | ' + navigator.userAgent);
+    log('dpr=' + (window.devicePixelRatio || 1) + ' display=' + cfg.display + ' mode=' + cfg.mode + ' detail=' + cfg.isDetail
+        + ' css=' + css.join(',') + ' scrollRestoration=' + (history.scrollRestoration || '-')
+        + ' overflowAnchor(body)=' + (getComputedStyle(document.body).overflowAnchor || '-'));
+    var js = Array.prototype.map.call(document.querySelectorAll('script[src]'), function (x) { return (x.getAttribute('src') || '').split('/').pop().replace(/\?.*$/, ''); });
+    log('js=' + js.join(','));
+    // Wer hört auf Klicks der ganzen Seite? (nur jQuery-Handler sind auslesbar)
+    try {
+      var jq = window.jQuery, ev = jq && jq._data && jq._data(document, 'events');
+      if (ev) log('jQuery-Handler auf document: ' + Object.keys(ev).map(function (k) { return k + '×' + ev[k].length; }).join(', '));
+    } catch (e) { /* ignore */ }
+    log('Stand | ' + snap());
+
+    // Größenänderungen: Modul-Teile und alle Vorfahren bis html (Vorfahre wächst, Modul nicht -> Ursache außerhalb)
+    var watched = [], last = new WeakMap();
+    Object.keys(parts).forEach(function (k) { if (parts[k] && parts[k].nodeType === 1) watched.push([parts[k], 'modul:' + k]); });
+    watched.push([box, 'modul:box']);
+    for (var n = box.parentElement; n; n = n.parentElement) watched.push([n, 'aussen:' + nameOf(n)]);
+    if (window.ResizeObserver) {
+      var ro = new window.ResizeObserver(function (ents) {
+        var ch = [];
+        ents.forEach(function (e) {
+          var el = e.target, nh = r(el.getBoundingClientRect().height), oh = last.get(el);
+          last.set(el, nh);
+          if (oh !== undefined && oh !== nh) {
+            var lab = watched.filter(function (w) { return w[0] === el; })[0];
+            ch.push((lab ? lab[1] : nameOf(el)) + ' ' + oh + '→' + nh);
+          }
+        });
+        if (ch.length) log('GROESSE ' + ch.join(', ') + ' | ' + snap());
+      });
+      watched.forEach(function (w) { last.set(w[0], r(w[0].getBoundingClientRect().height)); ro.observe(w[0]); });
+    }
+
+    // Seiteninhalt außerhalb des Widgets verändert (FHEMWEB-Longpoll, Skin-Skripte)
+    // je Schub: welche Elemente, wie oft, Knoten entfernt/eingefügt (FHEMWEB-informId wird mitgenannt)
+    var muT = null, muN = 0, muMap = {}, muY = window.scrollY;
+    function holderOf(n) {           // nächstes Element mit informId oder id, sonst das Element selbst
+      for (var e = n.nodeType === 1 ? n : n.parentElement, i = 0; e && i < 6; e = e.parentElement, i++) {
+        if (e.getAttribute && (e.getAttribute('informId') || e.id)) return e;
+      }
+      return n.nodeType === 1 ? n : n.parentElement;
+    }
+    if (window.MutationObserver) new MutationObserver(function (ms) {
+      ms.forEach(function (m) {
+        if (box.contains(m.target)) return;
+        muN++;
+        var el = holderOf(m.target), k = el ? nameOf(el) : '?';
+        var o = muMap[k] = muMap[k] || { n: 0, add: 0, rem: 0, attr: 0 };
+        o.n++; o.add += m.addedNodes ? m.addedNodes.length : 0; o.rem += m.removedNodes ? m.removedNodes.length : 0;
+        if (m.type === 'attributes') o.attr++;
+      });
+      if (muN && !muT) muT = setTimeout(function () {
+        var top = Object.keys(muMap).sort(function (a, b) { return muMap[b].n - muMap[a].n; }).slice(0, 5).map(function (k) {
+          var o = muMap[k]; return k + ' ' + o.n + 'x' + (o.rem ? ' -' + o.rem : '') + (o.add ? ' +' + o.add : '') + (o.attr ? ' attr' + o.attr : '');
+        });
+        var moved = Math.abs(window.scrollY - muY) > 1;
+        log((moved ? 'DOM außerhalb + SCROLL ' + r(muY) + '→' + r(window.scrollY) : 'DOM außerhalb') + ' (' + muN + 'x): ' + top.join('; ') + ' | ' + snap());
+        muN = 0; muMap = {}; muT = null; muY = window.scrollY;
+      }, 300);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] });
+
+    // Scroll, Viewport (mobile Adressleiste!), Fokus
+    var lastY = window.scrollY, sT = null;
+    window.addEventListener('scroll', function () {
+      if (sT) return;
+      sT = setTimeout(function () { sT = null; if (Math.abs(window.scrollY - lastY) > 1) { log('scroll ' + r(lastY) + '→' + r(window.scrollY) + finger() + ' | ' + snap()); lastY = window.scrollY; } }, 150);
+    }, { passive: true });
+    window.addEventListener('resize', function () { log('window resize | ' + snap()); });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { log('visualViewport resize | ' + snap()); });
+    document.addEventListener('focusin', function (e) { log('focus ' + nameOf(e.target) + (box.contains(e.target) ? ' (modul)' : '') + ' | ' + snap()); });
+
+    // Klicks im Widget: Stand davor und danach (sofort, nächster Frame, 0,3 s, 1 s)
+    function onAct(ev) {
+      if (row.contains(ev.target) || ta.contains(ev.target)) return;
+      var t = ev.target, lab = (t.title || t.textContent || nameOf(t) || '').trim().slice(0, 30);
+      log(ev.type.toUpperCase() + ' "' + lab + '" | vorher ' + snap());
+      if (ev.type !== 'click') return;
+      requestAnimationFrame(function () { log('  +frame | ' + snap()); });
+      setTimeout(function () { log('  +0,3s | ' + snap()); }, 300);
+      setTimeout(function () { log('  +1s   | ' + snap()); }, 1000);
+    }
+    box.addEventListener('touchstart', onAct, { capture: true, passive: true });
+    box.addEventListener('click', onAct, true);
+
+    bMark.onclick = function () { log('===== SPRUNG GESEHEN ===== | ' + snap()); };
+    bAnc.onclick = function () {
+      var off = document.documentElement.style.overflowAnchor !== 'none';
+      document.documentElement.style.overflowAnchor = document.body.style.overflowAnchor = off ? 'none' : '';
+      bAnc.textContent = 'Anker: ' + (off ? 'aus' : 'an');
+      log('TEST Scroll-Anchoring ' + (off ? 'AUS' : 'AN') + ' | ' + snap());
+    };
+    bPad.onclick = function () {
+      var sp = document.getElementById('ecDbgPad');
+      if (sp) sp.parentNode.removeChild(sp);
+      else { sp = mk('div', 'height:300px;'); sp.id = 'ecDbgPad'; document.body.appendChild(sp); }
+      bPad.textContent = 'Puffer: ' + (sp.parentNode ? 'an' : 'aus');
+      log('TEST Puffer unten ' + (sp.parentNode ? 'AN' : 'AUS') + ' | ' + snap());
+    };
+    bClr.onclick = function () { lines = []; t0 = Date.now(); log('geleert | ' + snap()); };
+    bShow.onclick = function () {
+      var on = ta.style.display === 'none';
+      ta.style.display = on ? 'block' : 'none';
+      if (on) { ta.value = lines.join('\n'); ta.scrollTop = ta.scrollHeight; }
+    };
+    bCopy.onclick = function () {
+      var txt = lines.join('\n');
+      function fallback() {          // http ohne TLS: Clipboard-API fehlt
+        var tmp = mk('textarea', 'position:fixed;top:0;left:0;opacity:0;');
+        tmp.value = txt; document.body.appendChild(tmp); tmp.focus(); tmp.select();
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ }
+        document.body.removeChild(tmp);
+        bCopy.textContent = ok ? 'Kopiert ✓' : 'Log öffnen + markieren';
+        if (!ok) { ta.style.display = 'block'; ta.value = txt; ta.focus(); ta.select(); }
+      }
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(function () { bCopy.textContent = 'Kopiert ✓'; }, fallback);
+      else fallback();
+      setTimeout(function () { bCopy.textContent = 'Kopieren'; }, 2500);
+    };
   }
 
   /* ------------------------------------------------------------------ */
@@ -1366,7 +2384,7 @@
     var infos = (cfg.cardReadings || '').split(/\s+/).filter(Boolean);
     var colors = parseColors(cfg.seriesColors);
     var pal = PALETTES[styleOf(cfg.mode === 'log' ? cfg.chartStyle : cfg.cardStyle).pal];
-    var pfx = cfg.display === 'gauge' ? 'gauge' : 'card';      // cardReadings bzw. gaugeReadings
+    var pfx = cfg.display === 'gauge' || cfg.display === 'donut' ? cfg.display : 'card';      // cardReadings, gaugeReadings bzw. donutReadings
     var chipCss = 'display:inline-flex;align-items:center;gap:6px;padding:2px 4px 2px 8px;border-radius:10px;background:' + alpha(tc, 0.1) + ';';
     var pickCss = 'width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer;';
 
@@ -1643,7 +2661,8 @@
 
     /* ---- Info-Readings (nur Anzeige, Mini-Card) ---- */
     if (cfg.mode !== 'log') {
-      section(pfx === 'gauge' ? 'Zusätzliche Werte unter der Gauge' : 'Zusätzliche Werte in der Karte (ohne Diagramm)');
+      section(pfx === 'gauge' ? 'Zusätzliche Werte unter der Gauge' : pfx === 'donut' ? 'Zusätzliche Werte unter dem Donut'
+              : 'Zusätzliche Werte in der Karte (ohne Diagramm)');
       var ichips = mk('div', 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;');
       var iEdit = -1, iChip = null;
       infos.forEach(function (it, i) {
@@ -1693,9 +2712,11 @@
       wrap.appendChild(iform);
     }
 
-    /* ---- Gauge-Skala (nur gauge), für alle oder je Serie ---- */
-    if (cfg.display === 'gauge') {
-      section('Gauge-Skala');
+    /* ---- Gauge-/Donut-Skala (gauge, donut), für alle oder je Serie ---- */
+    if (cfg.display === 'gauge' || cfg.display === 'donut') {
+      var isDonut = cfg.display === 'donut';
+      var scaleAttr = isDonut ? 'donutScale' : 'gaugeScale', trendAttr = isDonut ? 'donutTrend' : 'gaugeTrend';
+      section(isDonut ? (/^(rings|radial)$/.test(cfg.donutType) ? 'Ring-Skala' : 'Serien im Donut (Skala nur bei donutType rings / radial)') : 'Gauge-Skala');
       var ga = parseGaugeAttr(cfg.gauge);
       var eSeries = cfg.series || [];
       var gBox = mk('div', 'display:flex;flex-direction:column;gap:6px;');
@@ -1715,6 +2736,24 @@
       trendOn.checked = cfg.gaugeTrend !== false && cfg.gaugeTrend !== 0;
       var trendLab = mk('label', 'display:inline-flex;align-items:center;cursor:pointer;');
       trendLab.appendChild(trendOn); trendLab.appendChild(document.createTextNode('Verlaufslinie darunter'));
+      // Donut-Art direkt hier umschaltbar
+      var dtSel = null;
+      if (isDonut) {
+        dtSel = mk('select'); dtSel.title = 'Art des Diagramms (Attribut donutType)';
+        [['donut', 'Donut'], ['half', 'Halbring'], ['pie', 'Torte'], ['rings', 'Ringe je Serie'], ['radial', 'Ringe 270° mit Beschriftung']].forEach(function (x) {
+          var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; dtSel.appendChild(e);
+        });
+        dtSel.value = cfg.donutType || 'donut';
+        var axSel = mk('select'); axSel.title = 'Skala außen bei radial (Attribut donutAxis)';
+        [['percent', 'Skala: Prozent'], ['value', 'Skala: Werte'], ['off', 'Skala: aus']].forEach(function (x) {
+          var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; axSel.appendChild(e);
+        });
+        axSel.value = cfg.donutAxis || 'percent';
+        var axUnitIn = mk('input', 'width:70px;'); axUnitIn.placeholder = 'Einheit'; axUnitIn.value = cfg.donutAxisUnit || '';
+        axUnitIn.title = 'Einheit der Skala (leer = automatisch, none = ohne)';
+        var axShow = function () { var on = dtSel.value === 'radial'; axSel.style.display = on ? '' : 'none'; axUnitIn.style.display = on && axSel.value !== 'off' ? '' : 'none'; };
+        dtSel.addEventListener('change', axShow); axSel.addEventListener('change', axShow); axShow();
+      }
       var gradColors = [], secStops = [];
       var gradRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;');
       var secRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;');
@@ -1725,7 +2764,7 @@
       }
       function fillTypes() {      // nur je Serie: übernehmen, eigene Skala oder ausblenden
         typeSel.innerHTML = '';
-        [['inherit', 'wie alle Serien'], ['gauge', 'eigene Skala'], ['off', 'keine Gauge']]
+        [['inherit', 'wie alle Serien'], ['gauge', 'eigene Skala'], ['off', isDonut ? 'nicht im Donut' : 'keine Gauge']]
           .forEach(function (x) { var e = document.createElement('option'); e.value = x[0]; e.textContent = x[1]; typeSel.appendChild(e); });
         typeSel.style.display = tgtSel.value ? '' : 'none';
       }
@@ -1831,14 +2870,20 @@
         var lines = ga.def ? [ga.def] : [];
         ga.order.forEach(function (k) { if (k in ga.per) lines.push(k + '=' + ga.per[k]); });
         var cmds = [];
-        if (lines.length) cmds.push('attr ' + dev + ' gaugeScale ' + lines.join('\n'));
-        else if (cfg.gauge) cmds.push('deleteattr ' + dev + ' gaugeScale');
-        cmds.push('attr ' + dev + ' gaugeTrend ' + (trendOn.checked ? 'on' : 'off'));
+        if (lines.length) cmds.push('attr ' + dev + ' ' + scaleAttr + ' ' + lines.join('\n'));
+        else if (cfg.gauge) cmds.push('deleteattr ' + dev + ' ' + scaleAttr);
+        if (dtSel && dtSel.value !== (cfg.donutType || 'donut')) cmds.push('attr ' + dev + ' donutType ' + dtSel.value);
+        if (dtSel && dtSel.value === 'radial') {
+          var au = axUnitIn.value.trim().replace(/\s+/g, '');
+          if (axSel.value !== (cfg.donutAxis || 'percent')) cmds.push('attr ' + dev + ' donutAxis ' + axSel.value);
+          if (au !== (cfg.donutAxisUnit || '')) cmds.push(au ? 'attr ' + dev + ' donutAxisUnit ' + au : 'deleteattr ' + dev + ' donutAxisUnit');
+        }
+        cmds.push('attr ' + dev + ' ' + trendAttr + ' ' + (trendOn.checked ? 'on' : 'off'));
         run(cmds);
       };
       tgtSel.onchange = loadTarget;
       typeSel.onchange = colSel.onchange = showParts;
-      [tgtSel, typeSel, saveG].forEach(function (e) { row1.appendChild(e); });
+      [dtSel, axSel, axUnitIn, tgtSel, typeSel, saveG].forEach(function (e) { if (e) row1.appendChild(e); });
       [minIn, mk('span', 'opacity:.6;', '–'), maxIn, colSel].forEach(function (e) { row2.appendChild(e); });
       row1.appendChild(trendLab);
       gOpts.appendChild(row2); gOpts.appendChild(gradRow); gOpts.appendChild(secRow);
@@ -1863,6 +2908,7 @@
     var status = mk('div', 'font-size:12px;margin-top:8px;opacity:.8;');
     [['card', 'Card', 'Kleine Live-Karte mit Kurve der letzten Werte und großem Aktualwert. Werte im RAM, wenig Schreibzugriffe.'],
      ['gauge', 'Gauge', 'Rundinstrument je Serie, bei wenig Platz in mehreren Zeilen, optional mit Verlaufslinie. Werte im RAM wie bei Card.'],
+     ['donut', 'Donut', 'Anteile der aktuellen Werte als Donut, Halbring oder Torte – oder ein Ring je Serie. Werte im RAM wie bei Card.'],
      ['chart', 'Chart', 'Großes Diagramm mit Verlauf, Stunden, Tagen, Monaten und Jahren. Werte in Monats-Logdateien.']
     ].forEach(function (o) {
       var t = mk('div', 'flex:1 1 200px;box-sizing:border-box;padding:12px 14px;border-radius:10px;cursor:pointer;'
@@ -1947,12 +2993,9 @@
     protect(box, cfg.dev);
     box.innerHTML = '';
     if (cfg.chooseMode) { buildChooser(box, cfg); return; }
-    if (cfg.mode === 'log') FullWidget(box, cfg); else FastWidget(box, cfg);
+    var parts = (cfg.mode === 'log' ? FullWidget(box, cfg) : FastWidget(box, cfg)) || {};
+    if (cfg.debug) { try { buildDebug(box, cfg, parts); } catch (e) { console.error('[EventCollector] debug', e); } }
     if (cfg.isDetail) buildWatchMenu(box, cfg);
-    if (cfg.debug) {
-      box.appendChild(mk('div', 'font:10px monospace;color:#0a0;text-align:center;margin-top:4px;',
-        'EventCollector ' + VERSION + ' | Anzeige: ' + cfg.display + ' | Serien: ' + (cfg.series || []).length));
-    }
   }
 
   function initAll() {
@@ -1963,7 +3006,65 @@
     });
   }
 
+  // "ResizeObserver loop completed with undelivered notifications" ist eine harmlose Browser-Meldung (Größenänderung im selben Frame,
+  // auch von anderen Widgets der Seite). FHEMWEB zeigt sie über window.onerror als Fehler an -> nur genau diese Meldung abfangen.
+  function muteResizeObserverNoise() {
+    if (window.__ecRoMute) return;
+    window.__ecRoMute = true;
+    // FHEMWEB zeigt JS-Fehler über window.onerror an (fhemweb.js: FW_okDialog "… line 0: …"). Den Handler umhüllen,
+    // auch wenn er erst nach diesem Skript gesetzt wird – zusätzlich zum Abfangen per Listener unten.
+    var RO = /ResizeObserver loop (completed with undelivered notifications|limit exceeded)/;
+    function wrapH(f) {
+      if (typeof f !== 'function' || f.__ecWrapped) return f;
+      var w = function (msg) { if (RO.test(String(msg && msg.message || msg || ''))) return true; return f.apply(this, arguments); };
+      w.__ecWrapped = true;
+      return w;
+    }
+    try {
+      var d = Object.getOwnPropertyDescriptor(window, 'onerror') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'onerror');
+      if (d && d.set && d.get && d.configurable) {
+        Object.defineProperty(window, 'onerror', { configurable: true, enumerable: d.enumerable,
+          get: function () { return d.get.call(window); },
+          set: function (f) { d.set.call(window, wrapH(f)); } });
+        window.onerror = window.onerror;      // bereits gesetzten Handler umhüllen
+      } else window.onerror = wrapH(window.onerror);
+    } catch (e) { /* ignore */ }
+    window.addEventListener('error', function (e) {
+      if (e && /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/.test(String(e.message || ''))) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    }, true);
+  }
+
+  // Tooltip schließen, wenn außerhalb des Diagramms getippt/geklickt wird (ECharts lässt ihn auf Touch-Geräten sonst stehen).
+  // Auf Touch zusätzlich nach ein paar Sekunden von selbst ausblenden.
+  function hideTip(c) {
+    try { c.dispatchAction({ type: 'hideTip' }); c.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' }); } catch (e) { /* ignore */ }
+  }
+  function closeTipsOutside() {
+    if (window.__ecTipClose) return;
+    window.__ecTipClose = true;
+    var timer = null;
+    document.addEventListener(window.PointerEvent ? 'pointerdown' : 'touchstart', function (e) {
+      var t = e.target, touch = !e.pointerType || e.pointerType === 'touch';
+      INSTANCES.forEach(function (i) {
+        [i.chart].concat(i.extra || []).forEach(function (c) {
+          if (!c || (c.isDisposed && c.isDisposed())) return;
+          var dom = c.getDom();
+          if (dom && !dom.contains(t)) { hideTip(c); return; }
+          if (touch && dom) {
+            clearTimeout(timer);
+            timer = setTimeout(function () { if (!c.isDisposed || !c.isDisposed()) hideTip(c); }, 6000);
+          }
+        });
+      });
+    }, { capture: true, passive: true });
+  }
+
   function start() {
+    muteResizeObserverNoise();
+    closeTipsOutside();
     initAll();
     if (window.MutationObserver) {
       var pending = null;
@@ -1972,9 +3073,17 @@
         pending = setTimeout(function () { pending = null; initAll(); }, 60);
       }).observe(document.documentElement, { childList: true, subtree: true });
     }
-    window.addEventListener('resize', function () {
-      INSTANCES = INSTANCES.filter(function (i) { return attached(i.box); });
-      INSTANCES.forEach(function (i) { if (i.chart) i.chart.resize(); });
+    if (!window.ResizeObserver) {          // sonst übernimmt das der ResizeObserver je Widget (kein doppeltes resize)
+      window.addEventListener('resize', function () {
+        INSTANCES = INSTANCES.filter(function (i) { return attached(i.box); });
+        INSTANCES.forEach(function (i) { if (i.chart) i.chart.resize(); });
+      });
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      INSTANCES.forEach(function (i) {
+        if (i.stale && i.refresh && attached(i.box)) { i.stale = false; try { i.refresh(); } catch (e) { console.error('[EventCollector]', e); } }
+      });
     });
   }
 

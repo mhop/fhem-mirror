@@ -2,7 +2,7 @@
 #
 #  73_EventCollector.pm
 #
-#  $Id: 73_EventCollector.pm 0439 2026-12-05 00:00:00Z schwatter $
+#  $Id: 73_EventCollector.pm 0455 2026-12-10 00:00:00Z schwatter $
 #
 #  Collects numeric events of any devices and shows them in FHEMWEB as an
 #  ECharts mini card (live sparkline) or full diagram.
@@ -31,16 +31,18 @@
 #  displayMode card  : Mini-Card (Live-Sparkline). Daten im RAM,
 #                      Sicherung als JSON-Bufferfile (keine Readings).
 #  displayMode gauge : Rundinstrument je Serie (Umbruch bei Platzmangel), Speicherung wie card.
+#  displayMode donut : Donut / Halbring / Torte (Anteile der aktuellen Werte) oder Ringe je Serie, Speicherung wie card.
 #  displayMode chart : Vollständiges Diagramm: Verlauf / Stunden / Tage /
 #                      Monate / Jahre. Daten in Monats-Logfiles, Auswertungen
 #                      in Monats-Statistikdateien.
-#  Attribute: gemeinsame ohne Präfix, sonst card* / gauge* / chart* je Anzeigeart.
+#  Attribute: gemeinsame ohne Präfix, sonst card* / gauge* / donut* / chart* je Anzeigeart.
 #  Live-Werte gehen als Event "tick_<key>: <ts>|<wert>" per Longpoll an
 #  fhem_eventcollector.js, das Diagramm wird dort fortgeschrieben.
 #
 #  watchList:  <device>:<reading>[:<einheit>[:<aggregation>[:<Beschriftung_mit_Unterstrich>]]] ...
 #     aggregation = mean (Standard, zeitgewichtet) | min | max | last
 #                   | sum (Summe der Werte) | delta (Zählerstand -> Verbrauch)
+#                   | balance (Wert*Zeit getrennt nach positiv/negativ, z.B. W -> Wh) | balancek (wie balance, durch 1000: W -> kWh)
 #     Beispiel:  WZ_Thermo:temperature:°C  Strom:energy:kWh:delta  Tuer:state::last
 ##############################################################################
 package main;
@@ -56,14 +58,68 @@ use Time::Local qw(timelocal timegm);
 
 use vars qw($FW_ME %data);
 
-my $EventCollector_Version = '4.39';
+# Ansichts-Vorlagen (Aussehen). Dieselbe Auswahl gilt für den Verlauf (chartPresetRaw) und für Stunden/Tage/Monate/Jahre (chartPresetPeriod).
+# Keine Farben/Hintergründe: die kommen aus chartStyle bzw. dem FHEM-Theme.
+#   view     auto|line|area|band|range|rangeLine|bar|barRange|stacked|lollipop|box|ticks|stripes|layers
+#   lineMode step|line|smooth    grid none|x|y|both    lw Linienstärke    fill Flächen-Deckkraft (0..1)    fillFrom start|end
+#   colorBy  series|value (färbt sich nach dem Wert)    points Punktgröße (-1 = keine Punkte)    barW max. Balkenbreite (px)
+#   balance  0|1 Leistungs-/Durchfluss-Serien (W, kW, m3/h ...) werden je Zeitabschnitt als positive und negative Menge aufgerechnet (Aggregation balance automatisch)
+#   netLine  0|1 Saldo-Linie (Summe aller gestapelten Balken, nur view stacked bzw. Aggregation balance)    radius   Eckenrundung    tick 0|1 Mittelwert-Strich (box)    halo 0|1 Schein    shadow 0|1 Schatten    track 0|1 Balkenschiene    bandOp Band-Deckkraft
+# Explizit gesetzte Attribute (chartLineModeRaw/-Period, chartGridRaw/-Period) gewinnen vor der Vorlage; alles andere kommt aus der Vorlage.
+our %EventCollector_Presets = (
+    fein         => { view => 'line',      lineMode => 'line',   grid => 'y',    lw => 1.2, points => -1 },
+    kraeftig     => { view => 'line',      lineMode => 'smooth', grid => 'none', lw => 3.5, points => -1 },
+    flaeche      => { view => 'area',      lineMode => 'smooth', grid => 'y',    lw => 2,   fill => 0.55, points => -1 },
+    stufen       => { view => 'line',      lineMode => 'step',   grid => 'y',    lw => 2,   fill => 0.22, points => -1 },
+    farbverlauf  => { view => 'line',      lineMode => 'smooth', grid => 'none', lw => 3,   fill => 0.2,  colorBy => 'value', points => -1 },
+    band         => { view => 'band',      lineMode => 'smooth', grid => 'y',    lw => 2,   points => -1 },
+    spannelinie  => { view => 'rangeLine', lineMode => 'smooth', grid => 'y',    lw => 2 },
+    balken       => { view => 'bar',       lineMode => 'line',   grid => 'y',    barW => 40, radius => 4 },
+    saeulen      => { view => 'bar',       lineMode => 'line',   grid => 'none', barW => 5,  radius => 2 },
+    lollipop     => { view => 'lollipop',  lineMode => 'line',   grid => 'y',    points => 5 },
+    kerze        => { view => 'box',       lineMode => 'line',   grid => 'y',    barW => 24, radius => 3 },
+    balkenspanne => { view => 'barRange',  lineMode => 'line',   grid => 'y',    barW => 30, radius => 3 },
+    saldo        => { view => 'stacked',   lineMode => 'line',   grid => 'y',    barW => 30, radius => 3, netLine => 1, balance => 1 },
+    minmax       => { view => 'range',     lineMode => 'line',   grid => 'y',    points => 8 },
+    gestapelt    => { view => 'stacked',   lineMode => 'line',   grid => 'y',    barW => 44, radius => 0 },
+    # kreativ
+    streifen     => { view => 'stripes',   lineMode => 'line',   grid => 'none' },
+    striche      => { view => 'ticks',     lineMode => 'line',   grid => 'y',    lw => 4 },
+    pillen       => { view => 'box',       lineMode => 'line',   grid => 'y',    barW => 14, radius => 99, tick => 0 },
+    vorhang      => { view => 'line',      lineMode => 'smooth', grid => 'none', lw => 2,   fill => 0.5, fillFrom => 'end', points => -1 },
+    halo         => { view => 'line',      lineMode => 'smooth', grid => 'none', lw => 2,   halo => 1, points => -1 },
+    schatten     => { view => 'line',      lineMode => 'smooth', grid => 'y',    lw => 2.5, shadow => 1, points => -1 },
+    pegel        => { view => 'bar',       lineMode => 'line',   grid => 'none', barW => 22, radius => 11, track => 1 },
+    thermo       => { view => 'bar',       lineMode => 'line',   grid => 'y',    barW => 30, radius => 3, colorBy => 'value' },
+    wolke        => { view => 'band',      lineMode => 'smooth', grid => 'none', lw => 0.8, bandOp => 0.4, points => -1 },
+    schichten    => { view => 'layers',    lineMode => 'smooth', grid => 'y',    lw => 1.5, fill => 0.7 },
+);
+
+$EventCollector_Presets{bilanz} = $EventCollector_Presets{saldo};     # alter Name von saldo (bestehende Konfigurationen)
+
+# Aussehen für 'raw' (Verlauf) oder 'period' (Stunden/Tage/Monate/Jahre): Standard < Vorlage < explizites Attribut
+sub EventCollector_Look($$) {
+    my ($name, $per) = @_;
+    my $raw = ($per eq 'raw');
+    my $tab = \%EventCollector_Presets;
+    my $pr  = $tab->{ AttrVal($name, $raw ? "chartPresetRaw" : "chartPresetPeriod", "") // "" } || {};
+    my %l = (view => 'auto', lineMode => ($raw ? 'step' : 'line'), grid => 'y', %$pr);
+    my $suf = $raw ? "Raw" : "Period";
+    my $v = AttrVal($name, "chartLineMode$suf", undef);
+    $l{lineMode} = $v if (defined $v);
+    $v = AttrVal($name, "chartGrid$suf", undef);
+    $l{grid} = $v if (defined $v);
+    return \%l;
+}
+
+my $EventCollector_Version = '4.55';
 my $EventCollector_Echarts = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
 my $EventCollector_Num     = qr/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/;
 # Logzeile (eigene und FileLog): "<Zeit> <Device> [<Reading>:] <Zahl|Wort>", ohne Reading = state
 my $EventCollector_LineRe  = qr/^(\d{4})-(\d\d)-(\d\d)_(\d\d):(\d\d):(\d\d)\s+(\S+)\s+(?:([^:\s]+):\s*)?(?:($EventCollector_Num)|([A-Za-z]+)\s*$)/;
 my %EventCollector_Bool    = (on => 1, off => 0, open => 1, closed => 0, true => 1, false => 0,
                               present => 1, absent => 0, yes => 1, no => 0);
-my %EventCollector_Aggs    = map { $_ => 1 } qw(mean min max last sum delta);
+my %EventCollector_Aggs    = map { $_ => 1 } qw(mean min max last sum delta balance balancek);
 my %EventCollector_Periods = map { $_ => 1 } qw(raw hour day month year);
 my $EventCollector_TzMod;
 
@@ -74,6 +130,8 @@ my $EventCollector_TzMod;
 #   [4] inc   Zählerzuwachs (delta, Reset: Wert < vorher = neuer Zyklus)
 #   [5] sum   Summe der Event-Werte   [6] cnt  Anzahl Events
 #   [7] last  letzter gültiger Wert   [8] Zeitstempel des letzten Werts (nur beim Mergen)
+#   [9] pint  Summe Wert*Sekunden nur für Werte > 0   [10] nint  dasselbe für Werte < 0 (balance/balancek)
+#   [11] psum Summe der Event-Werte > 0   [12] nsum Summe der Event-Werte < 0 (Vorlage mit balance=1 und Aggregation sum)
 
 ##############################################################################
 # Initialisierung
@@ -99,8 +157,9 @@ sub EventCollector_Initialize($) {
 }
 
 # Attribute mit on/off und ihr Standardwert
-my %EventCollector_OnOffAttrs = (ecDebug => 'off', cardShowExtremes => 'off', cardBackground => 'off', chartMinMaxBand => 'on',
-                                 gaugeShowExtremes => 'off', gaugeBackground => 'off', gaugeTrend => 'on');
+my %EventCollector_OnOffAttrs = (ecDebug => 'off', cardShowExtremes => 'off', cardBackground => 'off', cardHideTitle => 'off', gaugeHideTitle => 'off',
+                                 gaugeShowExtremes => 'off', gaugeBackground => 'off', gaugeTrend => 'on',
+                                 donutBackground => 'off', donutHideTitle => 'off', donutTrend => 'off');
 
 # nach Start / reload: Version, Attributliste, cardReadings/gaugeReadings und NOTIFYDEV aktualisieren
 sub EventCollector_ReloadAll($) {
@@ -120,23 +179,27 @@ sub EventCollector_On($$) {
 }
 
 ##############################################################################
-# Attributlisten: je nach displayMode (card|chart|gauge) nur die passenden Attribute anbieten
+# Attributlisten: je nach displayMode (card|chart|gauge|donut) nur die passenden Attribute anbieten
 ##############################################################################
 sub EventCollector_AttrListFor($) {
     my ($mode) = @_;
     my $styles = "gradient,line,neon,dark,pastel,sunset,ocean,mono,glass";
-    my $common = "disable:0,1 watchList:textField-long displayMode:card,chart,gauge logDir interval graphWidth graphHeight "
-               . "seriesColors:textField-long positiveNegativeColors hideSeries seriesLabel:reading,device,full echartsUrl ecDebug:on,off ";
+    my $cstyles = "gradient,line,pastel,sunset,ocean,mono,glass";     # Diagramm: kein fester Hintergrund (neon/dark)
+    my $common = "disable:0,1 watchList:textField-long displayMode:card,chart,gauge,donut logDir interval graphWidth graphHeight "
+               . "seriesColors:textField-long hideSeries seriesLabel:reading,device,full echartsUrl ecDebug:on,off ";
+    my $PRL = join(',', 'none', sort keys %EventCollector_Presets);
     my %by = (
-        card  => "cardStyle:$styles,bars cardLayout:stacked,side cardBackground:on,off cardTitle cardReadings:textField-long "
+        card  => "cardStyle:$styles,bars cardLayout:stacked,side cardBackground:on,off cardTitle cardHideTitle:on,off cardReadings:textField-long "
                . "cardHours cardMaxPoints cardBufferSaveInterval cardShowExtremes:on,off ",
-        gauge => "gaugeStyle:$styles gaugeScale:textField-long gaugeTrend:on,off gaugeBackground:on,off gaugeTitle "
+        gauge => "gaugeStyle:$styles gaugeScale:textField-long gaugeTrend:on,off gaugeBackground:on,off gaugeTitle gaugeHideTitle:on,off "
                . "gaugeReadings:textField-long gaugeHours gaugeMaxPoints gaugeBufferSaveInterval gaugeShowExtremes:on,off ",
-        chart => "chartStyle:$styles chartDefaultView:raw,hour,day,month,year chartHours "
-               . "chartType:auto,line,bar,stacked chartLineMode:step,line,smooth chartGridLines:none,x,y,both "
-               . "chartShowHeaderValues:top,left,right,off chartMinMaxBand:on,off chartRawKeepMonths chartRawArchive:gzip,delete fileLog ",
+        donut => "donutType:donut,half,pie,rings,radial donutAxis:percent,value,off donutAxisUnit donutStyle:$styles donutScale:textField-long donutTrend:on,off donutBackground:on,off donutTitle "
+               . "donutHideTitle:on,off donutReadings:textField-long donutHours donutMaxPoints donutBufferSaveInterval ",
+        chart => "chartPresetRaw:$PRL chartPresetPeriod:$PRL chartStyle:$cstyles chartDefaultView:raw,hour,day,month,year chartHours "
+               . "chartLineModeRaw:step,line,smooth chartLineModePeriod:step,line,smooth chartGridRaw:none,x,y,both chartGridPeriod:none,x,y,both "
+               . "chartBalanceLabels chartShowHeaderValues:top,left,right,off chartRawKeepMonths chartRawArchive:gzip,delete fileLog ",
     );
-    my $list = $common . ($by{$mode} // join("", @by{qw(card gauge chart)}));
+    my $list = $common . ($by{$mode} // join("", @by{qw(card gauge donut chart)}));
     return $list . ($readingFnAttributes // "");
 }
 
@@ -168,8 +231,8 @@ sub EventCollector_RegisterScript() {
 sub EventCollector_Define($$) {
     my ($hash, $def) = @_;
     my @a = split(/\s+/, $def);
-    return "wrong syntax: define <name> EventCollector [card|chart|gauge]"
-        if (@a > 3 || (@a == 3 && $a[2] !~ /^(card|chart|gauge)$/));
+    return "wrong syntax: define <name> EventCollector [card|chart|gauge|donut]"
+        if (@a > 3 || (@a == 3 && $a[2] !~ /^(card|chart|gauge|donut)$/));
     # card/chart/gauge beim Anlegen -> displayMode setzen; das Argument bleibt nicht im DEF stehen
     if (@a == 3) {
         $hash->{helper}{initMode} = $a[2];
@@ -216,6 +279,7 @@ sub EventCollector_Undef($$) {
     my ($hash, $arg) = @_;
     RemoveInternalTimer($hash);
     EventCollector_SaveBuffer($hash);
+    EventCollector_FlushStatsNow($hash);
     my $others = grep { $_ ne $hash->{NAME} && ($defs{$_}{TYPE} // '') eq 'EventCollector' } keys %defs;
     delete $data{FWEXT}{'/EventCollector'} unless $others;
     return undef;
@@ -229,14 +293,16 @@ sub EventCollector_Rename($$) {
     my $hash = $defs{$new} or return undef;
     my $dir  = EventCollector_GetLogDir($hash);
     my ($n, @err) = (0);
-    foreach my $f (glob("$dir/$old-*")) {
-        next unless ($f =~ /^\Q$dir\E\/\Q$old\E-(\d{4}-\d\d\.(?:log|log\.gz|stats\.json)|buffer\.json)$/);
-        my $t = "$dir/$new-$1";
+    foreach my $f (glob("$dir/$old-*"), "$dir/$old.stats.json", "$dir/$old.live.json") {
+        next unless (-e $f && $f =~ /^\Q$dir\E\/\Q$old\E(-\d{4}-\d\d\.(?:log|log\.gz|stats\.json)|-buffer\.json|\.stats\.json|\.live\.json)$/);
+        my $t = "$dir/$new$1";
         if (-e $t)              { push @err, "$t existiert bereits"; next; }
         if (rename($f, $t))     { $n++; }
         else                    { push @err, "$f: $!"; }
     }
     $hash->{helper}{stats} = {};
+    delete $hash->{helper}{$_} foreach (qw(extIdx extFiles earliest));
+    EventCollector_FlushStatsNow($hash);       # ungeschriebene Statistik erst jetzt, unter dem neuen Namen
     EventCollector_UpdateLogfileReading($hash);
     Log3 $new, 3, EventCollector_Out("EventCollector $new: umbenannt von $old, $n Datei(en) mitgenommen") if ($n);
     Log3 $new, 2, EventCollector_Out("EventCollector $new: nicht umbenannt: " . EventCollector_In(join("; ", @err))) if (@err);
@@ -246,6 +312,7 @@ sub EventCollector_Rename($$) {
 sub EventCollector_Shutdown($) {
     my ($hash) = @_;
     EventCollector_SaveBuffer($hash);
+    EventCollector_FlushStatsNow($hash);
     if (EventCollector_Ext($hash)) {
         my $cur = strftime("%Y-%m", localtime());
         my $c = $hash->{helper}{stats}{$cur};
@@ -297,20 +364,21 @@ sub EventCollector_Out($) {
 ##############################################################################
 # Hilfsfunktionen
 ##############################################################################
-# Anzeigeart: card (Standard) | chart | gauge
+# Anzeigeart: card (Standard) | chart | gauge | donut
 sub EventCollector_Display($) {
     my $d = AttrVal($_[0], "displayMode", "card");
-    return $d =~ /^(chart|gauge)$/ ? $d : "card";
+    return $d =~ /^(chart|gauge|donut)$/ ? $d : "card";
 }
 
-# Speicherart: chart = log (Monatsdateien), card/gauge = fast (RAM + Bufferdatei)
+# Speicherart: chart = log (Monatsdateien), card/gauge/donut = fast (RAM + Bufferdatei)
 sub EventCollector_Mode($) {
     return EventCollector_Display($_[0]) eq "chart" ? "log" : "fast";
 }
 
-# Attribut-Präfix der RAM-Anzeigen: gauge oder card
+# Attribut-Präfix der RAM-Anzeigen: card, gauge oder donut
 sub EventCollector_P($) {
-    return EventCollector_Display($_[0]) eq "gauge" ? "gauge" : "card";
+    my $d = EventCollector_Display($_[0]);
+    return $d eq "chart" ? "card" : $d;
 }
 
 sub EventCollector_Key($$) {
@@ -440,7 +508,7 @@ sub EventCollector_ApplyWatchList($$) {
     readingsSingleUpdate($hash, "state", $n ? "$n Serie(n)" : "keine Serien", 1);
 }
 
-# cardReadings / gaugeReadings: <dev>:<reading>[:<einheit>[:<Beschriftung_mit_Unterstrich>]] ...
+# cardReadings / gaugeReadings / donutReadings: <dev>:<reading>[:<einheit>[:<Beschriftung_mit_Unterstrich>]] ...
 sub EventCollector_ApplyCardReadings($$) {
     my ($hash, $val) = @_;
     my (@list, %map);
@@ -593,7 +661,10 @@ sub EventCollector_Notify($$) {
             Log3 $name, 2, "EventCollector $name: kann $file nicht schreiben: $!";
         }
     }
-    DoTrigger($name, $_, 1) foreach (@ticks);
+    if (@ticks) {      # alle Ticks in einem DoTrigger (ein Notify-Durchlauf statt einer je Wert)
+        push @{$hash->{CHANGED}}, @ticks;
+        DoTrigger($name, undef, 1);
+    }
     return undef;
 }
 
@@ -607,8 +678,10 @@ sub EventCollector_Spread($$$$) {
         my $hs  = EventCollector_HourStart($t);
         my $he  = $hs + 3600;
         my $seg = ($t1 < $he ? $t1 : $he) - $t;
-        my $b   = $hb->{$hs} ||= [0, 0, $v, $v, 0, 0, 0, $v];
+        my $b   = $hb->{$hs} ||= [0, 0, $v, $v, 0, 0, 0, $v, undef, 0, 0, 0, 0];
         $b->[0] += $v * $seg;
+        if    ($v > 0) { $b->[9]  += $v * $seg; }
+        elsif ($v < 0) { $b->[10] += $v * $seg; }
         $b->[1] += $seg;
         $b->[2] = $v if ($v < $b->[2]);
         $b->[3] = $v if ($v > $b->[3]);
@@ -626,11 +699,13 @@ sub EventCollector_AddPoint($$$$) {
         $inc = ($v >= $p->[1]) ? $v - $p->[1] : $v;
     }
     my $hs = EventCollector_HourStart($ts);
-    my $b  = $hb->{$hs} ||= [0, 0, $v, $v, 0, 0, 0, $v];
+    my $b  = $hb->{$hs} ||= [0, 0, $v, $v, 0, 0, 0, $v, undef, 0, 0, 0, 0];
     $b->[2] = $v if ($v < $b->[2]);
     $b->[3] = $v if ($v > $b->[3]);
     $b->[4] += $inc;
     $b->[5] += $v;
+    if    ($v > 0) { $b->[11] += $v; }
+    elsif ($v < 0) { $b->[12] += $v; }
     $b->[6]++;
     $b->[7] = $v;
     $c->{prev}{$k} = [$ts, $v];
@@ -639,7 +714,7 @@ sub EventCollector_AddPoint($$$$) {
 sub EventCollector_MergeBucket($$$$) {
     my ($slots, $st, $b, $srcTs) = @_;
     my $a = $slots->{$st};
-    if (!$a) { $slots->{$st} = [ @{$b}[0 .. 7], $srcTs ]; return; }
+    if (!$a) { $slots->{$st} = [ @{$b}[0 .. 7], $srcTs, $b->[9] // 0, $b->[10] // 0, $b->[11] // 0, $b->[12] // 0 ]; return; }
     $a->[0] += $b->[0];
     $a->[1] += $b->[1];
     $a->[2] = $b->[2] if ($b->[2] < $a->[2]);
@@ -647,6 +722,10 @@ sub EventCollector_MergeBucket($$$$) {
     $a->[4] += $b->[4];
     $a->[5] += $b->[5];
     $a->[6] += $b->[6];
+    $a->[9]  += $b->[9]  // 0;
+    $a->[10] += $b->[10] // 0;
+    $a->[11] += $b->[11] // 0;
+    $a->[12] += $b->[12] // 0;
     if ($srcTs >= $a->[8]) { $a->[7] = $b->[7]; $a->[8] = $srcTs; }
 }
 
@@ -690,6 +769,27 @@ sub EventCollector_FlushStats($) {
     return 0;
 }
 
+# Statistik gesammelt schreiben: beim Vorbau vieler Monate nicht je Monat die ganze Datei neu schreiben
+sub EventCollector_FlushStatsSoon($) {
+    my ($hash) = @_;
+    $hash->{helper}{statsDirty} = 1;
+    return if ($hash->{helper}{statsFlushAt});
+    $hash->{helper}{statsFlushAt} = gettimeofday() + 10;
+    InternalTimer($hash->{helper}{statsFlushAt}, "EventCollector_FlushStatsTimer", $hash, 0);
+}
+
+sub EventCollector_FlushStatsTimer($) {
+    my ($hash) = @_;
+    delete $hash->{helper}{statsFlushAt};
+    EventCollector_FlushStatsNow($hash);
+}
+
+sub EventCollector_FlushStatsNow($) {
+    my ($hash) = @_;
+    return 1 unless (delete $hash->{helper}{statsDirty});
+    return EventCollector_FlushStats($hash);
+}
+
 sub EventCollector_HasStats($$) {
     my ($hash, $ym) = @_;
     return exists EventCollector_StatsAll($hash)->{months}{$ym} ? 1 : 0;
@@ -706,6 +806,8 @@ sub EventCollector_DeleteStats($$) {
 sub EventCollector_DeleteAllStats($) {
     my ($hash) = @_;
     delete $hash->{helper}{statsAll};
+    delete $hash->{helper}{statsDirty};
+    delete $hash->{helper}{earliest};
     my $n = 0;
     $n += unlink(EventCollector_StatsFile($hash), EventCollector_LiveFile($hash));
     return $n;
@@ -742,6 +844,9 @@ sub EventCollector_Ext($) {
 sub EventCollector_ExtFiles($$;$) {
     my ($hash, $ym, $flDev) = @_;
     my $fl  = ($flDev // EventCollector_Ext($hash)) or return ();
+    my $ck  = "$fl|$ym";       # Ergebnis kurz merken: sonst je Aufruf bis zu 31 strftime + stat
+    my $cc  = $hash->{helper}{extFiles}{$ck};
+    return @{$cc->[1]} if ($cc && time() - $cc->[0] < 30);
     my $pat = $defs{$fl}{logfile} // "";
     (my $ld = AttrVal("global", "logdir", "./log")) =~ s/%.*$//;
     $pat =~ s/%L/$ld/g;
@@ -754,6 +859,7 @@ sub EventCollector_ExtFiles($$;$) {
         push @out, $f if (-e $f);
         push @out, "$f.gz" if (!-e $f && -e "$f.gz");
     }
+    $hash->{helper}{extFiles}{$ck} = [time(), \@out];
     return @out;
 }
 
@@ -941,8 +1047,8 @@ sub EventCollector_WriteStats($$$) {
     my ($hash, $ym, $c) = @_;
     EventCollector_StatsAll($hash)->{months}{$ym} = {
         keys => [ sort keys %{$hash->{helper}{series} || {}} ],
-        prev => $c->{prev} || {}, d => $c->{d} || {} };
-    EventCollector_FlushStats($hash);
+        prev => $c->{prev} || {}, d => $c->{d} || {}, fmt => 3 };
+    EventCollector_FlushStatsSoon($hash);
 }
 
 # FileLog: Zwischenstand des laufenden Monats sichern (Stundenwerte + Leseposition je Datei), damit ein Neustart nicht neu einlesen muss
@@ -951,7 +1057,7 @@ sub EventCollector_SaveLive($$$) {
     my $name = $hash->{NAME};
     my $file = EventCollector_LiveFile($hash);
     my $json = eval { JSON->new->canonical->encode({
-        version => 1, ym => $ym, keys => [ sort keys %{$hash->{helper}{series} || {}} ],
+        version => 3, ym => $ym, keys => [ sort keys %{$hash->{helper}{series} || {}} ],
         h => $c->{h} || {}, prev => $c->{prev} || {}, foff => $c->{foff} || {} }) };
     return unless defined $json;
     if (open(my $fh, ">", "$file.tmp")) {
@@ -973,6 +1079,7 @@ sub EventCollector_LoadLive($$@) {
     return undef unless (ref($d) eq 'HASH' && ($d->{ym} // '') eq $ym && ref($d->{h}) eq 'HASH' && ref($d->{foff}) eq 'HASH');
     my $want = join(',', sort keys %{$hash->{helper}{series} || {}});
     return undef unless (join(',', @{$d->{keys} || []}) eq $want);
+    return undef if (EventCollector_NeedBalance($hash) && ($d->{version} // 1) < 3);     # alte Stundenwerte ohne Positiv/Negativ-Anteile
     my %have = map { $_ => 1 } @rf;
     foreach my $f (keys %{$d->{foff}}) {                      # Dateien müssen noch da sein und dürfen nicht kleiner geworden sein
         return undef unless ($have{$f});
@@ -981,11 +1088,51 @@ sub EventCollector_LoadLive($$@) {
     return { offset => 0, h => $d->{h}, prev => (ref($d->{prev}) eq 'HASH' ? $d->{prev} : {}), final => 0, foff => $d->{foff} };
 }
 
+# Plus/Minus-Aufrechnung einer Serie: (Teiler, Einheit, Art); leere Liste = keine Aufrechnung.
+#   Art rate: Leistung/Durchfluss, Wert*Zeit getrennt für positive und negative Werte; Teiler macht daraus die Menge
+#   Art sum:  Werte sind schon Mengen (z.B. kWh je Intervall), positive und negative Werte werden getrennt summiert
+# explizit: Aggregation balance (Einheit*h) bzw. balancek (k-Einheit*h).
+# Automatisch (Vorlage mit balance=1): Aggregation mean mit Rate (W, kW, MW, m3/h, l/min, Reading mit power/leistung im Namen)
+# -> Energie wird immer in kWh angezeigt: W, kW, MW sowie ein Leistungs-Reading (Name mit power/leistung, mit oder ohne Einheit) -> kWh,
+#    Mengen in Wh/MWh werden zu kWh umgerechnet; <Einheit>/h zu <Einheit>. Jede andere Einheit (kWh, Wh, m3, leer ...) mit mean oder sum:
+#    Werte sind Mengen, Summe je Vorzeichen in der Einheit der Serie. Ausgenommen sind Messwerte wie °C, %, hPa, V, A.
+sub EventCollector_BalSpec($$) {
+    my ($s, $auto) = @_;
+    my ($agg, $u) = ($s->{agg}, $s->{unit} // "");
+    return (3600,    $u ne "" ? $u . 'h'       : "", 'rate') if ($agg eq 'balance');
+    return (3600000, $u ne "" ? 'k' . $u . 'h' : "", 'rate') if ($agg eq 'balancek');
+    return () unless ($auto && ($agg eq 'mean' || $agg eq 'sum'));
+    if ($agg eq 'mean') {
+        # Rate nach Einheit: die Anzeigeeinheit ergibt sich aus der Rate (W -> kWh)
+        return (3600000, 'kWh', 'rate') if ($u eq 'W');
+        return (3600,    'kWh', 'rate') if ($u eq 'kW');
+        return (3.6,     'kWh', 'rate') if ($u eq 'MW');
+        return (3600,    $1, 'rate') if ($u =~ /^(.+)\/h$/);
+        return (60,      $1, 'rate') if ($u =~ /^(.+)\/min$/);
+        return (1,       $1, 'rate') if ($u =~ /^(.+)\/s$/);
+        # Leistungs-Reading (Name enthält power/leistung/watt): Werte sind W; angezeigt wird die vom Anwender gesetzte Einheit
+        if (($s->{reading} // "") =~ /power|leistung|watt|pwr/i) {
+            return (3600000, 'kWh', 'rate');
+        }
+    }
+    return () if ($u =~ /^(?:°|%|hPa|mbar|lx|dB|ppm|[VAK]$|Hz)/);                      # Messwerte, die man nicht summiert
+    return (1000,    'kWh', 'sum') if ($u eq 'Wh');                                     # Energie wird immer in kWh angezeigt
+    return (0.001,   'kWh', 'sum') if ($u eq 'MWh');
+    return (1, $u, 'sum');                                                              # sonst: Werte sind Mengen (kWh, m3, ...), getrennt nach Vorzeichen summieren
+}
+
+# true, wenn eine Serie aufgerechnet wird (Statistik im Format 3 nötig)
+sub EventCollector_NeedBalance($) {
+    my ($hash) = @_;
+    my $auto = EventCollector_Look($hash->{NAME}, 'period')->{balance} ? 1 : 0;
+    return scalar(grep { scalar(EventCollector_BalSpec($_, $auto)) } values %{$hash->{helper}{series} || {}}) ? 1 : 0;
+}
+
 sub EventCollector_LoadStats($$) {
     my ($hash, $ym) = @_;
     my $d = EventCollector_StatsAll($hash)->{months}{$ym};
     return undef unless (ref($d) eq 'HASH' && ref($d->{d}) eq 'HASH');
-    return { final => 1, offset => 0, d => $d->{d}, prev => (ref($d->{prev}) eq 'HASH' ? $d->{prev} : {}),
+    return { final => 1, offset => 0, fmt => ($d->{fmt} // 1), d => $d->{d}, prev => (ref($d->{prev}) eq 'HASH' ? $d->{prev} : {}),
              keys => { map { $_ => 1 } @{$d->{keys} || []} } };
 }
 
@@ -1029,6 +1176,20 @@ sub EventCollector_LastValues($$) {
     return \%last;
 }
 
+# Ist die Statistik des Monats ohne Aufbau verfügbar (RAM oder Statistikdatei)? Dann ist ein Zugriff billig.
+sub EventCollector_MonthCached($$$) {
+    my ($hash, $ym, $needHourly) = @_;
+    my $curYm = strftime("%Y-%m", localtime());
+    return 1 if ($ym ge $curYm);
+    my $raw = (EventCollector_RawFiles($hash, $ym))[0];
+    return 1 unless ($raw);                                  # nichts aufzubauen
+    my $c = $hash->{helper}{stats}{$ym};
+    return 1 if ($c && $c->{final} && (!$needHourly || $c->{h}));
+    return 0 if ($needHourly);
+    my $sc = EventCollector_LoadStats($hash, $ym) or return 0;
+    return (grep { !$sc->{keys}{$_} } keys %{$hash->{helper}{series} || {}}) ? 0 : 1;
+}
+
 sub EventCollector_MonthStats($$$) {
     my ($hash, $ym, $needHourly) = @_;
     my $stats = $hash->{helper}{stats} ||= {};
@@ -1038,16 +1199,18 @@ sub EventCollector_MonthStats($$$) {
     my $ext   = EventCollector_Ext($hash);
     my $c     = $stats->{$ym};
 
+    my $needBal = EventCollector_NeedBalance($hash);
     if ($c && $c->{final}) {
-        if (!$needHourly || $c->{h} || !$raw) { $c->{used} = time(); return $c; }
-        $c = undef;   # Stundenwerte verdrängt -> aus Rohdaten neu aufbauen
+        if ((!$needHourly || $c->{h} || !$raw) && (!$needBal || ($c->{fmt} // 1) >= 3 || !$raw)) { $c->{used} = time(); return $c; }
+        $c = undef;   # Stundenwerte verdrängt bzw. altes Format ohne Positiv/Negativ-Anteile -> aus Rohdaten neu aufbauen
     }
     # abgeschlossener Monat: Statistikdatei reicht, wenn keine Stundenwerte gebraucht werden
     if (!$c && $ym lt $curYm && (!$needHourly || !$raw)) {
         my $sc = EventCollector_LoadStats($hash, $ym);
         if ($sc) {
             my $complete = !grep { !$sc->{keys}{$_} } keys %{$hash->{helper}{series} || {}};
-            if ($complete || !$raw) { $sc->{used} = time(); return $stats->{$ym} = $sc; }
+            my $fmtOk    = !$needBal || ($sc->{fmt} // 1) >= 3;
+            if (($complete && $fmtOk) || !$raw) { $sc->{used} = time(); return $stats->{$ym} = $sc; }
         }
     }
     if (!$raw) { delete $stats->{$ym}; return undef; }
@@ -1058,7 +1221,7 @@ sub EventCollector_MonthStats($$$) {
         if (!$c && $ym eq $curYm) { $c = EventCollector_LoadLive($hash, $ym, @rf); $stats->{$ym} = $c if ($c); }
         my $fresh = !$c || grep { !/\.gz$/ && (-s $_ // 0) < ($c->{foff}{$_} // 0) } @rf;
         if ($fresh) {
-            $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0, foff => {} };
+            $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0, foff => {}, fmt => 3 };
             my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1));
             my $ms   = EventCollector_MonthStart($ym);
             $c->{prev}{$_} = [$ms, $seed->{$_}] foreach (keys %$seed);
@@ -1082,7 +1245,7 @@ sub EventCollector_MonthStats($$$) {
         my $isGz = ($raw =~ /\.gz$/);
         my $size = $isGz ? 0 : (-s $raw // 0);
         if (!$c || $isGz || $size < $c->{offset}) {
-            $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0 };
+            $c = $stats->{$ym} = { offset => 0, h => {}, prev => {}, final => 0, fmt => 3 };
             my $seed = EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1));
             my $ms   = EventCollector_MonthStart($ym);
             $c->{prev}{$_} = [$ms, $seed->{$_}] foreach (keys %$seed);
@@ -1144,6 +1307,7 @@ sub EventCollector_Aggregate($$$$) {
     my $series = $hash->{helper}{series} || {};
     my $curYm  = strftime("%Y-%m", localtime($now));
     my (%slots, %slotOf);
+    my $balAuto = EventCollector_Look($hash->{NAME}, 'period')->{balance} ? 1 : 0;
 
     my @months;
     if ($stop > $start) {
@@ -1162,7 +1326,13 @@ sub EventCollector_Aggregate($$$$) {
         }
     };
 
+    # Erster Aufruf ohne Cache: nicht länger als ~1 s aufbauen (FHEM wäre sonst blockiert). Der Rest kommt in
+    # späteren Aufrufen bzw. im Hintergrund; das Ergebnis ist dann "partial" und das Frontend lädt nach.
+    my $deadline = time() + 1;
+    my $partial  = 0;
+    $hash->{helper}{lastPartial} = 0;
     foreach my $m (@months) {
+        if ($m ne $curYm && time() > $deadline && !EventCollector_MonthCached($hash, $m, $period eq 'hour')) { $partial = 1; next; }
         my $c = EventCollector_MonthStats($hash, $m, $period eq 'hour');
         if ($c) {
             my $src = ($c->{final} && $period ne 'hour') ? $c->{d} : $c->{h};
@@ -1184,6 +1354,10 @@ sub EventCollector_Aggregate($$$$) {
         }
     }
     EventCollector_EvictHourly($hash);
+    if ($partial) {
+        $hash->{helper}{lastPartial} = 1;
+        InternalTimer(gettimeofday() + 0.5, "EventCollector_PrebuildStep", $hash, 0) if (EventCollector_Ext($hash));
+    }
 
     my @slotList;
     for (my $t = EventCollector_SlotStart($period, $start); $t < $stop; $t = EventCollector_NextSlot($period, $t)) {
@@ -1194,6 +1368,8 @@ sub EventCollector_Aggregate($$$$) {
     foreach my $s (EventCollector_SeriesList($hash)) {
         my $k = $s->{key};
         my $agg = $s->{agg};
+        my @bs  = EventCollector_BalSpec($s, $balAuto);
+        $agg = 'balance' if (@bs);
         my @d;
         foreach my $t (@slotList) {
             my $a = $slots{$k}{$t};
@@ -1202,50 +1378,102 @@ sub EventCollector_Aggregate($$$$) {
                 next;
             }
             if (!$a) { push @d, [$t * 1000, undef]; next; }   # vor dem ersten Wert: Lücke
+            if (@bs) {    # [Zeit, Saldo, positiv, negativ]
+                my ($pp, $nn) = $bs[2] eq 'sum' ? (($a->[11] // 0) / $bs[0], ($a->[12] // 0) / $bs[0])
+                                                : (($a->[9] // 0) / $bs[0], ($a->[10] // 0) / $bs[0]);
+                push @d, [$t * 1000, EventCollector_R($pp + $nn), EventCollector_R($pp), EventCollector_R($nn)];
+                next;
+            }
             my $mean = $a->[1] > 0 ? $a->[0] / $a->[1] : $a->[7];
             my $v = $agg eq 'min' ? $a->[2] : $agg eq 'max' ? $a->[3] : $agg eq 'last' ? $a->[7] : $mean;
             push @d, [$t * 1000, EventCollector_R($v), EventCollector_R($a->[2]), EventCollector_R($a->[3])];
         }
-        push @out, { key => $k, dev => $s->{dev}, reading => $s->{reading}, unit => $s->{unit}, label => $s->{label}, agg => $agg, data => \@d };
+        my $unit = @bs ? $bs[1] : $s->{unit};     # z.B. W -> kWh
+        push @out, { key => $k, dev => $s->{dev}, reading => $s->{reading}, unit => $unit, label => $s->{label}, agg => $agg, data => \@d };
     }
     return \@out;
 }
 
 # Rohdaten (Verlauf): echte Event-Zeitpunkte, Startwert + Haltewert bis jetzt
-# FileLog: nur den angezeigten Zeitbereich lesen (plus kurzer Vorlauf für den Startwert).
-# 0 = nicht möglich (gepackte Datei, Serie ohne Wert im Vorlauf) -> der Aufrufer liest den ganzen Monat.
+# Nur den angezeigten Zeitbereich lesen (Halbierungssuche in großen Dateien), eigene Logs wie FileLog.
+# Fehlt ein Startwert im Vorlauf von 3 h, wird schrittweise weiter zurück nur nach dem Startwert gesucht.
+# 0 = nicht möglich (gepackte Datei) -> der Aufrufer liest den ganzen Monat.
 sub EventCollector_RawRange($$$$$$) {
     my ($hash, $start, $stop, $lim, $seed, $pts) = @_;
     my $watch = $hash->{helper}{watch} || {};
-    my $back  = $start - 3 * 3600;
-    my $k0 = strftime("%Y-%m-%d_%H:%M:%S", localtime($back));
-    my $k1 = strftime("%Y-%m-%d_%H:%M:%S", localtime($lim));
-    my (@files, %seen);
-    my $ym     = strftime("%Y-%m", localtime($back));
-    my $lastYm = strftime("%Y-%m", localtime(($stop > $start ? $stop : $start + 1) - 1));
-    while ($ym le $lastYm) {
-        foreach my $f (EventCollector_RawFiles($hash, $ym)) {
-            return 0 if ($f =~ /\.gz$/);
-            push @files, $f unless ($seen{$f}++);
+    my @keys  = keys %{$hash->{helper}{series} || {}};
+    my $key   = sub { strftime("%Y-%m-%d_%H:%M:%S", localtime($_[0])) };
+    my $files = sub {        # Dateien für [t0, t1), undef bei gepackten Dateien
+        my ($t0, $t1) = @_;
+        my (@f, %seen);
+        my $ym     = strftime("%Y-%m", localtime($t0));
+        my $lastYm = strftime("%Y-%m", localtime(($t1 > $t0 ? $t1 : $t0 + 1) - 1));
+        while ($ym le $lastYm) {
+            foreach my $f (EventCollector_RawFiles($hash, $ym)) {
+                return undef if ($f =~ /\.gz$/);
+                push @f, $f unless ($seen{$f}++);
+            }
+            $ym = EventCollector_ShiftMonth($ym, 1);
         }
-        $ym = EventCollector_ShiftMonth($ym, 1);
-    }
-    my %tc;
-    my $cb = sub {
-        my ($Y, $M, $D, $h, $mi, $s, $dv, $rd, $v) = @_;
-        my $k = $watch->{"$dv:$rd"} or return;
-        my $ts = ($tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y)) + $mi * 60 + $s;
-        return if ($ts >= $lim);
-        if ($ts < $start) { $seed->{$k} = $v; return; }
-        push @{$pts->{$k}}, [$ts * 1000, $v];
+        return \@f;
     };
-    foreach my $f (@files) { EventCollector_ReadRange($hash, $f, $k0, $k1, $cb) or return 0; }
-    foreach my $k (keys %{$hash->{helper}{series} || {}}) { return 0 unless (defined $seed->{$k}); }
+    my %tc;
+    my $tsOf = sub { my ($Y, $M, $D, $h, $mi, $s) = @_; ($tc{"$Y$M$D$h"} //= timelocal(0, 0, $h, $D, $M - 1, $Y)) + $mi * 60 + $s };
+
+    my $back = $start - 3 * 3600;
+    my $fl = $files->($back, $stop > $start ? $stop : $start + 1) or return 0;
+    my $cb = sub {
+        my $k = $watch->{"$_[6]:$_[7]"} or return;
+        my $ts = $tsOf->(@_);
+        return if ($ts >= $lim);
+        if ($ts < $start) { $seed->{$k} = $_[8]; return; }
+        push @{$pts->{$k}}, [$ts * 1000, $_[8]];
+    };
+    foreach my $f (@$fl) { EventCollector_ReadRange($hash, $f, $key->($back), $key->($lim), $cb) or return 0; }
+
+    foreach my $span (2 * 86400, 35 * 86400) {
+        my %miss = map { $_ => 1 } grep { !defined $seed->{$_} } @keys;
+        last unless (%miss);
+        my $b2  = $start - $span;
+        my $fl2 = $files->($b2, $back) or return 0;
+        my %got;
+        my $cb2 = sub { my $k = $watch->{"$_[6]:$_[7]"} or return; $got{$k} = $_[8] if ($miss{$k}); };
+        foreach my $f (@$fl2) { EventCollector_ReadRange($hash, $f, $key->($b2), $key->($back - 1), $cb2) or return 0; }
+        $seed->{$_} = $got{$_} foreach (keys %got);
+        $back = $b2;
+    }
+    if (grep { !defined $seed->{$_} } @keys) {       # länger still: letzter Wert des Vormonats (aus der Statistik, billig)
+        my $lv = EventCollector_LastValues($hash, EventCollector_ShiftMonth(strftime("%Y-%m", localtime($back)), -1));
+        $seed->{$_} //= $lv->{$_} foreach (keys %$lv);
+    }
     return 1;
 }
 
-sub EventCollector_RawData($$$) {
-    my ($hash, $start, $end) = @_;
+# Verlauf ausdünnen (M4): je Pixel-Spalte erster, kleinster, größter und letzter Wert.
+# Die Linie sieht gleich aus, JSON und Browser müssen aber nur noch ~4 Punkte je Pixel verarbeiten.
+sub EventCollector_Decimate($$$$) {
+    my ($d, $t0, $t1, $n) = @_;
+    return $d if (!$n || @$d <= 4 * $n || $t1 <= $t0);
+    my $w = ($t1 - $t0) / $n;
+    my (@out, $cb, $f, $mn, $mx, $l);
+    my $flush = sub {
+        return unless ($f);
+        my %seen;
+        push @out, sort { $a->[0] <=> $b->[0] } grep { !$seen{$_}++ } ($f, $mn, $mx, $l);
+    };
+    foreach my $p (@$d) {
+        my $b = int(($p->[0] - $t0) / $w);
+        if (!defined $cb || $b != $cb) { $flush->(); ($cb, $f, $mn, $mx, $l) = ($b, $p, $p, $p, $p); next; }
+        $mn = $p if ($p->[1] < $mn->[1]);
+        $mx = $p if ($p->[1] > $mx->[1]);
+        $l  = $p;
+    }
+    $flush->();
+    return \@out;
+}
+
+sub EventCollector_RawData($$$;$) {
+    my ($hash, $start, $end, $maxPts) = @_;
     my $now   = int(time());
     my $stop  = $end < $now ? $end : $now;
     my $watch = $hash->{helper}{watch} || {};
@@ -1254,7 +1482,7 @@ sub EventCollector_RawData($$$) {
     my $ym     = strftime("%Y-%m", localtime($start));
     my $lastYm = strftime("%Y-%m", localtime(($stop > $start ? $stop : $start + 1) - 1));
     my (%seed, %pts, %tc);
-    my $fast = EventCollector_Ext($hash) ? EventCollector_RawRange($hash, $start, $stop, $lim, \%seed, \%pts) : 0;
+    my $fast = EventCollector_RawRange($hash, $start, $stop, $lim, \%seed, \%pts);
     if (!$fast) { %seed = %{ EventCollector_LastValues($hash, EventCollector_ShiftMonth($ym, -1)) }; %pts = (); }
     my $archived = 0;
 
@@ -1298,8 +1526,9 @@ sub EventCollector_RawData($$$) {
             push @d, [$stop * 1000, $d[-1][1]];
             $ext = 1;
         }
+        my $dd = EventCollector_Decimate(\@d, $start * 1000, $stop * 1000, $maxPts);
         push @out, { key => $k, dev => $s->{dev}, reading => $s->{reading}, unit => $s->{unit}, label => $s->{label},
-                     agg => $s->{agg}, ext => $ext, data => \@d };
+                     agg => $s->{agg}, ext => $ext, data => $dd };
     }
     return wantarray ? (\@out, $archived) : \@out;
 }
@@ -1323,7 +1552,7 @@ sub EventCollector_ArchiveStep($) {
     my $f = shift @cand;
     my ($ym) = $f =~ $pat;
     EventCollector_MonthStats($hash, $ym, 0);
-    if (!EventCollector_HasStats($hash, $ym)) {
+    if (!EventCollector_HasStats($hash, $ym) || !EventCollector_FlushStatsNow($hash)) {
         Log3 $name, 2, EventCollector_Out("EventCollector $name: keine Statistik für $ym, Rohdaten bleiben erhalten");
         return "Fehler: Statistik $ym fehlt";
     }
@@ -1380,6 +1609,15 @@ sub EventCollector_LiveStep($) {
 
 sub EventCollector_EarliestYear($) {
     my ($hash) = @_;
+    my $c = $hash->{helper}{earliest};
+    return $c->[1] if ($c && time() - $c->[0] < 600);
+    my $y = EventCollector_EarliestYearScan($hash);
+    $hash->{helper}{earliest} = [time(), $y];
+    return $y;
+}
+
+sub EventCollector_EarliestYearScan($) {
+    my ($hash) = @_;
     if (EventCollector_Ext($hash)) {
         my $cy = (localtime())[5] + 1900;
         foreach my $y ($cy - 15 .. $cy) {
@@ -1393,11 +1631,20 @@ sub EventCollector_EarliestYear($) {
         next unless ($f =~ /-(\d{4})-\d\d\.(?:log|log\.gz|stats\.json)$/);
         $min = $1 if (!defined $min || $1 < $min);
     }
+    foreach my $ym (keys %{EventCollector_StatsAll($hash)->{months} || {}}) {     # Rohdaten gelöscht: Jahre aus der Statistik
+        my ($sy) = $ym =~ /^(\d{4})-/ or next;
+        $min = $sy if (!defined $min || $sy < $min);
+    }
     return $min;
 }
 
-sub EventCollector_ChartData($$$;$) {
-    my ($hash, $period, $anchor, $hours) = @_;
+sub EventCollector_ChartData($$$;$$) {
+    my ($hash, $period, $anchor, $hours, $maxPts) = @_;
+    my $t0 = gettimeofday();
+    # maxPts: Breite des Diagramms in Pixeln (nur Linienansichten im Verlauf), 0 = nicht ausdünnen
+    $maxPts = (defined $maxPts && $maxPts =~ /^\d+$/) ? $maxPts : 0;
+    $maxPts = 5000 if ($maxPts > 5000);
+    $maxPts = 50   if ($maxPts && $maxPts < 50);
     # Verlauf heute: letzte <hours> Stunden (Parameter, sonst Attribut chartHours, sonst 24), max. 7 Tage
     $hours = AttrVal($hash->{NAME}, "chartHours", 24) unless (defined $hours && $hours =~ /^\d+(\.\d+)?$/);
     $hours = 24 unless ($hours =~ /^\d+(\.\d+)?$/ && $hours > 0);
@@ -1429,13 +1676,19 @@ sub EventCollector_ChartData($$$;$) {
 
     my ($series, $archived) = (undef, 0);
     $hash->{helper}{lastArchived} = 0;
-    if ($period eq 'raw') { ($series, $archived) = EventCollector_RawData($hash, $start, $end); }
+    if ($period eq 'raw') { ($series, $archived) = EventCollector_RawData($hash, $start, $end, $maxPts); }
     else { $series = EventCollector_Aggregate($hash, $period, $start, $end); $archived = $hash->{helper}{lastArchived}; }
 
-    return JSON->new->canonical->encode({
+    my $json = JSON->new->encode({       # ohne canonical: Reihenfolge egal, spart das Sortieren
         period => $period, start => $start * 1000, end => $end * 1000,
-        now => $now * 1000, live => $live, archived => $archived ? 1 : 0, series => $series
+        now => $now * 1000, live => $live, archived => $archived ? 1 : 0,
+        partial => ($period ne 'raw' && $hash->{helper}{lastPartial}) ? 1 : 0, series => $series
     });
+    my $dt = gettimeofday() - $t0;
+    my $np = 0; $np += scalar(@{$_->{data} || []}) foreach (@$series);
+    Log3 $hash->{NAME}, ($dt > 1 ? 3 : 5), sprintf("EventCollector %s: chartData %s %.3f s, %d Punkte, %d Bytes",
+                                                   $hash->{NAME}, $period, $dt, $np, length($json));
+    return $json;
 }
 
 sub EventCollector_YearlyReport($$) {
@@ -1454,6 +1707,8 @@ sub EventCollector_YearlyReport($$) {
             my $u = $s->{unit} ne "" ? " " . EventCollector_In($s->{unit}) : "";
             if ($s->{agg} eq 'delta' || $s->{agg} eq 'sum') {
                 push @lines, sprintf("  %-28s | %s: %10.3f%s", $s->{key}, ($s->{agg} eq 'delta' ? 'Verbrauch' : 'Summe'), $p->[1], $u);
+            } elsif ($s->{agg} =~ /^balance/) {
+                push @lines, sprintf("  %-28s | positiv %10.3f | negativ %10.3f | Netto %10.3f%s", $s->{key}, $p->[2] // 0, $p->[3] // 0, $p->[1], $u);
             } else {
                 push @lines, sprintf("  %-28s | Ø %9.2f | Min %9.2f | Max %9.2f%s", $s->{key}, $p->[1], $p->[2] // 0, $p->[3] // 0, $u);
             }
@@ -1472,7 +1727,7 @@ sub EventCollector_Get($@) {
     return "\"get $name\" needs at least one argument" unless (defined $cmd);
 
     if ($cmd eq "chartData") {
-        my $res = eval { EventCollector_ChartData($hash, $args[0], $args[1], $args[2]) };
+        my $res = eval { EventCollector_ChartData($hash, $args[0], $args[1], $args[2], $args[3]) };
         return $res if (defined $res);
         (my $err = $@ || 'unbekannter Fehler') =~ s/ at \S+ line \d+.*//s;
         return JSON->new->encode({ error => "$err" });
@@ -1571,6 +1826,7 @@ sub EventCollector_Set($@) {
         my $arg = $args[0] // "current";
         my $dir = EventCollector_GetLogDir($hash);
         $hash->{helper}{stats} = {};
+        delete $hash->{helper}{earliest};
         my $ext = EventCollector_Ext($hash);      # mit fileLog nie Logdateien löschen, nur den Statistik-Cache
         if ($arg eq "all") {
             my $n = 0;
@@ -1631,7 +1887,7 @@ sub EventCollector_Attr($$$$) {
         EventCollector_LoadBuffer($hash) if ($init_done);
         InternalTimer(gettimeofday() + 1, "EventCollector_PrebuildStep", $hash, 0) if ($init_done);
     }
-    elsif ($attr =~ /^(card|gauge)Readings$/) {      # nur die der aktuellen Anzeigeart (beim Start setzt Startup nach)
+    elsif ($attr =~ /^(card|gauge|donut)Readings$/) {      # nur die der aktuellen Anzeigeart (beim Start setzt Startup nach)
         EventCollector_ApplyCardReadings($hash, $cmd eq "set" ? $val : "") if (!$init_done || $1 eq EventCollector_P($name));
     }
     elsif ($attr eq "seriesColors" && $cmd eq "set") {
@@ -1641,12 +1897,12 @@ sub EventCollector_Attr($$$$) {
         }
     }
     elsif ($attr eq "displayMode") {
-        return "displayMode: card, chart oder gauge erwartet" if ($cmd eq "set" && $val !~ /^(card|chart|gauge)$/);
+        return "displayMode: card, chart, gauge oder donut erwartet" if ($cmd eq "set" && $val !~ /^(card|chart|gauge|donut)$/);
         my $disp = $cmd eq "set" ? $val : "card";     # Attribut ist hier noch nicht gespeichert
         $hash->{helper}{stats} = {};
         EventCollector_SetAttrList($hash, $disp);
         if ($init_done) {
-            EventCollector_ApplyCardReadings($hash, AttrVal($name, ($disp eq 'gauge' ? 'gauge' : 'card') . "Readings", ""));
+            EventCollector_ApplyCardReadings($hash, AttrVal($name, ($disp eq 'chart' ? 'card' : $disp) . "Readings", ""));
             InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0);
         }
     }
@@ -1658,28 +1914,30 @@ sub EventCollector_Attr($$$$) {
         $hash->{helper}{stats} = {};
         # Statistik-Cache stammt aus der bisherigen Quelle -> verwerfen (Logdateien bleiben unberührt)
         EventCollector_DeleteAllStats($hash) if ($init_done);
-        delete $hash->{helper}{prebuilt};
+        delete $hash->{helper}{$_} foreach (qw(prebuilt extFiles extIdx earliest));
         InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0) if ($init_done);
         InternalTimer(gettimeofday() + 1, "EventCollector_PrebuildStep", $hash, 0) if ($init_done);
     }
     elsif ($attr eq "logDir") {
         return "logDir: Verzeichnis $val existiert nicht" if ($cmd eq "set" && $init_done && !-d $val);
+        EventCollector_FlushStatsNow($hash);
         $hash->{helper}{stats} = {};
+        delete $hash->{helper}{$_} foreach (qw(statsAll earliest));
         InternalTimer(gettimeofday(), "EventCollector_UpdateLogfileReading", $hash, 0) if ($init_done);
     }
-    elsif ($attr =~ /^((card|gauge)(MaxPoints|BufferSaveInterval)|interval|graphHeight)$/ && $cmd eq "set") {
+    elsif ($attr =~ /^((card|gauge|donut)(MaxPoints|BufferSaveInterval)|interval|graphHeight)$/ && $cmd eq "set") {
         return "$attr: ganze Zahl erwartet" if ($val !~ /^\d+$/);
     }
-    elsif ($attr eq "gaugeScale" && $cmd eq "set") {
+    elsif ($attr =~ /^(gauge|donut)Scale$/ && $cmd eq "set") {
         # je Zeile (oder durch | getrennt): "<spec>" für alle oder "<device:reading>=<spec>" für eine Serie
         foreach my $line (split(/\s*(?:\n|\|)\s*/, $val)) {
             next if ($line =~ /^\s*$/);
             my ($key, $spec) = $line =~ /^([^\s=]+)\s*=\s*(.*)$/ ? ($1, $2) : ("", $line);
             my $err = EventCollector_CheckGauge($spec);
-            return "gaugeScale" . ($key ne "" ? " ($key)" : "") . ": $err" if ($err);
+            return "$attr" . ($key ne "" ? " ($key)" : "") . ": $err" if ($err);
         }
     }
-    elsif ($attr =~ /^(ecDebug|(card|gauge)(ShowExtremes|Background)|chartMinMaxBand|gaugeTrend)$/ && $cmd eq "set") {
+    elsif ($attr =~ /^(ecDebug|(card|gauge|donut)(ShowExtremes|Background|HideTitle)|(gauge|donut)Trend)$/ && $cmd eq "set") {
         return "$attr: on oder off erwartet" if ($val !~ /^(on|off)$/);
     }
     elsif ($attr eq "seriesLabel" && $cmd eq "set") {
@@ -1694,7 +1952,16 @@ sub EventCollector_Attr($$$$) {
     elsif ($attr eq "chartHours" && $cmd eq "set") {
         return "chartHours: Zahl > 0 bis 168 erwartet (z.B. 2, 4, 48)" if ($val !~ /^\d+(\.\d+)?$/ || $val <= 0 || $val > 168);
     }
-    elsif ($attr =~ /^(card|gauge)Hours$/ && $cmd eq "set") {
+    elsif ($attr eq "donutAxis" && $cmd eq "set") {
+        return "$attr: percent, value oder off erwartet" if ($val !~ /^(percent|value|off)$/);
+    }
+    elsif ($attr eq "donutAxisUnit" && $cmd eq "set") {
+        return "$attr: Einheit ohne Leerzeichen erwartet (none = ohne Einheit)" if ($val =~ /\s/);
+    }
+    elsif ($attr eq "donutType" && $cmd eq "set") {
+        return "$attr: donut, half, pie, rings oder radial erwartet" if ($val !~ /^(donut|half|pie|rings|radial)$/);
+    }
+    elsif ($attr =~ /^(card|gauge|donut)Hours$/ && $cmd eq "set") {
         return "$attr: Zahl > 0 erwartet (z.B. 1 oder 0.5)" if ($val !~ /^\d+(\.\d+)?$/ || $val <= 0);
     }
     return undef;
@@ -1774,7 +2041,7 @@ sub EventCollector_BuildHTML($$) {
     my $name = $hash->{NAME};
     my $mode = EventCollector_Mode($name);
     my $disp = EventCollector_Display($name);
-    my $p    = EventCollector_P($name);      # card* bzw. gauge*
+    my $p    = EventCollector_P($name);      # card*, gauge* bzw. donut*
 
     EventCollector_ApplyWatchList($hash, AttrVal($name, "watchList", "")) unless ($hash->{helper}{series});
     EventCollector_ApplyCardReadings($hash, AttrVal($name, "${p}Readings", "")) unless ($hash->{helper}{info});
@@ -1793,29 +2060,32 @@ sub EventCollector_BuildHTML($$) {
         display        => $disp,
         fw             => $FW_ME // '/fhem',
         series         => \@series,
-        height         => 0 + AttrVal($name, "graphHeight", { card => 110, gauge => 150, chart => 280 }->{$disp}),
-        chartStyle     => AttrVal($name, "chartStyle", "gradient"),
-        cardStyle      => AttrVal($name, "${p}Style", "gradient"),     # card/gauge: Werte aus card* bzw. gauge*
+        height         => 0 + AttrVal($name, "graphHeight", { card => 110, gauge => 150, donut => (AttrVal($name, "donutType", "") eq 'radial' ? 260 : 170), chart => 280 }->{$disp}),
+        chartStyle     => (AttrVal($name, "chartStyle", "gradient") =~ /^(?:neon|dark)$/ ? "gradient" : AttrVal($name, "chartStyle", "gradient")),
+        cardStyle      => AttrVal($name, "${p}Style", "gradient"),     # card/gauge/donut: Werte aus card*, gauge* bzw. donut*
         cardHours      => 0 + AttrVal($name, "${p}Hours", 0),
         cardLayout     => $disp eq 'card' ? AttrVal($name, "cardLayout", "stacked") : "stacked",
         cardBg         => EventCollector_On($name, "${p}Background"),
         cardTitle      => AttrVal($name, "${p}Title", ""),
+        hideTitle      => EventCollector_On($name, "${p}HideTitle"),
         seriesColors   => AttrVal($name, "seriesColors", ""),
         info           => [ map { { label => $_->{label}, dev => $_->{dev}, reading => $_->{reading}, unit => $_->{unit},
                                     value => ReadingsVal($_->{dev}, $_->{reading}, "") } } @{$hash->{helper}{info} || []} ],
         hideSeries     => AttrVal($name, "hideSeries", ""),
-        gridLines      => AttrVal($name, "chartGridLines", "y"),
-        posNeg         => AttrVal($name, "positiveNegativeColors", ""),
-        showExtremes   => EventCollector_On($name, "${p}ShowExtremes"),
-        gauge          => AttrVal($name, "gaugeScale", ""),
-        gaugeTrend     => EventCollector_On($name, "gaugeTrend"),
+        lookRaw        => EventCollector_Look($name, 'raw'),
+        lookPeriod     => EventCollector_Look($name, 'period'),
+        balanceLabels  => AttrVal($name, "chartBalanceLabels", ""),
+        showExtremes   => $disp eq 'donut' ? 0 : EventCollector_On($name, "${p}ShowExtremes"),
+        gauge          => AttrVal($name, $disp eq 'donut' ? "donutScale" : "gaugeScale", ""),
+        gaugeTrend     => EventCollector_On($name, $disp eq 'donut' ? "donutTrend" : "gaugeTrend"),
+        donutType      => AttrVal($name, "donutType", "donut"),
+        donutAxis      => AttrVal($name, "donutAxis", "percent"),
+        donutAxisUnit  => AttrVal($name, "donutAxisUnit", ""),
         showHeader     => EventCollector_HeaderMode(AttrVal($name, "chartShowHeaderValues", "top")),
-        showBand       => EventCollector_On($name, "chartMinMaxBand"),
         seriesLabel    => AttrVal($name, "seriesLabel", "reading"),
         defaultView    => AttrVal($name, "chartDefaultView", "raw"),
         chartHours     => 0 + AttrVal($name, "chartHours", 24),
-        lineMode       => AttrVal($name, "chartLineMode", "step"),
-        chartType      => AttrVal($name, "chartType", "auto"),
+        refWidth       => ($width =~ /^(\d+)px$/ ? 0 + $1 : 600),     # volle Breite für den Verlauf
         maxLen         => 0 + AttrVal($name, "${p}MaxPoints", 60),
         echarts        => AttrVal($name, "echartsUrl", $EventCollector_Echarts),
         isDetail       => $isDetail ? 1 : 0,
@@ -1826,7 +2096,7 @@ sub EventCollector_BuildHTML($$) {
     $cfg{fileLog} = EventCollector_Ext($hash);
     my $icon = AttrVal($name, "icon", "");     # Standard-FHEM-Attribut des Devices
     $cfg{iconHtml} = ($icon ne "" && defined &FW_makeImage) ? (FW_makeImage($icon, $icon, "ecCardIcon") // "") : "";
-    # frisch angelegt (weder displayMode noch watchList): in der Detailansicht Card, Gauge oder Chart wählen lassen
+    # frisch angelegt (weder displayMode noch watchList): in der Detailansicht Card, Gauge, Donut oder Chart wählen lassen
     $cfg{chooseMode} = ($isDetail && !defined $attr{$name}{displayMode} && !defined $attr{$name}{watchList}) ? 1 : 0;
     if ($isDetail) {
         $cfg{watchList}    = AttrVal($name, "watchList", "");
@@ -1864,11 +2134,12 @@ sub EventCollector_BuildHTML($$) {
 <h3>EventCollector</h3>
 <ul>
   Collects numeric events of any devices and displays them as an ECharts diagram in FHEMWEB.<br>
-  Three display types (attribute <a href="#EventCollector-attr-displayMode">displayMode</a>):
+  Four display types (attribute <a href="#EventCollector-attr-displayMode">displayMode</a>):
   <ul>
     <li><b>card</b> &ndash; mini card with live sparkline.
         Values are kept in RAM and saved to a small JSON buffer file. No readings, no event flood.</li>
     <li><b>gauge</b> &ndash; one gauge per series (wrapping to further rows if space is short), optionally with a thin trend line. Storage like card.</li>
+    <li><b>donut</b> &ndash; donut, half ring or pie of the current values (shares), or concentric rings (one per series, also as 270&deg; radial bars). Storage like card.</li>
     <li><b>chart</b> &ndash; full diagram with buttons <i>History / Hours / Days / Months / Years</i>.
         Values are written to monthly log files, aggregates to monthly statistics files.</li>
   </ul>
@@ -1887,12 +2158,12 @@ sub EventCollector_BuildHTML($$) {
   <a id="EventCollector-define"></a>
   <b>Define</b>
   <ul>
-    <code>define &lt;name&gt; EventCollector [card|chart|gauge]</code><br>
+    <code>define &lt;name&gt; EventCollector [card|chart|gauge|donut]</code><br>
     The argument sets <a href="#EventCollector-attr-displayMode">displayMode</a>.
-    Without argument the detail view asks once which of the three should be shown.<br>
+    Without argument the detail view asks once which display type should be shown.<br>
     Then set the attribute <a href="#EventCollector-attr-watchList">watchList</a>, or use the menu below the diagram in the detail view.<br>
     The attribute list only offers the common attributes and those of the current display type:
-    <code>card</code> the card* attributes, <code>gauge</code> the gauge* attributes, <code>chart</code> the chart* attributes.
+    <code>card</code> the card* attributes, <code>gauge</code> the gauge* attributes, <code>donut</code> the donut* attributes, <code>chart</code> the chart* attributes.
     Already set attributes of other display types are kept.
   </ul>
   <br>
@@ -1928,8 +2199,9 @@ sub EventCollector_BuildHTML($$) {
     <li><b>logContent [lines] [YYYY-MM]</b><br>
       Shows the last lines (default 30, newest first) of the log file of the current or given month, also from .gz files.</li>
     <a id="EventCollector-get-chartData"></a>
-    <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [hours]</b><br>
-      Returns the diagram data as JSON. Used internally by the frontend.</li>
+    <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [hours] [maxPts]</b><br>
+      Returns the diagram data as JSON. Used internally by the frontend. <code>maxPts</code> (diagram width in pixels) thins out
+      the history of line views to about 4 points per pixel (first/min/max/last), the curve stays visually identical. Duration and size of each request are logged at verbose 5 (verbose 3 if slower than 1 s).</li>
     <a id="EventCollector-get-fileLogCheck"></a>
     <li><b>fileLogCheck</b><br>
       Checks the attribute <a href="#EventCollector-attr-fileLog">fileLog</a>: shows the file pattern, the files found for the current month,
@@ -1947,7 +2219,7 @@ sub EventCollector_BuildHTML($$) {
   <b>Readings</b>
   <ul>
     <li><b>state</b> &ndash; number of configured series</li>
-    <li><b>logfile</b> &ndash; current log file (chart) or buffer file (card, gauge)</li>
+    <li><b>logfile</b> &ndash; current log file (chart) or buffer file (card, gauge, donut)</li>
     <li><b>yearlyReport_YYYY</b> &ndash; time of the last yearly report</li>
   </ul>
   <br>
@@ -1959,15 +2231,17 @@ sub EventCollector_BuildHTML($$) {
     <li><b>watchList</b> &lt;device&gt;:&lt;reading&gt;[:&lt;unit&gt;[:&lt;aggregation&gt;[:&lt;label&gt;]]] ...<br>
       Series to collect, separated by spaces. The unit must not contain spaces or colons.<br>
       Aggregation for hours/days/months/years: <code>mean</code> (default, time-weighted), <code>min</code>, <code>max</code>,
-      <code>last</code>, <code>sum</code> (sum of values), <code>delta</code> (meter reading &rarr; consumption).<br>
+      <code>last</code>, <code>sum</code> (sum of values), <code>delta</code> (meter reading &rarr; consumption),
+      <code>balance</code> / <code>balancek</code> (signed value, e.g. power with import positive and feed-in negative: the positive and the negative part are integrated
+      over time separately per period, <code>W</code> &rarr; <code>Wh</code> with <code>balance</code>, <code>W</code> &rarr; <code>kWh</code> with <code>balancek</code>; the diagram shows both parts stacked and the net result).<br>
       Without unit but with aggregation: <code>device:reading::delta</code><br>
       Optional label as 5th field, underscore = space (like cardReadings). The editor always writes the aggregation:
       <code>Fridge:power:W:mean:Power_now</code>. Easiest via the label field in the editor.<br>
       The label is used in legend, header, tooltip and gauge. Without label the name follows <a href="#EventCollector-attr-seriesLabel">seriesLabel</a>.<br>
       Example: <code>attr ec watchList WZ:temperature:&deg;C Meter:energy:kWh:delta:Consumption</code></li>
     <a id="EventCollector-attr-displayMode"></a>
-    <li><b>displayMode</b> card|chart|gauge<br>
-      <code>card</code> (default): mini card. <code>gauge</code>: gauges. Both keep values in RAM + buffer file.
+    <li><b>displayMode</b> card|chart|gauge|donut<br>
+      <code>card</code> (default): mini card. <code>gauge</code>: gauges. <code>donut</code>: donut / ring diagram. All three keep values in RAM + buffer file.
       <code>chart</code>: full diagram, monthly log files.</li>
     <a id="EventCollector-attr-logDir"></a>
     <li><b>logDir</b> &lt;directory&gt;<br>
@@ -1977,25 +2251,22 @@ sub EventCollector_BuildHTML($$) {
       Minimum time between two stored values, separately for each series. The first value after the interval is stored, values in between are discarded (no averaging). Default 0 = every value.</li>
     <a id="EventCollector-attr-graphWidth"></a>
     <li><b>graphWidth</b> &lt;pixels or CSS value&gt;<br>
-      Width of the widget, e.g. <code>550</code> or <code>100%</code>. Default 360 (card, gauge) / 600 (chart).</li>
+      Width of the widget, e.g. <code>550</code> or <code>100%</code>. Default 360 (card, gauge, donut) / 600 (chart).</li>
     <a id="EventCollector-attr-graphHeight"></a>
     <li><b>graphHeight</b> &lt;pixels&gt;<br>
-      Height of the diagram area, for gauge the height of the gauges. Default 110 (card) / 150 (gauge) / 280 (chart).</li>
+      Height of the diagram area, for gauge the height of the gauges. Default 110 (card) / 150 (gauge) / 170 (donut) / 280 (chart).</li>
     <a id="EventCollector-attr-seriesColors"></a>
     <li><b>seriesColors</b> &lt;device&gt;:&lt;reading&gt;=#rrggbb[|#rrggbb] ...<br>
       Colour per series, optionally a second colour for negative values (e.g. red for import, green for feed-in) with a dotted zero line.
       Easiest via the colour picker in the menu of the detail view.<br>
       Example: <code>attr ec seriesColors Meter:power=#e53935|#43a047</code></li>
-    <a id="EventCollector-attr-positiveNegativeColors"></a>
-    <li><b>positiveNegativeColors</b> &lt;colour positive&gt;,&lt;colour negative&gt;<br>
-      Global plus/minus colours. Card/gauge trend line: first series; diagram: all series. Ignored for series that have a negative colour in seriesColors.</li>
     <a id="EventCollector-attr-hideSeries"></a>
     <li><b>hideSeries</b> &lt;key or device&gt; ...<br>
       Hides series without removing them from the watchList. Key = device and reading joined by underscore (e.g. <code>WZ_temperature</code>) or a device name.</li>
     <a id="EventCollector-attr-seriesLabel"></a>
     <li><b>seriesLabel</b> reading|device|full<br>
       How series and cardReadings without own label are named in legend, header and tooltip (default <code>reading</code>).<br>
-      <code>reading</code>: reading name only (device is added only if two devices have the same reading) &middot;
+      <code>reading</code>: reading name only (identical names are numbered: <code>temperature</code>, <code>temperature (2)</code>) &middot;
       <code>device</code>: device name only &middot; <code>full</code>: always device &middot; reading.<br>
       Applies only to series without their own label (5th field of the watchList / label field in the editor).</li>
     <a id="EventCollector-attr-echartsUrl"></a>
@@ -2004,7 +2275,9 @@ sub EventCollector_BuildHTML($$) {
       and set e.g. <code>/fhem/pgm2/echarts.min.js</code>.</li>
     <a id="EventCollector-attr-ecDebug"></a>
     <li><b>ecDebug</b> on|off<br>
-      <code>on</code> shows a small debug line (version, mode, number of series) below the widget.</li>
+      <code>on</code> shows a debug bar below each widget. It logs size changes of the module parts and of all surrounding elements
+      (skin), scrolling, viewport changes (mobile address bar), focus and the state before/after each click.
+      Buttons: <i>Kopieren</i> (log to clipboard), <i>Sprung!</i> (set a marker), <i>Log</i> (show), <i>Leeren</i> (clear).</li>
     <a id="EventCollector-attr-disable"></a>
     <li><b>disable</b> 0|1<br>
       Stops collecting. Display continues.</li>
@@ -2032,6 +2305,9 @@ sub EventCollector_BuildHTML($$) {
     <a id="EventCollector-attr-cardTitle"></a>
     <li><b>cardTitle</b> &lt;text&gt;<br>
       Title of the card (layout side or together with icon). Default: device name of the first series.</li>
+    <a id="EventCollector-attr-cardHideTitle"></a>
+    <li><b>cardHideTitle</b> on|off<br>
+      <code>on</code> hides the title of the card (title row and the series name above the large value). An icon, if set, stays visible. Default off.</li>
     <a id="EventCollector-attr-cardReadings"></a>
     <li><b>cardReadings</b> &lt;device&gt;:&lt;reading&gt;[:&lt;unit&gt;[:&lt;label&gt;]] ...<br>
       Additional values shown in the card but not drawn (e.g. meter totals). Underscore in the label = space. Updated live.<br>
@@ -2060,6 +2336,9 @@ sub EventCollector_BuildHTML($$) {
     <a id="EventCollector-attr-gaugeBackground"></a><b>gaugeBackground</b>, <a id="EventCollector-attr-gaugeTitle"></a><b>gaugeTitle</b>, <a id="EventCollector-attr-gaugeReadings"></a><b>gaugeReadings</b> (values below the gauges),
     <a id="EventCollector-attr-gaugeHours"></a><b>gaugeHours</b> (window of the trend line), <a id="EventCollector-attr-gaugeMaxPoints"></a><b>gaugeMaxPoints</b>, <a id="EventCollector-attr-gaugeBufferSaveInterval"></a><b>gaugeBufferSaveInterval</b>,
     <a id="EventCollector-attr-gaugeShowExtremes"></a><b>gaugeShowExtremes</b> (min/max marked on the arc).<br><br>
+    <a id="EventCollector-attr-gaugeHideTitle"></a>
+    <li><b>gaugeHideTitle</b> on|off<br>
+      <code>on</code> hides the title row and the series name inside each gauge. An icon, if set, stays visible. Default off.</li>
     <a id="EventCollector-attr-gaugeScale"></a>
     <li><b>gaugeScale</b> on | off | [&lt;min&gt; &lt;max&gt;] [&lt;preset&gt; | &lt;color&gt;,&lt;color&gt;,... | &lt;upTo&gt;:&lt;color&gt; ...]<br>
       Range and colours of the gauges (one per series, at least 120 px wide each; if space is short they wrap to the next row). Easiest via the editor in the detail view.<br>
@@ -2079,336 +2358,100 @@ sub EventCollector_BuildHTML($$) {
   </ul>
   <br>
 
+  <b>Attributes &ndash; donut / ring (displayMode donut)</b>
+  <ul>
+    The following work like the card attributes of the same name:
+    <a id="EventCollector-attr-donutStyle"></a><b>donutStyle</b> (colour palette and background, without <code>bars</code>),
+    <a id="EventCollector-attr-donutBackground"></a><b>donutBackground</b>, <a id="EventCollector-attr-donutTitle"></a><b>donutTitle</b>,
+    <a id="EventCollector-attr-donutHideTitle"></a><b>donutHideTitle</b>, <a id="EventCollector-attr-donutReadings"></a><b>donutReadings</b> (values below the diagram),
+    <a id="EventCollector-attr-donutHours"></a><b>donutHours</b> (window of the trend line), <a id="EventCollector-attr-donutMaxPoints"></a><b>donutMaxPoints</b>, <a id="EventCollector-attr-donutBufferSaveInterval"></a><b>donutBufferSaveInterval</b>.<br><br>
+    <a id="EventCollector-attr-donutType"></a>
+    <li><b>donutType</b> donut|half|pie|rings|radial<br>
+      <code>donut</code> (default): ring with one segment per series, share of the current values, total in the middle (if all series have the same unit).
+      <code>half</code>: half ring. <code>pie</code>: full pie. Negative values count with their amount and are drawn in the negative colour of
+      <a href="#EventCollector-attr-seriesColors">seriesColors</a>.<br>
+      <code>rings</code>: one concentric ring per series (first series outside), filled from min to max of <a href="#EventCollector-attr-donutScale">donutScale</a>.<br>
+      <code>radial</code>: like <code>rings</code>, but each ring runs over 270&deg; (starting at the top, clockwise), name and value are written at the start of the ring,
+      a scale runs around the outside (see <a href="#EventCollector-attr-donutAxis">donutAxis</a>). No separate legend. Default height 260.<br>
+      The legend next to the diagram shows value and share; click a series to hide / show it.</li>
+    <a id="EventCollector-attr-donutScale"></a>
+    <li><b>donutScale</b> same syntax as <a href="#EventCollector-attr-gaugeScale">gaugeScale</a><br>
+      For <code>rings</code> / <code>radial</code>: range and colours of each ring (without setting: from the unit, otherwise up to the highest value seen).
+      For all types: <code>device:reading=off</code> leaves a series out of the diagram.<br>
+      Example: <code>attr d1 donutScale 0 100 | Meter:power=0 5000 power | WZ:battery=off</code></li>
+    <a id="EventCollector-attr-donutAxis"></a>
+    <li><b>donutAxis</b> percent|value|off<br>
+      Scale around the rings of <code>radial</code>. <code>percent</code> (default): 0&ndash;100 %. <code>value</code>: values of the scale of the first series
+      (min&ndash;max from <a href="#EventCollector-attr-donutScale">donutScale</a>, round steps), useful if all rings share one range. <code>off</code>: no scale, the rings get the space.</li>
+    <a id="EventCollector-attr-donutAxisUnit"></a>
+    <li><b>donutAxisUnit</b> &lt;unit&gt;<br>
+      Unit of the scale labels. Default: <code>%</code> with <code>percent</code>, unit of the first series with <code>value</code>. <code>none</code> = no unit.
+      With <code>value</code>, units with SI prefix are converted (series in <code>W</code>, <code>donutAxisUnit kW</code> &rarr; 0, 1, 2, 3 kW).<br>
+      Example: <code>attr d1 donutAxis value</code>, <code>attr d1 donutAxisUnit kW</code></li>
+    <a id="EventCollector-attr-donutTrend"></a>
+    <li><b>donutTrend</b> on|off<br>
+      Thin trend line below the diagram. Default off.</li>
+  </ul>
+  <br>
+
   <b>Attributes &ndash; diagram (displayMode chart)</b>
   <ul>
+    <a id="EventCollector-attr-chartPresetRaw"></a>
+    <li><b>chartPresetRaw</b> none|fein|kraeftig|flaeche|stufen|farbverlauf|band|spannelinie|balken|saeulen|lollipop|kerze|balkenspanne|gestapelt|saldo|bilanz|minmax|streifen|striche|pillen|vorhang|halo|schatten|pegel|thermo|wolke|schichten<br>
+      Fertiges Aussehen f&uuml;r die Ansicht <i>Verlauf</i> (heute, letzte Stunden). Die gleiche Auswahl gibt es f&uuml;r Stunden/Tage/Monate/Jahre in
+      <a href="#EventCollector-attr-chartPresetPeriod">chartPresetPeriod</a>; beide lassen sich unabh&auml;ngig w&auml;hlen. Farben und Hintergrund kommen aus
+      <a href="#EventCollector-attr-chartStyle">chartStyle</a> bzw. dem FHEM-Theme. Explizit gesetzte Attribute
+      (<a href="#EventCollector-attr-chartLineModeRaw">chartLineModeRaw</a>, <a href="#EventCollector-attr-chartGridRaw">chartGridRaw</a>) gewinnen vor der Vorlage, alles andere (Ansicht, Linienst&auml;rke, F&uuml;llung &hellip;) kommt aus der Vorlage.<br>
+      Linien: <code>fein</code> d&uuml;nn &middot; <code>kraeftig</code> dick und weich ohne Gitter &middot; <code>flaeche</code> kr&auml;ftige F&uuml;llung &middot; <code>stufen</code> Stufenlinie mit F&uuml;llung &middot;
+      <code>farbverlauf</code> Linie f&auml;rbt sich nach dem Wert (blau &rarr; rot; bei mehreren Serien hell &rarr; dunkel in der Serienfarbe) &middot; <code>vorhang</code> F&uuml;llung h&auml;ngt von der Linie nach oben &middot;
+      <code>halo</code> Linie mit breitem Schein &middot; <code>schatten</code> Linie mit Schlagschatten &middot; <code>schichten</code> gestapelte Fl&auml;chen (mehrere Serien).<br>
+      Spannen: <code>band</code> Linie mit Min/Max-Band &middot; <code>wolke</code> nur weiches Min/Max-Band &middot; <code>spannelinie</code> Min/Max-Striche mit Linie durch die Mittelwerte &middot;
+      <code>minmax</code> senkrechter Strich von Min bis Max mit Punkt beim Mittelwert &middot; <code>kerze</code> schwebender Balken von Min bis Max mit Strich beim Mittelwert &middot; <code>pillen</code> Min/Max als abgerundete Pille.<br>
+      Balken: <code>balken</code> breit &middot; <code>saeulen</code> d&uuml;nn &middot; <code>pegel</code> runde F&uuml;llstandsbalken auf heller Schiene &middot; <code>thermo</code> Balken f&auml;rben sich nach dem Wert (wie <code>farbverlauf</code>) &middot;
+      <code>balkenspanne</code> Balken mit Min/Max-Strich &middot; <code>gestapelt</code> gestapelte Balken (mehrere Z&auml;hler) &middot; <code>saldo</code> (auch <code>bilanz</code>, alter Name) wie <code>gestapelt</code>, aber nur das &auml;u&szlig;ere St&uuml;ck gerundet (positiv oben, negativ unten) plus Saldo-Linie (Summe aller Balken). Die watchList muss nicht ge&auml;ndert werden, je Serie wird automatisch gerechnet: Leistung oder Durchfluss (W, kW, MW, m&sup3;/h, l/min &hellip;; auch ein Reading mit power/leistung im Namen ohne Einheit) mit Aggregation <code>mean</code> wird je Zeitabschnitt in die positive und die negative Menge aufgerechnet (Energie wird immer in kWh angezeigt: W, kW, MW &rarr; kWh, m&sup3;/h &rarr; m&sup3;). Alle anderen Einheiten (kWh, Wh &rarr; kWh, MWh &rarr; kWh, m&sup3;, auch ohne Einheit) werden als Mengen mit Vorzeichen behandelt (z.B. kWh je Intervall, plus = Bezug, minus = Einspeisung) und je Zeitabschnitt getrennt nach Vorzeichen summiert, bei Aggregation <code>mean</code> oder <code>sum</code>. Messwerte wie &deg;C, %, hPa, V, A bleiben unber&uuml;hrt. Z&auml;hlerst&auml;nde (<code>delta</code>) sind Verbrauch und werden nicht aufgeteilt; zwei Z&auml;hler (Bezug/Einspeisung) zeigt <code>gestapelt</code>. Der Tooltip zeigt beide Mengen und den Saldo (Beschriftung: chartBalanceLabels). Nur f&uuml;r Stunden/Tage/Monate/Jahre, der Verlauf zeigt weiter die Leistung.<br>
+      Sonderformen: <code>lollipop</code> Stiel mit Punkt &middot; <code>striche</code> nur ein Strich auf Mittelwert-H&ouml;he je Zeitabschnitt &middot;
+      <code>streifen</code> W&auml;rmestreifen: je Zeitabschnitt ein Farbstreifen, jede Serie in einer eigenen Spur (ohne Y-Achse).<br>
+      Min/Max stehen nur bei Aggregation <code>mean</code> zur Verf&uuml;gung, andere Serien werden ohne Strich gezeichnet.</li>
+    <a id="EventCollector-attr-chartPresetPeriod"></a>
+    <li><b>chartPresetPeriod</b> none|fein|kraeftig|flaeche|stufen|farbverlauf|band|spannelinie|balken|saeulen|lollipop|kerze|balkenspanne|gestapelt|saldo|bilanz|minmax|streifen|striche|pillen|vorhang|halo|schatten|pegel|thermo|wolke|schichten<br>
+      Wie <a href="#EventCollector-attr-chartPresetRaw">chartPresetRaw</a>, aber f&uuml;r <i>Stunden / Tage / Monate / Jahre</i>. Gleiche Auswahl.</li>
     <a id="EventCollector-attr-chartStyle"></a>
-    <li><b>chartStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass<br>
-      Colours, areas and background of the diagram, in all views (default <code>gradient</code>). Same styles as cardStyle:<br>
-      <code>gradient</code> (default) line with gradient area, <code>line</code> lines only (slightly thicker), <code>neon</code> dark background with glowing lines,
-      <code>dark</code> dark background with normal colours, <code>pastel</code> pastel colours, <code>sunset</code> warm colours (orange/pink/violet),
-      <code>ocean</code> blue/turquoise, <code>mono</code> shades of blue with thin lines, <code>glass</code> transparent background with border.<br>
-      Bars or stacked bars: see <a href="#EventCollector-attr-chartType">chartType</a>.</li>
+    <li><b>chartStyle</b> gradient|line|pastel|sunset|ocean|mono|glass<br>
+      Farbpalette des Diagramms, in allen Ansichten (Standard <code>gradient</code>). Der Hintergrund kommt immer aus dem FHEM-Theme.
+      <code>gradient</code> Standardfarben, <code>line</code> Standardfarben mit etwas dickeren Linien, <code>pastel</code> Pastellt&ouml;ne, <code>sunset</code> warm (orange/pink/violett),
+      <code>ocean</code> blau/t&uuml;rkis, <code>mono</code> Blaut&ouml;ne, <code>glass</code> transparent mit Rahmen. Die Form bestimmen
+      <a href="#EventCollector-attr-chartPresetRaw">chartPresetRaw</a> und <a href="#EventCollector-attr-chartPresetPeriod">chartPresetPeriod</a>.</li>
     <a id="EventCollector-attr-chartDefaultView"></a>
     <li><b>chartDefaultView</b> raw|hour|day|month|year<br>
       View on first opening (default <code>raw</code> = history). Afterwards the browser remembers the last chosen view.</li>
     <a id="EventCollector-attr-chartHours"></a>
     <li><b>chartHours</b> &lt;hours&gt;<br>
       Time window of the history view for today, e.g. <code>2</code>, <code>4</code> or <code>48</code> (default 24, max. 168 = 7 days).
-      Can also be changed in the diagram: click on &quot;Last 24 h&quot;; the browser remembers the choice.</li>
-    <a id="EventCollector-attr-chartType"></a>
-    <li><b>chartType</b> auto|line|bar|stacked<br>
-      Diagram type for hours/days/months/years. <code>auto</code> (default): series with aggregation <code>delta</code>/<code>sum</code> as bars, all others as lines.
-      <code>line</code>: all series as lines. <code>bar</code>: all series as bars side by side. <code>stacked</code>: all series as stacked bars
-      (per y axis, e.g. consumption of several meters). The history view always shows lines (see chartLineMode).</li>
-    <a id="EventCollector-attr-chartLineMode"></a>
-    <li><b>chartLineMode</b> step|line|smooth<br>
-      Line type. In the history view: <code>step</code> (default) shows the value valid until the next event, <code>line</code> connects points directly, <code>smooth</code> rounds the line.
-      In hours/days/months/years only <code>smooth</code> has an effect (rounded lines); bars are not affected.</li>
-    <a id="EventCollector-attr-chartGridLines"></a>
-    <li><b>chartGridLines</b> none|x|y|both<br>
-      Grid lines (default <code>y</code>).</li>
-    <a id="EventCollector-attr-chartShowHeaderValues"></a>
-    <li><b>chartShowHeaderValues</b> top|left|right|off<br>
-      Position of the current values: <code>top</code> (default) above the diagram, <code>left</code> / <code>right</code> listed beside the diagram, <code>off</code> hidden.
-      With <code>left</code>/<code>right</code> the list moves above/below the diagram automatically on narrow screens.</li>
-    <a id="EventCollector-attr-chartMinMaxBand"></a>
-    <li><b>chartMinMaxBand</b> on|off<br>
-      Shows a min/max band around mean values in hours/days/months/years (default on).</li>
-    <a id="EventCollector-attr-chartRawKeepMonths"></a>
-    <li><b>chartRawKeepMonths</b> &lt;months&gt;<br>
-      Archives raw data older than the given number of months (default: off). Days/months/years stay available through the statistics files.
-      Runs daily from 03:00, one file every 30 s, see also <a href="#EventCollector-set-archiveNow">archiveNow</a>.
-      Raw data is only touched if the statistics file of that month exists.</li>
-    <a id="EventCollector-attr-chartRawArchive"></a>
-    <li><b>chartRawArchive</b> gzip|delete<br>
-      <code>gzip</code> (default): pack to .log.gz, history and hours remain readable (slower).
-      <code>delete</code>: delete raw data, history and hours are no longer available for these months.</li>
-    <a id="EventCollector-attr-fileLog"></a>
-    <li><b>fileLog</b> &lt;FileLog device&gt;<br>
-      Reads the diagram data from the files of an existing FileLog instead of the own log files. Not set (default): the module collects and stores its own data as before.<br>
-      With <code>fileLog</code> the module writes <b>no</b> raw data itself and never changes or deletes FileLog files; the FileLog keeps running as usual.
-      Live updates of the diagram still work. File patterns of the FileLog may be monthly, daily or yearly (<code>%Y-%m</code>, <code>%Y-%m-%d</code>, <code>%Y</code>).
-      Lines <code>&lt;device&gt; &lt;reading&gt;: &lt;value&gt;</code> and state lines without reading (<code>&lt;device&gt; on</code>, series <code>device:state</code>) are read.<br>
-      The statistics cache is dropped when the attribute is set or removed, so the diagram is rebuilt from the new source.
-      <a href="#EventCollector-attr-chartRawKeepMonths">chartRawKeepMonths</a> and <a href="#EventCollector-set-archiveNow">archiveNow</a> are not used,
-      <a href="#EventCollector-set-deleteLog">deleteLog</a> only removes the statistics cache.
-      Only for displayMode <code>chart</code>.<br>
-      In the detail view, choosing <i>Chart</i> on a new device asks whether the module collects itself or reads a FileLog (drop-down of the defined FileLogs);
-      the menu below the diagram then offers the readings found in the file for selection.
-      Reading the files is incremental: the start of each month in the file is remembered, only new lines are read afterwards.<br>
-      Example: <code>attr myChart fileLog FileLog_Temp</code></li>
-  </ul>
-  <br>
-
-  <b>Files</b> (in logDir)
-  <ul>
-    <li><code>&lt;name&gt;-YYYY-MM.log</code> &ndash; raw values (chart), one line per value, FileLog compatible</li>
-    <li><code>&lt;name&gt;-YYYY-MM.log.gz</code> &ndash; archived raw values</li>
-    <li><code>&lt;name&gt;.stats.json</code> &ndash; daily values of all completed months (one file)</li>
-    <li><code>&lt;name&gt;.live.json</code> &ndash; fileLog only: interim state of the current month incl. read positions, so a restart does not re-read the log</li>
-    <li><code>&lt;name&gt;-buffer.json</code> &ndash; buffer of card / gauge</li>
-  </ul>
-  On <code>rename</code> all these files are renamed to the new device name. <code>delete</code> keeps them (see <a href="#EventCollector-set-deleteLog">deleteLog</a>).
-</ul>
-
-=end html
-
-=begin html_DE
-
-<a id="EventCollector"></a>
-<h3>EventCollector</h3>
-<ul>
-  Sammelt numerische Events beliebiger Devices und zeigt sie als ECharts-Diagramm in FHEMWEB an.<br>
-  Drei Anzeigearten (Attribut <a href="#EventCollector-attr-displayMode">displayMode</a>):
-  <ul>
-    <li><b>card</b> &ndash; Mini-Card mit Live-Kurve.
-        Werte liegen im RAM und werden in einer kleinen JSON-Bufferdatei gesichert. Keine Readings, keine Event-Flut.</li>
-    <li><b>gauge</b> &ndash; ein Rundinstrument je Serie (bei wenig Platz in mehreren Zeilen), optional mit d&uuml;nner Verlaufslinie. Speicherung wie card.</li>
-    <li><b>chart</b> &ndash; vollst&auml;ndiges Diagramm mit den Buttons <i>Verlauf / Stunden / Tage / Monate / Jahre</i>.
-        Werte werden in Monats-Logdateien geschrieben, Auswertungen in Monats-Statistikdateien.</li>
-  </ul>
-  <br>
-  <b>Umgang mit den Daten</b>
-  <ul>
-    <li>Alle Serien liegen auf einer echten Zeitachse &ndash; Events verschiedener Devices m&uuml;ssen nicht gleichzeitig kommen.</li>
-    <li>Ein Wert gilt bis zum n&auml;chsten Event (FHEM sendet meist nur bei &Auml;nderung). Es werden keine k&uuml;nstlichen Nullen eingef&uuml;gt.</li>
-    <li>Mittelwerte sind zeitgewichtet. Z&auml;hler (Aggregation <code>delta</code>) werden in Verbrauch pro Zeitraum umgerechnet;
-        ein sinkender Wert gilt als neuer Z&auml;hlerzyklus. Zeitr&auml;ume ohne Event z&auml;hlen als 0.</li>
-    <li>Nicht-numerische Werte: <code>on/off, open/closed, true/false, yes/no, present/absent</code> werden zu 1/0.
-        Werte mit Einheit (z.B. <code>21.5 &deg;C</code>) werden erkannt.</li>
-  </ul>
-  <br>
-
-  <a id="EventCollector-define"></a>
-  <b>Define</b>
-  <ul>
-    <code>define &lt;name&gt; EventCollector [card|chart|gauge]</code><br>
-    Die Angabe setzt <a href="#EventCollector-attr-displayMode">displayMode</a>.
-    Ohne Angabe fragt die Detailansicht einmalig, was angezeigt werden soll.<br>
-    Danach das Attribut <a href="#EventCollector-attr-watchList">watchList</a> setzen oder das Men&uuml; unter dem Diagramm in der Detailansicht verwenden.<br>
-    Die Attributliste zeigt nur die gemeinsamen Attribute und die der aktuellen Anzeigeart:
-    <code>card</code> die card*-, <code>gauge</code> die gauge*-, <code>chart</code> die chart*-Attribute.
-    Bereits gesetzte Attribute anderer Anzeigearten bleiben erhalten.
-  </ul>
-  <br>
-
-  <a id="EventCollector-set"></a>
-  <b>Set</b>
-  <ul>
-    <a id="EventCollector-set-deleteLog"></a>
-    <li><b>deleteLog [current|all|YYYY-MM]</b><br>
-      L&ouml;scht Log-, gz- und Statistikdateien des aktuellen oder eines bestimmten Monats.
-      <code>all</code> l&ouml;scht alle Dateien des Ger&auml;ts inklusive Bufferdatei und leert den RAM-Puffer der Mini-Card.<br>
-      <code>delete &lt;name&gt;</code> allein l&ouml;scht keine Dateien (wie FileLog). Alles entfernen: erst <code>set &lt;name&gt; deleteLog all</code>, dann <code>delete &lt;name&gt;</code>.</li>
-    <a id="EventCollector-set-yearlyReport"></a>
-    <li><b>yearlyReport [YYYY]</b><br>
-      Zeigt einen Textbericht pro Monat (Mittel/Min/Max bzw. Verbrauch) f&uuml;r das angegebene Jahr (Standard: aktuelles Jahr).</li>
-    <a id="EventCollector-set-clear"></a>
-    <li><b>clear</b><br>
-      Leert den RAM-Puffer der Mini-Card, die Bufferdatei und den Statistik-Zwischenspeicher. Logdateien bleiben unber&uuml;hrt.</li>
-    <a id="EventCollector-set-saveBuffer"></a>
-    <li><b>saveBuffer</b><br>
-      Schreibt den RAM-Puffer der Mini-Card sofort in die Bufferdatei.</li>
-    <a id="EventCollector-set-archiveNow"></a>
-    <li><b>archiveNow</b><br>
-      Startet die Archivierung der Rohdaten gem&auml;&szlig; <a href="#EventCollector-attr-chartRawKeepMonths">chartRawKeepMonths</a> sofort
-      (eine Datei pro Aufruf, weitere folgen alle 30 s).</li>
-  </ul>
-  <br>
-
-  <a id="EventCollector-get"></a>
-  <b>Get</b>
-  <ul>
-    <a id="EventCollector-get-logContent"></a>
-    <li><b>logContent [Zeilen] [YYYY-MM]</b><br>
-      Zeigt die letzten Zeilen (Standard 30, neueste oben) der Logdatei des aktuellen oder angegebenen Monats, auch aus .gz-Dateien.</li>
-    <a id="EventCollector-get-chartData"></a>
-    <li><b>chartData &lt;raw|hour|day|month|year&gt; &lt;YYYY-MM-DD&gt; [Stunden]</b><br>
-      Liefert die Diagrammdaten als JSON. Wird intern vom Frontend verwendet.</li>
-    <a id="EventCollector-get-fileLogCheck"></a>
-    <li><b>fileLogCheck</b><br>
-      Pr&uuml;ft das Attribut <a href="#EventCollector-attr-fileLog">fileLog</a>: zeigt das Dateimuster, die gefundenen Dateien des aktuellen Monats,
-      wie viele Zeilen erkannt werden und zur watchList passen, und die h&auml;ufigsten device:reading-Paare in der Datei.</li>
-    <a id="EventCollector-get-fileLogReadings"></a>
-    <li><b>fileLogReadings [FileLog-Device]</b><br>
-      Liefert die in den FileLog-Dateien gefundenen device:reading-Paare als JSON. Wird intern vom Men&uuml; zur Auswahl der Readings verwendet.</li>
-    <a id="EventCollector-get-readings"></a>
-    <li><b>readings &lt;Device&gt;</b><br>
-      Liefert die Reading-Namen eines Devices. Wird intern vom Men&uuml; verwendet.</li>
-  </ul>
-  <br>
-
-  <a id="EventCollector-readings"></a>
-  <b>Readings</b>
-  <ul>
-    <li><b>state</b> &ndash; Anzahl der konfigurierten Serien</li>
-    <li><b>logfile</b> &ndash; aktuelle Logdatei (chart) bzw. Bufferdatei (card, gauge)</li>
-    <li><b>yearlyReport_YYYY</b> &ndash; Zeitpunkt des letzten Jahresberichts</li>
-  </ul>
-  <br>
-
-  <a id="EventCollector-attr"></a>
-  <b>Attribute &ndash; gemeinsam</b>
-  <ul>
-    <a id="EventCollector-attr-watchList"></a>
-    <li><b>watchList</b> &lt;Device&gt;:&lt;Reading&gt;[:&lt;Einheit&gt;[:&lt;Aggregation&gt;[:&lt;Beschriftung&gt;]]] ...<br>
-      Zu sammelnde Serien, durch Leerzeichen getrennt. Die Einheit darf keine Leerzeichen oder Doppelpunkte enthalten.<br>
-      Aggregation f&uuml;r Stunden/Tage/Monate/Jahre: <code>mean</code> (Standard, zeitgewichtet), <code>min</code>, <code>max</code>,
-      <code>last</code>, <code>sum</code> (Summe der Werte), <code>delta</code> (Z&auml;hlerstand &rarr; Verbrauch).<br>
-      Ohne Einheit, aber mit Aggregation: <code>Device:Reading::delta</code><br>
-      Optionale Beschriftung als 5. Feld, Unterstrich = Leerzeichen (wie bei cardReadings). Der Editor schreibt die Aggregation immer mit:
-      <code>Kuehlschrank:power:W:mean:Leistung_jetzt</code>. Am einfachsten &uuml;ber das Feld Beschriftung im Editor.<br>
-      Die Beschriftung erscheint in Legende, Kopfzeile, Tooltip und Gauge. Ohne Beschriftung richtet sich der Name nach <a href="#EventCollector-attr-seriesLabel">seriesLabel</a>.<br>
-      Beispiel: <code>attr ec watchList WZ:temperature:&deg;C Zaehler:energy:kWh:delta:Verbrauch</code></li>
-    <a id="EventCollector-attr-displayMode"></a>
-    <li><b>displayMode</b> card|chart|gauge<br>
-      <code>card</code> (Standard): Mini-Card. <code>gauge</code>: Rundinstrumente. Beide speichern im RAM + Bufferdatei.
-      <code>chart</code>: vollst&auml;ndiges Diagramm, Monats-Logdateien.</li>
-    <a id="EventCollector-attr-logDir"></a>
-    <li><b>logDir</b> &lt;Verzeichnis&gt;<br>
-      Verzeichnis f&uuml;r Log-, Statistik- und Bufferdateien. Standard: <code>logdir</code> von global, sonst <code>./log</code>.</li>
-    <a id="EventCollector-attr-interval"></a>
-    <li><b>interval</b> &lt;Sekunden&gt;<br>
-      Mindestabstand zwischen zwei gespeicherten Werten, f&uuml;r jede Serie getrennt. Gespeichert wird der erste Wert nach Ablauf, Werte dazwischen werden verworfen (keine Mittelung). Standard 0 = jeder Wert.</li>
-    <a id="EventCollector-attr-graphWidth"></a>
-    <li><b>graphWidth</b> &lt;Pixel oder CSS-Wert&gt;<br>
-      Breite des Widgets, z.B. <code>550</code> oder <code>100%</code>. Standard 360 (card, gauge) / 600 (chart).</li>
-    <a id="EventCollector-attr-graphHeight"></a>
-    <li><b>graphHeight</b> &lt;Pixel&gt;<br>
-      H&ouml;he des Diagrammbereichs, bei gauge die H&ouml;he der Instrumente. Standard 110 (card) / 150 (gauge) / 280 (chart).</li>
-    <a id="EventCollector-attr-seriesColors"></a>
-    <li><b>seriesColors</b> &lt;Device&gt;:&lt;Reading&gt;=#rrggbb[|#rrggbb] ...<br>
-      Farbe pro Serie, optional eine zweite Farbe f&uuml;r negative Werte (z.B. rot f&uuml;r Bezug, gr&uuml;n f&uuml;r Einspeisung) mit gepunkteter Nulllinie.
-      Am einfachsten &uuml;ber den Farbw&auml;hler im Men&uuml; der Detailansicht.<br>
-      Beispiel: <code>attr ec seriesColors Zaehler:power=#e53935|#43a047</code></li>
-    <a id="EventCollector-attr-positiveNegativeColors"></a>
-    <li><b>positiveNegativeColors</b> &lt;Farbe positiv&gt;,&lt;Farbe negativ&gt;<br>
-      Globale Plus/Minus-Farben. Card/Gauge-Verlaufslinie: erste Serie; Diagramm: alle Serien. Wird ignoriert f&uuml;r Serien, die in seriesColors eine Negativ-Farbe haben.</li>
-    <a id="EventCollector-attr-hideSeries"></a>
-    <li><b>hideSeries</b> &lt;Schl&uuml;ssel oder Device&gt; ...<br>
-      Blendet Serien aus, ohne sie aus der watchList zu entfernen. Schl&uuml;ssel = Device und Reading mit Unterstrich verbunden (z.B. <code>WZ_temperature</code>) oder ein Device-Name.</li>
-    <a id="EventCollector-attr-seriesLabel"></a>
-    <li><b>seriesLabel</b> reading|device|full<br>
-      Benennung der Serien und cardReadings ohne eigene Beschriftung in Legende, Kopfzeile und Tooltip (Standard <code>reading</code>).<br>
-      <code>reading</code>: nur der Readingname (Ger&auml;t wird nur erg&auml;nzt, wenn zwei Ger&auml;te dasselbe Reading haben) &middot;
-      <code>device</code>: nur der Ger&auml;tename &middot; <code>full</code>: immer Ger&auml;t &middot; Reading.<br>
-      Gilt nur f&uuml;r Serien ohne eigene Beschriftung (5. Feld der watchList / Feld Beschriftung im Editor).</li>
-    <a id="EventCollector-attr-echartsUrl"></a>
-    <li><b>echartsUrl</b> &lt;URL&gt;<br>
-      Quelle der ECharts-Bibliothek. Standard: jsDelivr-CDN. F&uuml;r FHEM ohne Internet <code>echarts.min.js</code> nach <code>www/pgm2</code> kopieren
-      und z.B. <code>/fhem/pgm2/echarts.min.js</code> setzen.</li>
-    <a id="EventCollector-attr-ecDebug"></a>
-    <li><b>ecDebug</b> on|off<br>
-      <code>on</code> zeigt unter dem Widget eine kleine Debug-Zeile (Version, Modus, Anzahl Serien).</li>
-    <a id="EventCollector-attr-disable"></a>
-    <li><b>disable</b> 0|1<br>
-      Stoppt das Sammeln. Die Anzeige bleibt.</li>
-    <li><b>icon</b> (Standard-FHEM-Attribut)<br>
-      Wird im Titel der Mini-Card / Gauge angezeigt, z.B. <code>sani_solar@yellow</code>.</li>
-  </ul>
-  <br>
-
-  <b>Attribute &ndash; Mini-Card (displayMode card)</b>
-  <ul>
-    <a id="EventCollector-attr-cardStyle"></a>
-    <li><b>cardStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass|bars<br>
-      Dieselben Stile wie <a href="#EventCollector-attr-chartStyle">chartStyle</a>:<br>
-      <code>gradient</code> (Standard) Linie mit Farbverlauf, <code>line</code> nur Linien (etwas kr&auml;ftiger), <code>neon</code> dunkler Hintergrund mit leuchtenden Linien,
-      <code>dark</code> dunkler Hintergrund mit normalen Farben, <code>pastel</code> Pastellfarben, <code>sunset</code> warme Farben (Orange/Pink/Violett),
-      <code>ocean</code> Blau/T&uuml;rkis, <code>mono</code> Blaut&ouml;ne mit d&uuml;nnen Linien, <code>glass</code> transparenter Hintergrund mit Rahmen.<br>
-      Zus&auml;tzlich <code>bars</code>: alle Serien als Balken.</li>
-    <a id="EventCollector-attr-cardBackground"></a>
-    <li><b>cardBackground</b> on|off<br>
-      Kachel-Hintergrund der Karte (Standard <code>off</code> = transparent, die Karte f&uuml;gt sich in die FHEM-Seite ein). <code>on</code>: hellgraue Kachel mit runden Ecken.
-      Die Stile <code>neon</code> und <code>dark</code> behalten immer ihren dunklen Hintergrund, <code>glass</code> seinen Rahmen.</li>
-    <a id="EventCollector-attr-cardLayout"></a>
-    <li><b>cardLayout</b> stacked|side<br>
-      <code>stacked</code> (Standard): gro&szlig;er Wert oben, Diagramm darunter. <code>side</code>: Titelzeile, Werte links untereinander, Diagramm rechts.</li>
-    <a id="EventCollector-attr-cardTitle"></a>
-    <li><b>cardTitle</b> &lt;Text&gt;<br>
-      Titel der Karte (Layout side oder zusammen mit icon). Standard: Device-Name der ersten Serie.</li>
-    <a id="EventCollector-attr-cardReadings"></a>
-    <li><b>cardReadings</b> &lt;Device&gt;:&lt;Reading&gt;[:&lt;Einheit&gt;[:&lt;Beschriftung&gt;]] ...<br>
-      Zus&auml;tzliche Werte, die in der Karte angezeigt, aber nicht gezeichnet werden (z.B. Z&auml;hlerst&auml;nde). Unterstrich in der Beschriftung = Leerzeichen. Werden live aktualisiert.<br>
-      Ohne Beschriftung richtet sich der Name nach <a href="#EventCollector-attr-seriesLabel">seriesLabel</a>: <code>reading</code> (Standard) = Reading, <code>device</code> = Ger&auml;t, <code>full</code> = Ger&auml;t &middot; Reading.<br>
-      Beispiel: <code>attr ec cardReadings Zaehler:total_in:kWh:Total_in Zaehler:total_out:kWh:Total_out</code></li>
-    <a id="EventCollector-attr-cardHours"></a>
-    <li><b>cardHours</b> &lt;Stunden&gt;<br>
-      Festes Zeitfenster, z.B. <code>1</code> oder <code>0.5</code>. Standard: automatisch (Fenster der Serie mit der k&uuml;rzesten Historie,
-      damit alle Serien die volle Breite nutzen). <a href="#EventCollector-attr-cardMaxPoints">cardMaxPoints</a> ausreichend gro&szlig; w&auml;hlen.</li>
-    <a id="EventCollector-attr-cardMaxPoints"></a>
-    <li><b>cardMaxPoints</b> &lt;Anzahl&gt;<br>
-      Anzahl gespeicherter Werte pro Serie (Standard 60). Vor dem Zeichnen wird in gleich breite Zeitabschnitte gemittelt, mehr Punkte machen die Linie also nicht unruhiger.</li>
-    <a id="EventCollector-attr-cardBufferSaveInterval"></a>
-    <li><b>cardBufferSaveInterval</b> &lt;Sekunden&gt;<br>
-      Intervall f&uuml;r das Sichern des RAM-Puffers in die Bufferdatei (Standard 300). 0 = nur beim Shutdown.</li>
-    <a id="EventCollector-attr-cardShowExtremes"></a>
-    <li><b>cardShowExtremes</b> on|off<br>
-      <code>on</code> zeigt Minimum und Maximum der ersten Serie &uuml;ber die gespeicherten Werte unter dem gro&szlig;en Wert (nur Layout stacked). Standard off.</li>
-  </ul>
-  <br>
-
-  <b>Attribute &ndash; Gauge (displayMode gauge)</b>
-  <ul>
-    Wie die gleichnamigen card-Attribute wirken:
-    <a id="EventCollector-attr-gaugeStyle"></a><b>gaugeStyle</b> (wie <a href="#EventCollector-attr-cardStyle">cardStyle</a>, ohne <code>bars</code>),
-    <a id="EventCollector-attr-gaugeBackground"></a><b>gaugeBackground</b>, <a id="EventCollector-attr-gaugeTitle"></a><b>gaugeTitle</b>, <a id="EventCollector-attr-gaugeReadings"></a><b>gaugeReadings</b> (Werte unter den Instrumenten),
-    <a id="EventCollector-attr-gaugeHours"></a><b>gaugeHours</b> (Zeitfenster der Verlaufslinie), <a id="EventCollector-attr-gaugeMaxPoints"></a><b>gaugeMaxPoints</b>, <a id="EventCollector-attr-gaugeBufferSaveInterval"></a><b>gaugeBufferSaveInterval</b>,
-    <a id="EventCollector-attr-gaugeShowExtremes"></a><b>gaugeShowExtremes</b> (Min/Max am Bogen markiert).<br><br>
-    <a id="EventCollector-attr-gaugeScale"></a>
-    <li><b>gaugeScale</b> on | off | [&lt;min&gt; &lt;max&gt;] [&lt;vorlage&gt; | &lt;farbe&gt;,&lt;farbe&gt;,... | &lt;bis&gt;:&lt;farbe&gt; ...]<br>
-      Bereich und Farben der Instrumente (eins je Serie, je mindestens 120 px breit; bei wenig Platz rutschen sie in die n&auml;chste Zeile). Am einfachsten &uuml;ber den Editor in der Detailansicht.<br>
-      Nicht gesetzt / <code>on</code>: Bereich und Farben aus der Einheit (&deg;C -10..40, % 0..100, ppm 400..2000, W/kW 0..h&ouml;chster gesehener Wert; der Bereich w&auml;chst mit den Werten, auch ins Negative). Der Bogen f&uuml;llt ab 0, negative Werte nach links.<br>
-      Vorlagen: <code>temp</code>, <code>humidity</code>, <code>power</code>, <code>co2</code>.<br>
-      Farbliste mit Komma = flie&szlig;ender Verlauf von Min nach Max. <code>bis:farbe</code> = feste Abschnitte. Farben als Name oder #rrggbb.<br>
-      Beispiele:<br>
-      <code>attr g1 gaugeScale 0 40 blue,green,red</code><br>
-      <code>attr g1 gaugeScale 0 40 18:#1e88e5 24:#43a047 28:#fb8c00 40:#e53935</code><br>
-      <code>attr g1 gaugeScale -10 40 temp</code><br>
-      Eigene Einstellungen je Serie: ein Eintrag pro Zeile (oder mit <code>|</code> getrennt), <code>device:reading=&lt;einstellung&gt;</code>.
-      Eine Zeile ohne <code>=</code> gilt f&uuml;r alle &uuml;brigen Serien, <code>off</code> = keine Gauge f&uuml;r diese Serie:<br>
-      <code>attr g1 gaugeScale on | WZ:temperature=-10 40 temp | Zaehler:power=-3000 3000 red,yellow,green | WZ:battery=off</code></li>
-    <a id="EventCollector-attr-gaugeTrend"></a>
-    <li><b>gaugeTrend</b> on|off<br>
-      D&uuml;nne Verlaufslinie unter den Instrumenten. Standard on.</li>
-  </ul>
-  <br>
-
-  <b>Attribute &ndash; Diagramm (displayMode chart)</b>
-  <ul>
-    <a id="EventCollector-attr-chartStyle"></a>
-    <li><b>chartStyle</b> gradient|line|neon|dark|pastel|sunset|ocean|mono|glass<br>
-      Farben, Fl&auml;chen und Hintergrund des Diagramms, in allen Ansichten (Standard <code>gradient</code>). Dieselben Stile wie cardStyle:<br>
-      <code>gradient</code> (Standard) Linie mit Farbverlauf, <code>line</code> nur Linien (etwas kr&auml;ftiger), <code>neon</code> dunkler Hintergrund mit leuchtenden Linien,
-      <code>dark</code> dunkler Hintergrund mit normalen Farben, <code>pastel</code> Pastellfarben, <code>sunset</code> warme Farben (Orange/Pink/Violett),
-      <code>ocean</code> Blau/T&uuml;rkis, <code>mono</code> Blaut&ouml;ne mit d&uuml;nnen Linien, <code>glass</code> transparenter Hintergrund mit Rahmen.<br>
-      Balken oder gestapelte Balken: siehe <a href="#EventCollector-attr-chartType">chartType</a>.</li>
-    <a id="EventCollector-attr-chartDefaultView"></a>
-    <li><b>chartDefaultView</b> raw|hour|day|month|year<br>
-      Ansicht beim ersten &Ouml;ffnen (Standard <code>raw</code> = Verlauf). Danach merkt sich der Browser die zuletzt gew&auml;hlte Ansicht.</li>
-    <a id="EventCollector-attr-chartHours"></a>
-    <li><b>chartHours</b> &lt;Stunden&gt;<br>
-      Zeitfenster der Verlaufsansicht f&uuml;r heute, z.B. <code>2</code>, <code>4</code> oder <code>48</code> (Standard 24, max. 168 = 7 Tage).
-      Auch direkt im Diagramm umschaltbar: auf &bdquo;Letzte 24 h&ldquo; klicken; der Browser merkt sich die Auswahl.</li>
-    <a id="EventCollector-attr-chartType"></a>
-    <li><b>chartType</b> auto|line|bar|stacked<br>
-      Diagrammart f&uuml;r Stunden/Tage/Monate/Jahre. <code>auto</code> (Standard): Serien mit Aggregation <code>delta</code>/<code>sum</code> als Balken, alle anderen als Linie.
-      <code>line</code>: alle Serien als Linie. <code>bar</code>: alle Serien als Balken nebeneinander. <code>stacked</code>: alle Serien als gestapelte Balken
-      (je Y-Achse, z.B. Verbrauch mehrerer Z&auml;hler). Die Verlaufsansicht zeigt immer Linien (siehe chartLineMode).</li>
-    <a id="EventCollector-attr-chartLineMode"></a>
-    <li><b>chartLineMode</b> step|line|smooth<br>
-      Linienart. Im Verlauf: <code>step</code> (Standard) zeigt den Wert, der bis zum n&auml;chsten Event gilt, <code>line</code> verbindet die Punkte direkt, <code>smooth</code> rundet die Linie.
-      In Stunden/Tagen/Monaten/Jahren wirkt nur <code>smooth</code> (gerundete Linien); Balken sind nicht betroffen.</li>
-    <a id="EventCollector-attr-chartGridLines"></a>
-    <li><b>chartGridLines</b> none|x|y|both<br>
-      Gitterlinien (Standard <code>y</code>).</li>
+      Can also be changed in the diagram: click on &quot;Last 24 h&quot;; the browser remembers the choice.<br>
+      The window applies to the full width (<a href="#EventCollector-attr-graphWidth">graphWidth</a> in pixels, otherwise 600). A narrower widget shows proportionally fewer hours.</li>
+    <a id="EventCollector-attr-chartLineModeRaw"></a>
+    <li><b>chartLineModeRaw</b> step|line|smooth<br>
+      Linienart im Verlauf, &uuml;berschreibt die Vorlage: <code>step</code> zeigt den Wert, der bis zum n&auml;chsten Event gilt, <code>line</code> verbindet die Punkte direkt, <code>smooth</code> rundet die Linie.
+      Ohne Attribut gilt der Wert der Vorlage (ohne Vorlage <code>step</code>).</li>
+    <a id="EventCollector-attr-chartLineModePeriod"></a>
+    <li><b>chartLineModePeriod</b> step|line|smooth<br>
+      Linienart in Stunden/Tagen/Monaten/Jahren, gleiche Auswahl wie <a href="#EventCollector-attr-chartLineModeRaw">chartLineModeRaw</a>, &uuml;berschreibt die Vorlage.
+      Ohne Vorlage gilt <code>line</code>. Balken und Spannen sind nicht betroffen.</li>
+    <a id="EventCollector-attr-chartGridRaw"></a>
+    <li><b>chartGridRaw</b> none|x|y|both<br>
+      Gitterlinien im Verlauf, &uuml;berschreibt die Vorlage (ohne Vorlage <code>y</code>).</li>
+    <a id="EventCollector-attr-chartGridPeriod"></a>
+    <li><b>chartGridPeriod</b> none|x|y|both<br>
+      Gitterlinien in Stunden/Tagen/Monaten/Jahren, &uuml;berschreibt die Vorlage.</li>
+    <a id="EventCollector-attr-chartBalanceLabels"></a>
+    <li><b>chartBalanceLabels</b> &lt;positiv&gt;,&lt;negativ&gt;<br>
+      Beschriftung der beiden Seiten bei der Aggregation <code>balance</code>/<code>balancek</code> im Tooltip, z.B. <code>Bezug,Einspeisung</code>
+      oder <code>Zufluss,Abfluss</code>. Die erste Angabe steht f&uuml;r die positiven, die zweite f&uuml;r die negativen Werte. Standard: <code>positiv,negativ</code>.
+      Der Tooltip zeigt je Zeitabschnitt beide Mengen, den Saldo und was &uuml;berwiegt.</li>
     <a id="EventCollector-attr-chartShowHeaderValues"></a>
     <li><b>chartShowHeaderValues</b> top|left|right|off<br>
       Position der aktuellen Werte: <code>top</code> (Standard) &uuml;ber dem Diagramm, <code>left</code> / <code>right</code> untereinander neben dem Diagramm, <code>off</code> ausgeblendet.
       Bei <code>left</code>/<code>right</code> rutscht die Liste auf schmalen Bildschirmen automatisch &uuml;ber bzw. unter das Diagramm.</li>
-    <a id="EventCollector-attr-chartMinMaxBand"></a>
-    <li><b>chartMinMaxBand</b> on|off<br>
-      Zeigt bei Mittelwerten in Stunden/Tagen/Monaten/Jahren ein Min/Max-Band (Standard on).</li>
     <a id="EventCollector-attr-chartRawKeepMonths"></a>
     <li><b>chartRawKeepMonths</b> &lt;Monate&gt;<br>
       Archiviert Rohdaten, die &auml;lter als die angegebene Anzahl Monate sind (Standard: aus). Tage/Monate/Jahre bleiben &uuml;ber die Statistikdateien verf&uuml;gbar.
@@ -2441,7 +2484,7 @@ sub EventCollector_BuildHTML($$) {
     <li><code>&lt;name&gt;-YYYY-MM.log.gz</code> &ndash; archivierte Rohwerte</li>
     <li><code>&lt;name&gt;.stats.json</code> &ndash; Tageswerte aller abgeschlossenen Monate (eine Datei)</li>
     <li><code>&lt;name&gt;.live.json</code> &ndash; nur fileLog: Zwischenstand des laufenden Monats inkl. Leseposition, damit ein Neustart nicht neu einlesen muss</li>
-    <li><code>&lt;name&gt;-buffer.json</code> &ndash; Puffer von card / gauge</li>
+    <li><code>&lt;name&gt;-buffer.json</code> &ndash; Puffer von card / gauge / donut</li>
   </ul>
   Bei <code>rename</code> werden alle diese Dateien auf den neuen Ger&auml;tenamen umbenannt. <code>delete</code> l&auml;sst sie stehen (siehe <a href="#EventCollector-set-deleteLog">deleteLog</a>).
 </ul>
