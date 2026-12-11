@@ -864,13 +864,13 @@ printf -v fhem_js_cmd '{ my $js = AttrVal("%s","JavaScripts","");; $js =~ /(?:^|
 fhem_commands=(
   'reload 98_FHEMStudio'
   "defmod $connector FHEMStudio ws:$connector_host:$port/fhem-studio${token:+ $token}"
-  "attr $connector room FHEM Studio"
+  "attr $connector room FHEMStudio->Kern"
   "$fhem_js_cmd"
 )
 fhem_labels=(
   'reload 98_FHEMStudio'
   "defmod $connector FHEMStudio ws:$connector_host:$port/fhem-studio"
-  "attr $connector room FHEM Studio"
+  "attr $connector room FHEMStudio->Kern"
   "JavaScripts-Attribut für $fhemweb"
 )
 fhem_commands+=('save')
@@ -1233,7 +1233,7 @@ function runSession(command) {
       const out = await runSession(item.cmd);
       const safeOut = maskSecret(out);
       if (item.cmd === "save") {
-        if (safeOut && !/^(Wrote configuration|Saved configuration)/i.test(safeOut)) {
+        if (safeOut && !/^(Wrote configuration|Saved configuration|configDB saved\.)/i.test(safeOut)) {
           console.error(`FHEM-Befehl "${item.label}" meldete: ${safeOut}`);
           process.exit(1);
         }
