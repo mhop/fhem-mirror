@@ -2251,7 +2251,9 @@ sub EventCollector_BuildHTML($$) {
       Minimum time between two stored values, separately for each series. The first value after the interval is stored, values in between are discarded (no averaging). Default 0 = every value.</li>
     <a id="EventCollector-attr-graphWidth"></a>
     <li><b>graphWidth</b> &lt;pixels or CSS value&gt;<br>
-      Width of the widget, e.g. <code>550</code> or <code>100%</code>. Default 360 (card, gauge, donut) / 600 (chart).</li>
+      Width of the widget, e.g. <code>550</code> or <code>100%</code>. Default 360 (card, gauge, donut) / 600 (chart).<br>
+      Card, gauge and donut scale with the actual width: 360 px = normal size, 180 px = half (fonts, spacing, gauges, rings, lines,
+      height from graphHeight), limits 40 % &ndash; 250 %. If the width changes (window, skin, phone rotation) the widget is rebuilt at the new size.</li>
     <a id="EventCollector-attr-graphHeight"></a>
     <li><b>graphHeight</b> &lt;pixels&gt;<br>
       Height of the diagram area, for gauge the height of the gauges. Default 110 (card) / 150 (gauge) / 170 (donut) / 280 (chart).</li>

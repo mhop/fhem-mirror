@@ -215,6 +215,24 @@
     ]);
   }
 
+  // Maßstab: Breite des Widgets / Bezugsbreite (= Standard graphWidth), begrenzt
+  var ZOOM_BASE = 360;
+  function autoZoom(el) {
+    var w = el.clientWidth || (el.getBoundingClientRect ? el.getBoundingClientRect().width : 0);
+    return w > 0 ? Math.max(0.4, Math.min(2.5, Math.round(w / ZOOM_BASE * 100) / 100)) : 1;
+  }
+
+  // alle "<zahl>px" in einem CSS-Text mit k multiplizieren
+  function scalePx(css, k) {
+    if (k === 1) return css;
+    // auf ganze Pixel runden (halbe Pixel machen Text und Kanten unscharf); was vorher >0 war, bleibt mindestens 1px
+    return String(css).replace(/(-?\d*\.?\d+)px/g, function (m, n) {
+      var v = Number(n), r = Math.round(v * k);
+      if (v !== 0 && r === 0) r = v < 0 ? -1 : 1;
+      return r + 'px';
+    });
+  }
+
   function mk(tag, css, text) {
     var e = document.createElement(tag);
     if (css) e.style.cssText = css;
@@ -296,9 +314,15 @@
   // outsideEl: Tooltip darf über das (flache) Diagramm hinausragen. Bleibt im Widget (nicht an <body>, das zeigen manche
   // FHEM-Seiten nicht an); die Card hat dafür kein overflow:hidden. Position im Fenster halten: über dem Zeiger,
   // an Rändern auf die andere Seite klappen.
-  function tooltipBase(outsideEl) {
+  function tooltipBase(outsideEl, k) {
     if (outsideEl) {
       var t = tooltipBase();
+      k = k || 1;                       // Tooltip mit dem Widget-Zoom skalieren
+      if (k !== 1) {
+        t.textStyle.fontSize = Math.max(8, Math.round(12 * k));
+        t.padding = [Math.round(6 * k), Math.round(10 * k)];
+        t.extraCssText = scalePx(t.extraCssText, k);
+      }
       t.confine = false;
       t.position = function (pt, params, dom, rect, size) {
         var r = outsideEl.getBoundingClientRect(), tw = size.contentSize[0], th = size.contentSize[1];
@@ -377,10 +401,10 @@
   }
 
   // Nulllinie als eigene Serie (markLine auf Zeitachse wirft in ECharts 5 'coord'-Fehler)
-  function zeroSeries(key, yi, x0, x1, tc) {
+  function zeroSeries(key, yi, x0, x1, tc, w) {
     return { id: 'zero_' + key, type: 'line', yAxisIndex: yi || 0, data: [[x0, 0], [x1, 0]],
              symbol: 'none', silent: true, tooltip: { show: false }, animation: false, z: 2,
-             lineStyle: { type: 'dotted', width: 1, color: alpha(tc, 0.6) } };
+             lineStyle: { type: 'dotted', width: w || 1, color: alpha(tc, 0.6) } };
   }
 
   // Größenbeobachter für Flex-Skins mit vielen kleinen Größenänderungen:
@@ -462,6 +486,14 @@
   /* fast-Modus: Mini-Card                                               */
   /* ------------------------------------------------------------------ */
   function FastWidget(box, cfg) {
+    // Größe nach Breite: alle px-Angaben im Widget und die Schriften im Diagramm mit k skalieren
+    // Maßstab folgt der tatsächlichen Breite (graphWidth / Kachel): ZOOM_BASE px = 1
+    var k = autoZoom(box);
+    function mkz(tag, css, text) { return mk(tag, css ? scalePx(css, k) : css, text); }
+    function z(n) { return Math.max(0.5, Math.round(n * k * 2) / 2); }      // Linien, Punkte: halbe Pixel genau
+    function zi(n) { return Math.max(1, Math.round(n * k)); }               // Schriften, Abstände: ganze Pixel
+    // scharf auch bei kleinem Zoom: Zeichenfläche mindestens in doppelter Auflösung (dünne Linien, kleine Schrift)
+    var CRISP = { renderer: 'canvas', devicePixelRatio: Math.max(2, window.devicePixelRatio || 1) };
     var dev = cfg.dev;
     var cs = styleOf(cfg.cardStyle);
     var pal = PALETTES[cs.pal];
@@ -484,11 +516,11 @@
       if (!lab) lab = m === 'full' ? x.dev + ' · ' + x.reading : m === 'device' ? x.dev : x.reading;
       return { label: lab || x.reading || '', unit: x.unit || '', value: x.value };
     });
-    var buf = {}, muted = {};
+    var buf = {}, muted = cfg._muted || {};
     applyColors(series, pal, cfg.seriesColors);
     series.forEach(function (s) { buf[s.key] = ((cfg.buffer || {})[s.key] || []).slice(-maxLen); });
 
-    var card = mk('div', 'position:relative;box-sizing:border-box;padding:10px 12px ' + (side ? '10px' : '0') + ' 12px;border-radius:12px;overflow:visible;'
+    var card = mkz('div', 'position:relative;box-sizing:border-box;padding:10px 12px ' + (side ? '10px' : '0') + ' 12px;border-radius:12px;overflow:visible;'
       + 'background:' + (cs.bg !== undefined ? cs.bg : (cfg.cardBg ? CARD_BG : 'transparent')) + ';'   // Kachel nur mit cardBackground on
       + (cs.fg ? 'color:' + cs.fg + ';' : '')
       + (cs.border ? 'border:1px solid rgba(127,127,127,0.25);' : ''));
@@ -496,14 +528,14 @@
 
     // Titelzeile (Icon + Titel): immer im side-Layout, sonst nur wenn gesetzt
     if (cfg.iconHtml || (!cfg.hideTitle && (side || cfg.cardTitle))) {
-      var tRow = mk('div', 'display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;margin-bottom:' + (side ? '10px' : '4px') + ';');
+      var tRow = mkz('div', 'display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;margin-bottom:' + (side ? '10px' : '4px') + ';');
       if (cfg.iconHtml) {
-        var ic = mk('span', 'display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex-shrink:0;');
+        var ic = mkz('span', 'display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex-shrink:0;');
         ic.innerHTML = cfg.iconHtml;
-        Array.prototype.forEach.call(ic.querySelectorAll('svg,img'), function (e) { e.style.width = '28px'; e.style.height = '28px'; });
+        Array.prototype.forEach.call(ic.querySelectorAll('svg,img'), function (e) { e.style.width = zi(28) + 'px'; e.style.height = zi(28) + 'px'; });
         tRow.appendChild(ic);
       }
-      if (!cfg.hideTitle) tRow.appendChild(mk('span', 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;', cfg.cardTitle || (series[0] ? series[0].dev : dev)));
+      if (!cfg.hideTitle) tRow.appendChild(mkz('span', 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;', cfg.cardTitle || (series[0] ? series[0].dev : dev)));
       card.appendChild(tRow);
     }
 
@@ -511,67 +543,67 @@
     if (donutMode) {
       // Diagramm links, Legende mit Wert und Anteil rechts (bei wenig Platz darunter)
       var dh = Math.max(100, Math.min(400, cfg.height || 170));
-      gaugeRow = mk('div', 'display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px;');
+      gaugeRow = mkz('div', 'display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px;');
       var radialT = dType === 'radial';      // radial: Namen stehen an den Ringen, keine Legende daneben
-      donutEl = mk('div', 'contain:inline-size;flex:1 1 ' + Math.round(dh * (dType === 'half' ? 1.6 : radialT ? 1.4 : 1)) + 'px;min-width:120px;max-width:'
+      donutEl = mkz('div', 'contain:inline-size;flex:1 1 ' + Math.round(dh * (dType === 'half' ? 1.6 : radialT ? 1.4 : 1)) + 'px;min-width:120px;max-width:'
                    + (radialT ? '100%' : Math.round(dh * (dType === 'half' ? 2.2 : 1.6)) + 'px') + ';height:' + dh + 'px;');
-      donutList = mk('div', 'display:grid;grid-template-columns:auto auto auto;column-gap:12px;row-gap:5px;font-size:12px;flex:0 1 auto;align-content:center;');
+      donutList = mkz('div', 'display:grid;grid-template-columns:auto auto auto;column-gap:12px;row-gap:5px;font-size:12px;flex:0 1 auto;align-content:center;');
       if (radialT && gSeries.length) donutList.style.display = 'none';
-      if (!gSeries.length) donutList.appendChild(mk('div', 'font-size:12px;opacity:.7;padding:8px 0;',
+      if (!gSeries.length) donutList.appendChild(mkz('div', 'font-size:12px;opacity:.7;padding:8px 0;',
         series.length ? 'Alle Serien in donutScale auf off' : 'Keine Serien – Attribut watchList setzen'));
       else gaugeEls.push(donutEl);
       gaugeRow.appendChild(donutEl); gaugeRow.appendChild(donutList);
-      extEl = mk('div', 'font-size:11px;opacity:.65;margin-top:2px;');
+      extEl = mkz('div', 'font-size:11px;opacity:.65;margin-top:2px;');
       card.appendChild(gaugeRow); card.appendChild(extEl);
       if (cfg.gaugeTrend) {
-        chartEl = mk('div', 'contain:inline-size;height:50px;margin:2px -12px 0 -12px;');
+        chartEl = mkz('div', 'contain:inline-size;height:50px;margin:2px -12px 0 -12px;');
         card.appendChild(chartEl);
       } else {
-        chartEl = mk('div', 'display:none;');
-        card.style.paddingBottom = '8px';
+        chartEl = mkz('div', 'display:none;');
+        card.style.paddingBottom = zi(8) + 'px';
       }
     } else if (gaugeMode) {
       // Gauges nebeneinander, darunter Zusatzwerte und optional die Verlaufslinie
       var gh = Math.max(80, Math.min(400, cfg.height || 150));
-      gaugeRow = mk('div', 'display:flex;flex-wrap:wrap;justify-content:center;gap:6px;');   // zu wenig Platz: nächste Zeile
-      if (!gSeries.length) gaugeRow.appendChild(mk('div', 'font-size:12px;opacity:.7;padding:8px 0;',
+      gaugeRow = mkz('div', 'display:flex;flex-wrap:wrap;justify-content:center;gap:6px;');   // zu wenig Platz: nächste Zeile
+      if (!gSeries.length) gaugeRow.appendChild(mkz('div', 'font-size:12px;opacity:.7;padding:8px 0;',
         series.length ? 'Alle Serien in gaugeScale auf off' : 'Keine Serien – Attribut watchList setzen'));
       gSeries.forEach(function (s) {
-        var g = mk('div', 'contain:inline-size;flex:1 1 ' + GAUGE_MINW + 'px;min-width:' + GAUGE_MINW + 'px;height:' + gh + 'px;cursor:pointer;');
+        var g = mkz('div', 'contain:inline-size;flex:1 1 ' + GAUGE_MINW + 'px;min-width:' + GAUGE_MINW + 'px;height:' + gh + 'px;cursor:pointer;');
         g.title = 'Klicken zum Ein-/Ausblenden im Verlauf';
         g.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
         gaugeEls.push(g); gaugeRow.appendChild(g);
       });
-      extEl = mk('div', 'font-size:11px;opacity:.65;margin-top:2px;');
+      extEl = mkz('div', 'font-size:11px;opacity:.65;margin-top:2px;');
       card.appendChild(gaugeRow); card.appendChild(extEl);
       if (cfg.gaugeTrend) {
-        chartEl = mk('div', 'contain:inline-size;height:50px;margin:2px -12px 0 -12px;');
+        chartEl = mkz('div', 'contain:inline-size;height:50px;margin:2px -12px 0 -12px;');
         card.appendChild(chartEl);
       } else {
-        chartEl = mk('div', 'display:none;');
-        card.style.paddingBottom = '8px';
+        chartEl = mkz('div', 'display:none;');
+        card.style.paddingBottom = zi(8) + 'px';
       }
     } else if (side) {
-      var body = mk('div', 'display:flex;align-items:center;gap:16px;');
-      list = mk('div', 'display:grid;grid-template-columns:auto auto;column-gap:18px;row-gap:5px;font-size:12px;flex:0 0 auto;align-content:center;');
-      chartEl = mk('div', 'contain:inline-size;flex:1 1 auto;min-width:0;height:' + (cfg.height || 110) + 'px;');
+      var body = mkz('div', 'display:flex;align-items:center;gap:16px;');
+      list = mkz('div', 'display:grid;grid-template-columns:auto auto;column-gap:18px;row-gap:5px;font-size:12px;flex:0 0 auto;align-content:center;');
+      chartEl = mkz('div', 'contain:inline-size;flex:1 1 auto;min-width:0;height:' + (cfg.height || 110) + 'px;');
       body.appendChild(list); body.appendChild(chartEl);
       card.appendChild(body);
     } else {
-      var head = mk('div', 'display:flex;align-items:flex-start;justify-content:space-between;gap:10px;');
-      var left = mk('div', 'min-width:0;flex:1 1 auto;');
-      title = mk('div', 'font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;');
+      var head = mkz('div', 'display:flex;align-items:flex-start;justify-content:space-between;gap:10px;');
+      var left = mkz('div', 'min-width:0;flex:1 1 auto;');
+      title = mkz('div', 'font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;');
       // Feste Höhen/Zeilenhöhen: Skins (span-Regeln, Ersatzschrift für ▲▼) dürfen die Zeile nicht verschieben
-      var valRow = mk('div', 'display:flex;align-items:baseline;gap:5px;margin-top:2px;height:32px;overflow:visible;');
-      big = mk('span', 'font-size:28px;font-weight:600;line-height:32px;font-variant-numeric:tabular-nums;white-space:nowrap;');
-      unitEl = mk('span', 'font-size:14px;line-height:16px;opacity:.7;white-space:nowrap;');
-      trendEl = mk('span', 'display:inline-block;width:1.2em;font-size:12px;line-height:12px;opacity:.7;margin-left:4px;text-align:center;');
-      extEl = mk('div', 'font-size:11px;opacity:.65;margin-top:2px;');
-      right = mk('div', 'display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px;flex:0 1 auto;min-width:0;');
+      var valRow = mkz('div', 'display:flex;align-items:baseline;gap:5px;margin-top:2px;height:32px;overflow:visible;');
+      big = mkz('span', 'font-size:28px;font-weight:600;line-height:32px;font-variant-numeric:tabular-nums;white-space:nowrap;');
+      unitEl = mkz('span', 'font-size:14px;line-height:16px;opacity:.7;white-space:nowrap;');
+      trendEl = mkz('span', 'display:inline-block;width:1.2em;font-size:12px;line-height:12px;opacity:.7;margin-left:4px;text-align:center;');
+      extEl = mkz('div', 'font-size:11px;opacity:.65;margin-top:2px;');
+      right = mkz('div', 'display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px;flex:0 1 auto;min-width:0;');
       valRow.appendChild(big); valRow.appendChild(unitEl); valRow.appendChild(trendEl);
       left.appendChild(title); left.appendChild(valRow); left.appendChild(extEl);
       head.appendChild(left); head.appendChild(right);
-      chartEl = mk('div', 'contain:inline-size;height:' + (cfg.height || 110) + 'px;margin:4px -12px 0 -12px;');
+      chartEl = mkz('div', 'contain:inline-size;height:' + (cfg.height || 110) + 'px;margin:4px -12px 0 -12px;');
       card.appendChild(head); card.appendChild(chartEl);
     }
 
@@ -618,18 +650,18 @@
     function updateSide() {
       list.innerHTML = '';
       series.forEach(function (s) {
-        var lab = mk('span', 'display:flex;align-items:center;gap:6px;opacity:' + (muted[s.key] ? '.35' : '.8') + ';white-space:nowrap;cursor:pointer;');
-        if (series.length > 1) lab.appendChild(mk('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + s.color));
-        lab.appendChild(mk('span', '', seriesLabel(s)));
+        var lab = mkz('span', 'display:flex;align-items:center;gap:6px;opacity:' + (muted[s.key] ? '.35' : '.8') + ';white-space:nowrap;cursor:pointer;');
+        if (series.length > 1) lab.appendChild(mkz('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + s.color));
+        lab.appendChild(mkz('span', '', seriesLabel(s)));
         var l = lastOf(s.key);
-        var val = mk('b', 'white-space:nowrap;cursor:pointer;font-variant-numeric:tabular-nums;' + (muted[s.key] ? 'opacity:.35;' : ''), l ? withUnit(l[1], s.unit) : '–');
+        var val = mkz('b', 'white-space:nowrap;cursor:pointer;font-variant-numeric:tabular-nums;' + (muted[s.key] ? 'opacity:.35;' : ''), l ? withUnit(l[1], s.unit) : '–');
         lab.title = val.title = 'Klicken zum Ein-/Ausblenden';
         lab.onclick = val.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
         list.appendChild(lab); list.appendChild(val);
       });
       info.forEach(function (x) {
-        list.appendChild(mk('span', 'opacity:.8;white-space:nowrap;', x.label));
-        list.appendChild(mk('b', 'white-space:nowrap;', infoText(x)));
+        list.appendChild(mkz('span', 'opacity:.8;white-space:nowrap;', x.label));
+        list.appendChild(mkz('b', 'white-space:nowrap;', infoText(x)));
       });
       growOnly(list);
     }
@@ -644,7 +676,7 @@
         var v = l ? l[1] : null;
         var vc = v === null ? alpha(tc, 0.4) : (g.auto && s.neg && v < 0) ? s.neg : gaugeColorAt(g, Math.max(g.min, Math.min(g.max, v)));
         var w = ch.getWidth() || 150, h = ch.getHeight() || 150;
-        var R = Math.max(40, Math.min(w * 0.46, h * 0.5)), aw = Math.max(6, Math.round(R * 0.14));
+        var R = Math.max(40 * k, Math.min(w * 0.46, h * 0.5)), aw = Math.max(6 * k, Math.round(R * 0.14));
         var base = { type: 'gauge', startAngle: 215, endAngle: -35, min: g.min, max: g.max,
                      radius: R, center: [w / 2, h * 0.5 + R * 0.12], splitNumber: 1, animationDurationUpdate: 700 };
         var main = Object.assign({}, base, {
@@ -656,12 +688,12 @@
           progress: { show: false },
           pointer: { show: false }, anchor: { show: false },
           axisTick: { show: false }, splitLine: { show: false },
-          axisLabel: { show: R >= 55, distance: aw + 3, color: alpha(tc, 0.55), fontSize: 9, formatter: function (x) { return fmtNum(x); } },
-          title: { show: !cfg.hideTitle, offsetCenter: [0, Math.round(R * 0.62)], color: alpha(tc, 0.8), fontSize: 11, overflow: 'truncate', width: R * 1.1 },
+          axisLabel: { show: R >= 55 * k, distance: aw + zi(3), color: alpha(tc, 0.55), fontSize: zi(9), formatter: function (x) { return fmtNum(x); } },
+          title: { show: !cfg.hideTitle, offsetCenter: [0, Math.round(R * 0.62)], color: alpha(tc, 0.8), fontSize: zi(11), overflow: 'truncate', width: R * 1.1 },
           detail: { offsetCenter: [0, 0], valueAnimation: true,
                     formatter: function (x) { return '{v|' + fmtNum(x) + '}' + (s.unit ? '{u| ' + s.unit + '}' : ''); },
-                    rich: { v: { fontSize: Math.max(14, Math.min(34, Math.round(R * 0.4))), fontWeight: 600, color: tc },
-                            u: { fontSize: Math.max(10, Math.round(R * 0.16)), color: alpha(tc, 0.7) } } },
+                    rich: { v: { fontSize: Math.max(zi(14), Math.min(zi(34), Math.round(R * 0.4))), fontWeight: 600, color: tc },
+                            u: { fontSize: Math.max(zi(10), Math.round(R * 0.16)), color: alpha(tc, 0.7) } } },
           data: [{ value: v === null ? g.min : v, name: names[s.key] }]
         });
         if (v === null) main.detail.formatter = function () { return '{v|–}'; };
@@ -692,12 +724,12 @@
       donutList.innerHTML = '';
       rows.forEach(function (r) {
         var op = r.off ? '.35' : '1';
-        var lab = mk('span', 'display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;opacity:' + (r.off ? '.35' : '.8') + ';');
-        lab.appendChild(mk('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + r.col));
-        lab.appendChild(mk('span', 'overflow:hidden;text-overflow:ellipsis;max-width:12em;', names[r.s.key]));
-        var val = mk('b', 'white-space:nowrap;text-align:right;cursor:pointer;font-variant-numeric:tabular-nums;opacity:' + op + ';', r.v === null ? '–' : withUnit(r.v, r.s.unit));
+        var lab = mkz('span', 'display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;opacity:' + (r.off ? '.35' : '.8') + ';');
+        lab.appendChild(mkz('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + r.col));
+        lab.appendChild(mkz('span', 'overflow:hidden;text-overflow:ellipsis;max-width:12em;', names[r.s.key]));
+        var val = mkz('b', 'white-space:nowrap;text-align:right;cursor:pointer;font-variant-numeric:tabular-nums;opacity:' + op + ';', r.v === null ? '–' : withUnit(r.v, r.s.unit));
         var pc = rings ? r.pct : (total > 0 && !r.off ? r.a / total * 100 : null);
-        var pct = mk('span', 'white-space:nowrap;text-align:right;opacity:' + (r.off ? '.35' : '.6') + ';', pc === null || pc === undefined ? '' : fmtNum(pc) + ' %');
+        var pct = mkz('span', 'white-space:nowrap;text-align:right;opacity:' + (r.off ? '.35' : '.6') + ';', pc === null || pc === undefined ? '' : fmtNum(pc) + ' %');
         lab.title = val.title = pct.title = 'Klicken zum Ein-/Ausblenden';
         lab.onclick = val.onclick = pct.onclick = function () { muted[r.s.key] = !muted[r.s.key]; render(); };
         donutList.appendChild(lab); donutList.appendChild(val); donutList.appendChild(pct);
@@ -732,7 +764,7 @@
       });
     }
     function ringTip(list) {
-      return Object.assign(tooltipBase(donutEl), { trigger: 'item', formatter: function (p) {
+      return Object.assign(tooltipBase(donutEl, k), { trigger: 'item', formatter: function (p) {
         var r = list[p.dataIndex]; if (!r || p.seriesId !== 'rings') return '';
         return '<div>' + p.marker + esc(names[r.s.key]) + ': <b>' + esc(r.v === null ? '–' : withUnit(r.v, r.s.unit)) + '</b>'
              + (r.pct === null ? '' : ' <span style="opacity:.7">(' + esc(fmtNum(r.pct)) + ' %)</span>') + '</div>'
@@ -757,25 +789,25 @@
       };
       function stepFor(R) {
         if (axMode === 'value' && span0 > 0) {      // runde Werte als Teilung (je nach Größe etwa 3 bis 10 Striche)
-          var vs = niceCeil(span0 * axF / (R >= 110 ? 10 : R >= 70 ? 5 : 3)) / axF;
+          var vs = niceCeil(span0 * axF / (R >= 110 * k ? 10 : R >= 70 * k ? 5 : 3)) / axF;
           return vs / span0 * 100;
         }
-        return R >= 110 ? 10 : R >= 70 ? 25 : 50;
+        return R >= 110 * k ? 10 : R >= 70 * k ? 25 : 50;
       }
       function sideFor(R) {          // Platz links/rechts für die Skalenbeschriftung (breitestes Label)
         if (axOff) return 4;
         var st = stepFor(R), mw = 0;
-        for (var v = 0; v <= 100.001; v += st) mw = Math.max(mw, textW(axLabel(v), 10, 'sans-serif'));
-        return mw + 12;
+        for (var v = 0; v <= 100.001; v += st) mw = Math.max(mw, textW(axLabel(v), zi(10), 'sans-serif'));
+        return mw + zi(12);
       }
-      var R = Math.max(30, axOff ? Math.min(h / 2 - 4, w / 2 - 4) : Math.min(h / 2 - 16, w / 2 - 34));
-      if (!axOff) R = Math.max(30, Math.min(h / 2 - 16, w / 2 - sideFor(R)));
+      var R = Math.max(30 * k, axOff ? Math.min(h / 2 - zi(4), w / 2 - zi(4)) : Math.min(h / 2 - zi(16), w / 2 - zi(34)));
+      if (!axOff) R = Math.max(30 * k, Math.min(h / 2 - zi(16), w / 2 - sideFor(R)));
       var side = sideFor(R), step = stepFor(R);
-      var inner = Math.max(R * 0.22, R - n * Math.max(10, Math.min(26, R * 0.78 / n)) * 1.2);
-      var band = (R - inner) / n, bw = Math.max(5, band * 0.8);
+      var inner = Math.max(R * 0.22, R - n * Math.max(10 * k, Math.min(26 * k, R * 0.78 / n)) * 1.2);
+      var band = (R - inner) / n, bw = Math.max(5 * k, band * 0.8);
       var cx = w / 2, cy = h / 2;
       var rev = rows.slice().reverse();      // Kategorie 0 = innen -> erste Serie außen
-      var fs = Math.max(10, Math.min(14, Math.round(bw * 0.6))), FF = 'sans-serif', GAP = 8;
+      var fs = Math.max(zi(10), Math.min(zi(14), Math.round(bw * 0.6))), FF = 'sans-serif', GAP = zi(8);
       // Beschriftung links oben: Wert + Einheit immer vollständig, nur der Name wird gekürzt.
       // Reicht der Platz links nicht, rückt das Diagramm nach rechts (soweit die Skala rechts noch passt).
       var txt = rows.map(function (r) {
@@ -785,10 +817,10 @@
       var need = 0;
       txt.forEach(function (t) { need = Math.max(need, t.wv + (t.nm ? GAP + t.wn : 0)); });
       var cxMax = w - R - side;
-      cx = Math.max(w / 2, Math.min(cxMax, need + bw / 2 + 10));
+      cx = Math.max(w / 2, Math.min(cxMax, need + bw / 2 + zi(10)));
       var labels = [];
       rows.forEach(function (r, i) {
-        var rr = inner + (n - 1 - i + 0.5) * band, x = cx - bw / 2 - 6, y = cy - rr, t = txt[i];
+        var rr = inner + (n - 1 - i + 0.5) * band, x = cx - bw / 2 - zi(6), y = cy - rr, t = txt[i];
         labels.push({ id: 'val_' + i, type: 'text', silent: true, x: x, y: y,
                       style: { text: t.val, align: 'right', verticalAlign: 'middle', fill: r.col, fontSize: fs, fontWeight: 600, fontFamily: FF } });
         var room = x - t.wv - GAP - 2;
@@ -801,7 +833,7 @@
         polar: { radius: [inner, R], center: [cx, cy] },
         angleAxis: { type: 'value', min: 0, max: 400 / 3, startAngle: 90, clockwise: true, interval: step,      // 100 % = 270°
                      axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
-                     axisLabel: { show: R >= 50 && axMode !== 'off', color: alpha(tc, 0.6), fontSize: 10, margin: 6, formatter: axLabel } },
+                     axisLabel: { show: R >= 50 * k && axMode !== 'off', color: alpha(tc, 0.6), fontSize: zi(10), margin: zi(6), formatter: axLabel } },
         radiusAxis: { type: 'category', data: rev.map(function (r) { return r.s.key; }), show: false },
         series: [
           { id: 'rings', type: 'bar', coordinateSystem: 'polar', roundCap: true, barWidth: bw, z: 2, animationDurationUpdate: 700,
@@ -814,10 +846,10 @@
       var tracks = [];
       try {
         var d = ch.getModel().getSeriesByIndex(0).getData();
-        for (var k = 0; k < d.count(); k++) {
-          var l = d.getItemLayout(k);
+        for (var ti = 0; ti < d.count(); ti++) {
+          var l = d.getItemLayout(ti);
           if (!l) continue;
-          tracks.push({ id: 'trk_' + k, type: 'sector', silent: true, z: 0,
+          tracks.push({ id: 'trk_' + ti, type: 'sector', silent: true, z: 0,
                         shape: { cx: cx, cy: cy, r0: l.r0, r: l.r, startAngle: -Math.PI / 2, endAngle: Math.PI, clockwise: true, cornerRadius: (l.r - l.r0) / 2 },
                         style: { fill: alpha(tc, 0.1) } });
         }
@@ -836,9 +868,9 @@
         updateDonutList(rows, 0, true);
         if (!ch) return;
         var vis = rows.filter(function (r) { return !r.off; }), n = vis.length || 1;
-        var w = ch.getWidth() || 150, h = ch.getHeight() || 150, R = Math.max(30, Math.min(w, h) / 2 - 4);
-        var inner = Math.max(R * 0.28, R - n * Math.max(9, Math.min(22, R * 0.7 / n)) * 1.25);
-        var bw = Math.max(5, (R - inner) / n * 0.78);
+        var w = ch.getWidth() || 150, h = ch.getHeight() || 150, R = Math.max(30 * k, Math.min(w, h) / 2 - zi(4));
+        var inner = Math.max(R * 0.28, R - n * Math.max(9 * k, Math.min(22 * k, R * 0.7 / n)) * 1.25);
+        var bw = Math.max(5 * k, (R - inner) / n * 0.78);
         var rev = vis.slice().reverse();      // Kategorie 0 = innen -> erste Serie außen
         ch.setOption({
           tooltip: ringTip(rev),
@@ -860,7 +892,7 @@
       if (!ch) return;
       var half = dType === 'half', pie = dType === 'pie';
       var w2 = ch.getWidth() || 150, h2 = ch.getHeight() || 150;
-      var Rr = half ? Math.max(30, Math.min(w2 / 2 - 4, h2 - 12)) : Math.max(30, Math.min(w2, h2) / 2 - 4);
+      var Rr = half ? Math.max(30 * k, Math.min(w2 / 2 - zi(4), h2 - zi(12))) : Math.max(30 * k, Math.min(w2, h2) / 2 - zi(4));
       var cy = half ? (h2 + Rr) / 2 : h2 / 2;      // Halbring senkrecht mittig
       var data = rows.filter(function (r) { return !r.off && r.a > 0; }).map(function (r) {
         return { name: names[r.s.key], value: r.a, key: r.s.key, itemStyle: { color: r.col, shadowBlur: cs.glow || 0, shadowColor: cs.glow ? r.col : 'transparent' } };
@@ -870,9 +902,9 @@
                             itemStyle: { color: 'none' }, tooltip: { show: false }, emphasis: { disabled: true }, label: { show: false }, silent: true });
       var uk = Object.keys(units), ctr = '';
       if (!pie && uk.length === 1 && total > 0) ctr = '{v|' + fmtNum(total) + '}' + (uk[0] ? '{u| ' + uk[0] + '}' : '') + (cfg.hideTitle ? '' : '\n{t|Gesamt}');
-      var fs = Math.max(13, Math.min(30, Math.round(Rr * (half ? 0.3 : 0.26))));
+      var fs = Math.max(z(13), Math.min(z(30), Math.round(Rr * (half ? 0.3 : 0.26))));
       ch.setOption({
-        tooltip: Object.assign(tooltipBase(donutEl), { trigger: 'item', formatter: function (p) {
+        tooltip: Object.assign(tooltipBase(donutEl, k), { trigger: 'item', formatter: function (p) {
           if (!p.data || !p.data.key) return '';
           var r = rows.filter(function (x) { return x.s.key === p.data.key; })[0];
           return '<div>' + p.marker + esc(p.name) + ': <b>' + esc(withUnit(r.v, r.s.unit)) + '</b> <span style="opacity:.7">('
@@ -885,8 +917,8 @@
                    emphasis: { scale: true, scaleSize: 4 }, animationDurationUpdate: 700, data: data }],
         graphic: [{ id: 'ctr', type: 'text', silent: true, x: w2 / 2, y: half ? cy - fs * 0.35 : cy,
                     style: { text: ctr, align: 'center', verticalAlign: half ? 'bottom' : 'middle',
-                             rich: { v: { fontSize: fs, fontWeight: 600, fill: tc }, u: { fontSize: Math.max(10, Math.round(fs * 0.5)), fill: alpha(tc, 0.7) },
-                                     t: { fontSize: 11, fill: alpha(tc, 0.6), lineHeight: 16 } } } }]
+                             rich: { v: { fontSize: fs, fontWeight: 600, fill: tc }, u: { fontSize: Math.max(zi(10), Math.round(fs * 0.5)), fill: alpha(tc, 0.7) },
+                                     t: { fontSize: zi(11), fill: alpha(tc, 0.6), lineHeight: zi(16) } } } }]
       }, { replaceMerge: ['series'] });
     }
 
@@ -895,9 +927,9 @@
         updateDonut();
         extEl.innerHTML = '';
         info.forEach(function (x) {
-          var r = mk('div', 'text-align:center;');
-          r.appendChild(mk('span', '', x.label + ': '));
-          r.appendChild(mk('b', '', infoText(x)));
+          var r = mkz('div', 'text-align:center;');
+          r.appendChild(mkz('span', '', x.label + ': '));
+          r.appendChild(mkz('b', '', infoText(x)));
           extEl.appendChild(r);
         });
         return;
@@ -908,12 +940,12 @@
         if (cfg.showExtremes && series.length === 1 && buf[series[0].key].length) {
           var a0 = buf[series[0].key], mn0 = Infinity, mx0 = -Infinity;
           a0.forEach(function (x) { if (x[1] < mn0) mn0 = x[1]; if (x[1] > mx0) mx0 = x[1]; });
-          extEl.appendChild(mk('div', 'text-align:center;', '↓ ' + withUnit(mn0, series[0].unit) + '   ↑ ' + withUnit(mx0, series[0].unit)));
+          extEl.appendChild(mkz('div', 'text-align:center;', '↓ ' + withUnit(mn0, series[0].unit) + '   ↑ ' + withUnit(mx0, series[0].unit)));
         }
         info.forEach(function (x) {
-          var r = mk('div', 'text-align:center;');
-          r.appendChild(mk('span', '', x.label + ': '));
-          r.appendChild(mk('b', '', infoText(x)));
+          var r = mkz('div', 'text-align:center;');
+          r.appendChild(mkz('span', '', x.label + ': '));
+          r.appendChild(mkz('b', '', infoText(x)));
           extEl.appendChild(r);
         });
         return;
@@ -935,23 +967,23 @@
       if (cfg.showExtremes && a.length) {
         var mn = Infinity, mx = -Infinity;
         a.forEach(function (x) { if (x[1] < mn) mn = x[1]; if (x[1] > mx) mx = x[1]; });
-        extEl.appendChild(mk('div', '', '↓ ' + withUnit(mn, p.unit) + '   ↑ ' + withUnit(mx, p.unit)));
+        extEl.appendChild(mkz('div', '', '↓ ' + withUnit(mn, p.unit) + '   ↑ ' + withUnit(mx, p.unit)));
       }
       info.forEach(function (x) {
-        var r = mk('div', '');
-        r.appendChild(mk('span', '', x.label + ': '));
-        r.appendChild(mk('b', '', infoText(x)));
+        var r = mkz('div', '');
+        r.appendChild(mkz('span', '', x.label + ': '));
+        r.appendChild(mkz('b', '', infoText(x)));
         extEl.appendChild(r);
       });
       right.innerHTML = '';
       if (series.length < 2) return;
       series.forEach(function (s) {
-        var row = mk('div', 'display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;max-width:100%;' + (muted[s.key] ? 'opacity:.35;' : ''));
+        var row = mkz('div', 'display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;max-width:100%;' + (muted[s.key] ? 'opacity:.35;' : ''));
         row.title = 'Klicken zum Ein-/Ausblenden';
-        row.appendChild(mk('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + s.color));
-        row.appendChild(mk('span', 'opacity:.75;overflow:hidden;text-overflow:ellipsis;', names[s.key]));
+        row.appendChild(mkz('span', 'width:8px;height:8px;border-radius:50%;flex-shrink:0;background:' + s.color));
+        row.appendChild(mkz('span', 'opacity:.75;overflow:hidden;text-overflow:ellipsis;', names[s.key]));
         var lv = lastOf(s.key);
-        row.appendChild(mk('b', '', lv ? withUnit(lv[1], s.unit) : '–'));
+        row.appendChild(mkz('b', '', lv ? withUnit(lv[1], s.unit) : '–'));
         row.onclick = function () { muted[s.key] = !muted[s.key]; render(); };
         right.appendChild(row);
       });
@@ -981,14 +1013,14 @@
       var opt = {
         animationDurationUpdate: 700,
         animationEasingUpdate: 'cubicOut',
-        grid: { left: side ? 4 : 0, right: 14, top: roundMode ? 8 : 14, bottom: side ? 4 : 0 },   // Platz für den Puls
+        grid: { left: side ? zi(4) : 0, right: zi(14), top: zi(roundMode ? 8 : 14), bottom: side ? zi(4) : 0 },   // Platz für den Puls
         xAxis: { type: 'time', show: false, min: winStart, max: now },
         yAxis: (units.length ? units : ['']).map(function () {
           return { type: 'value', show: false, scale: true,
                    min: function (v) { return v.min - (v.max - v.min || 1) * 0.15; },
                    max: function (v) { return v.max + (v.max - v.min || 1) * 0.12; } };
         }),
-        tooltip: tooltipBase(chartEl),      // Card/Verlaufslinie ist flach: Tooltip darf über das Widget hinausragen
+        tooltip: tooltipBase(chartEl, k),      // Card/Verlaufslinie ist flach: Tooltip darf über das Widget hinausragen
         series: []
       };
       opt.tooltip.formatter = function (ps) {
@@ -1005,7 +1037,7 @@
         });
         return h;
       };
-      var nb = Math.max(8, Math.round((chartEl.clientWidth || 300) / (cs.bar ? 9 * series.length : 12)));
+      var nb = Math.max(8, Math.round((chartEl.clientWidth || 300) / ((cs.bar ? 9 * series.length : 12) * k)));
       series.forEach(function (s, i) {
         var data = muted[s.key] ? [] : resample(buf[s.key] || [], winStart, now, nb);
         if (cs.bar && data.length > 2) {   // Balken: nur die Zeitabschnitte, keine halben Randbalken; letzter = aktueller Wert
@@ -1013,9 +1045,9 @@
           data[data.length - 1] = [data[data.length - 1][0], data.length ? lastOf(s.key)[1] : 0];
         }
         var line = {
-          id: 'ser_' + s.key, name: names[s.key], type: cs.bar ? 'bar' : 'line', barMaxWidth: 10, barGap: '20%',
-          yAxisIndex: axisOf[s.key], data: data, smooth: 0.35, smoothMonotone: 'x', showSymbol: false, symbol: 'circle', symbolSize: 6,
-          lineStyle: { width: i === 0 ? (cs.width || 2.5) : 1.6, color: s.color }, itemStyle: { color: s.color }, z: 10 - i
+          id: 'ser_' + s.key, name: names[s.key], type: cs.bar ? 'bar' : 'line', barMaxWidth: z(10), barGap: '20%',
+          yAxisIndex: axisOf[s.key], data: data, smooth: 0.35, smoothMonotone: 'x', showSymbol: false, symbol: 'circle', symbolSize: z(6),
+          lineStyle: { width: z(i === 0 ? (cs.width || 2.5) : 1.6), color: s.color }, itemStyle: { color: s.color }, z: 10 - i
         };
         if (s.neg) {   // Plus/Minus-Farben: Farbe kommt aus visualMap, Nulllinie gepunktet
           delete line.lineStyle.color; delete line.itemStyle.color;
@@ -1023,8 +1055,8 @@
         } else if (!cs.bar && cs.area) {
           line.areaStyle = { origin: 'start', color: gradient(s.color, i === 0 ? cs.area[0] : cs.area[1]) };
         }
-        if (cs.bar) { line.itemStyle.borderRadius = [2, 2, 0, 0]; line.itemStyle.opacity = i === 0 ? 0.9 : 0.75; line.data = flipNegRadius(line.data, [2, 2, 0, 0]); }
-        if (cs.glow) { line.lineStyle.shadowBlur = cs.glow; line.lineStyle.shadowColor = s.color; }
+        if (cs.bar) { var br = z(2); line.itemStyle.borderRadius = [br, br, 0, 0]; line.itemStyle.opacity = i === 0 ? 0.9 : 0.75; line.data = flipNegRadius(line.data, [br, br, 0, 0]); }
+        if (cs.glow) { line.lineStyle.shadowBlur = z(cs.glow); line.lineStyle.shadowColor = s.color; }
         opt.series.push(line);
       });
       series.forEach(function (s, i) {      // pulsierender Punkt je Serie
@@ -1033,12 +1065,12 @@
         opt.series.push({
           id: 'pulse_' + s.key, type: 'effectScatter', yAxisIndex: axisOf[s.key],
           data: (l && !muted[s.key]) ? [[Math.max(now, l[0]), l[1]]] : [],
-          symbolSize: i === 0 ? 7 : 5, rippleEffect: { scale: 3, brushType: 'stroke', period: 3 },
+          symbolSize: z(i === 0 ? 7 : 5), rippleEffect: { scale: 3, brushType: 'stroke', period: 3 },
           itemStyle: { color: pc }, silent: true, tooltip: { show: false }, z: 20
         });
       });
       series.forEach(function (s) {
-        if (s.neg && !muted[s.key]) opt.series.push(zeroSeries(s.key, axisOf[s.key], winStart, now, tc));
+        if (s.neg && !muted[s.key]) opt.series.push(zeroSeries(s.key, axisOf[s.key], winStart, now, tc, z(1)));
       });
       opt.visualMap = colorVisualMaps(series);
       chart.setOption(opt, { replaceMerge: ['visualMap', 'series'] });
@@ -1080,8 +1112,8 @@
     updateHead();
     registerInforms(box, dev, series.map(function (s) { return s.key; }), onTick, info.length, onInfo);
     loadECharts(cfg.echarts, function (err) {
-      if (err) { chartEl.innerHTML = '<div style="font-size:11px;opacity:.6;padding:8px 12px">ECharts konnte nicht geladen werden</div>'; return; }
-      gaugeEls.forEach(function (el) { gauges.push(window.echarts.init(el, null, { renderer: 'canvas' })); });
+      if (err) { chartEl.innerHTML = '<div style="' + scalePx('font-size:11px;opacity:.6;padding:8px 12px', k) + '">ECharts konnte nicht geladen werden</div>'; return; }
+      gaugeEls.forEach(function (el) { gauges.push(window.echarts.init(el, null, CRISP)); });
       inst.extra = gauges;
       if (gaugeEls.length) {
         // nur Instrumente mit geänderter Größe neu skalieren, gesammelt nach kurzer Ruhe
@@ -1094,10 +1126,10 @@
         if (gro) inst.ros.push(gro); else window.addEventListener('resize', throttle(gResize, 150));
       }
       if (!roundMode || cfg.gaugeTrend) {
-        inst.chart = window.echarts.init(chartEl, null, { renderer: 'canvas' });
+        inst.chart = window.echarts.init(chartEl, null, CRISP);
         // Ecken der Card: nur die Zeichenfläche abrunden (die Card selbst schneidet nicht mehr ab, sonst wäre der Tooltip weg)
         var vp = chartEl.firstChild;
-        if (vp && vp.style && !side) { vp.style.borderRadius = '0 0 12px 12px'; vp.style.overflow = 'hidden'; }
+        if (vp && vp.style && !side) { vp.style.borderRadius = '0 0 ' + zi(12) + 'px ' + zi(12) + 'px'; vp.style.overflow = 'hidden'; }
       }
       inst.refresh = render;
       track(inst);
@@ -1108,6 +1140,20 @@
       if (!attached(box)) { clearInterval(iv); dispose(inst); gauges = []; return; }
       render();
     }, 30000);
+
+    // ändert sich die Breite deutlich (> 8 %), Widget im neuen Maßstab neu aufbauen (Werte und Ausblendungen bleiben)
+    {
+      var zro = observeSize([box], function () {
+        var nk = autoZoom(box);
+        if (Math.abs(nk - k) / k <= 0.08 || !attached(box)) return;
+        clearInterval(iv); dispose(inst);
+        var c2 = {}; for (var x in cfg) c2[x] = cfg[x];
+        c2.buffer = buf; c2._muted = muted;
+        box.innerHTML = '';
+        FastWidget(box, c2);
+      }, 250);
+      if (zro) inst.ros.push(zro);
+    }
     return { card: card, chart: chartEl };
   }
 
@@ -2022,7 +2068,7 @@
           if ((per === 'raw' || m.agg === 'mean') && p.data && p.data.min !== null && p.data.min !== undefined && p.data.max !== null && p.data.max !== undefined) {
             extra = ' <span style="opacity:.65">(' + 'min ' + esc(fmtNum(p.data.min)) + ' · max ' + esc(fmtNum(p.data.max)) + ')</span>';
           }
-          var pre = per === 'raw' ? '' : ({ mean: 'Mittelwert ', min: 'Minimum ', max: 'Maximum ', delta: 'Verbrauch ', sum: 'Summe ' }[m.agg] || '');
+          var pre = per === 'raw' ? '' : ({ mean: 'Ø ', min: 'Minimum ', max: 'Maximum ', delta: 'Verbrauch ', sum: 'Summe ' }[m.agg] || '');
           h += '<div>' + p.marker + esc(names[k]) + ': <b>' + pre + esc(withUnit(v, m.unit)) + '</b>' + extra + '</div>';
         });
         if (netMap && !hasBal && d0 && d0.value && netMap[d0.value[0]] !== undefined) {
@@ -2993,7 +3039,13 @@
     protect(box, cfg.dev);
     box.innerHTML = '';
     if (cfg.chooseMode) { buildChooser(box, cfg); return; }
-    var parts = (cfg.mode === 'log' ? FullWidget(box, cfg) : FastWidget(box, cfg)) || {};
+    var parts;
+    if (cfg.mode === 'log') parts = FullWidget(box, cfg) || {};
+    else {
+      var host = mk('div', '');      // eigener Container: Zoom-Neuaufbau ersetzt nur die Card, nicht Editor/Debug darunter
+      box.appendChild(host);
+      parts = FastWidget(host, cfg) || {};
+    }
     if (cfg.debug) { try { buildDebug(box, cfg, parts); } catch (e) { console.error('[EventCollector] debug', e); } }
     if (cfg.isDetail) buildWatchMenu(box, cfg);
   }
