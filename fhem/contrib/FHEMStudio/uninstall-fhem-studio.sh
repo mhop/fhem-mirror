@@ -559,7 +559,7 @@ function runSession(command) {
       const out = await runSession(item.cmd);
       const safeOut = maskSecret(out);
       if (item.cmd === "save") {
-        if (safeOut && !/^(Wrote configuration|Saved configuration)/i.test(safeOut)) {
+        if (safeOut && !/^(Wrote configuration|Saved configuration|configDB saved\.)/i.test(safeOut)) {
           console.error(`FHEM-Befehl "${item.label}" meldete: ${safeOut}`);
           process.exit(1);
         }
