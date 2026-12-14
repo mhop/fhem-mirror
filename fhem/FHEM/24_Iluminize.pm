@@ -127,7 +127,7 @@ sub Define($$)
 
     $hash->{HOST}=$a[2];
 
-    Log3 $hash, 0, "Iluminize: $name defined.";
+    Log3 $hash, 3, "Iluminize: $name defined.";
 
     return undef;
 }
@@ -151,10 +151,8 @@ sub Set($$)
     my $command;
     if ($cmd eq "on") {
         $command = $on;
-        readingsSingleUpdate($hash, "state", "on", 1);
     } elsif($cmd eq "off") {
         $command = $off;
-        readingsSingleUpdate($hash, "state", "off", 1);
     } else {
         return SetExtensions($hash, $cmdList, $name, $cmd, @args);
     }
@@ -167,6 +165,10 @@ sub Set($$)
         or return "Couldn't connect to $remote_host:$remote_port: $@\n";
 
     $socket->write($command);
+    $socket->close();
+
+    # update state only after the command has been sent
+    readingsSingleUpdate($hash, "state", $cmd, 1);
 
     return undef;
 }
@@ -185,7 +187,7 @@ sub Undefine($$)
 sub Delete($$) {
     my ($hash, $arg) = @_;
     my $name= $hash->{NAME};
-    Log3 $hash, 0, "Ilumnize: $name deleted.";
+    Log3 $hash, 3, "Iluminize: $name deleted.";
     return undef;
 }
 

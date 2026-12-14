@@ -1,5 +1,7 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix:  24_Iluminize: set state only after the command was sent, log
+            define/delete at level 3 instead of 0
  - feature: 77_SMAEM: 4.4.0: support for SMA Energy Meter CT (EM-3CT63A-21,
             664-byte telegrams, thanks to louperti), generic OBIS parser, fix
             English commandref of attribute noCoprocess
