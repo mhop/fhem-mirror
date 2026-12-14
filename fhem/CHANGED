@@ -1,5 +1,6 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix:  76_SolarForecast: ungeplanter Rückfall auf upSoC um Mitternacht
  - feature: 24_TPLinkHS110: support KP115(UK) (realtime data, thanks to the FHEM
             forum topic 122560), fix 4-byte length prefix for commands longer
             than 255 bytes, commandref without unbalanced p tags
