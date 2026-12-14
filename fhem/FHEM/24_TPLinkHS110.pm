@@ -193,17 +193,7 @@ sub TPLinkHS110_Get($$) {
 
 	Log3 $hash, 3, "TPLinkHS110: $name Get called. Relay state: $json->{'system'}->{'get_sysinfo'}->{'relay_state'}, RSSI: $json->{'system'}->{'get_sysinfo'}->{'rssi'}";
 
-	my $hw_ver = $json->{'system'}->{'get_sysinfo'}->{'hw_ver'};
-
-
-	if ($json->{'system'}->{'get_sysinfo'}->{'model'} eq "KP115(EU)")
-	{
-		$hw_ver = '2.0';	
-	}
-	else
-	{
-		$hw_ver = $hw_ver;
-	}
+	my $hw_ver = TPLinkHS110__hwVersion($json->{'system'}->{'get_sysinfo'});
 
 
 	my %hwMap = hwMapping();
@@ -250,13 +240,7 @@ sub TPLinkHS110_Get($$) {
 
 	# If the device is a HS110, get realtime data:
 	#  if ( 1 == 0 ) {
-	if (
-		$json->{'system'}->{'get_sysinfo'}->{'model'} eq "HS110(EU)"
-		or
-		$json->{'system'}->{'get_sysinfo'}->{'model'} eq "HS110(UK)"
-		or
-		$json->{'system'}->{'get_sysinfo'}->{'model'} eq "KP115(EU)"
-	) {
+	if (TPLinkHS110__hasEmeter($json->{'system'}->{'get_sysinfo'}->{'model'})) {
 		my $realtimejcommand = '{"emeter":{"get_realtime":{}}}';
 		my $rdata;
 		($errmsg, $rdata) = TPLinkHS110_SendCommand($hash, $realtimejcommand);
@@ -499,7 +483,7 @@ sub TPLinkHS110_Attr {
 sub encrypt {
 	my $key = 171;
 	my @string = split(//, $_[0]);
-	my $result = "\0\0\0" . chr(@string);
+	my $result = pack("N", scalar(@string));                  # 4-byte big-endian length prefix
 	foreach (@string) {
 		my $a = $key ^ ord($_);
 		$key = $a;
@@ -518,6 +502,21 @@ sub decrypt {
 		$result .= chr($a);
 	}
 	return $result;
+}
+
+# Models that deliver realtime energy data (emeter.get_realtime)
+sub TPLinkHS110__hasEmeter {
+	my ($model) = @_;
+	return 0 if (!defined($model));
+	return ($model =~ /^(HS110\((EU|UK)\)|KP115\((EU|UK)\))$/) ? 1 : 0;
+}
+
+# Hardware version used for hwMapping(). The KP115 reports hw_ver 1.0 but
+# delivers its values in mW/mV/mA/Wh like HS110 hardware version 2.0+.
+sub TPLinkHS110__hwVersion {
+	my ($sysinfo) = @_;
+	return '2.0' if (($sysinfo->{'model'} // '') =~ /^KP115\(/);
+	return $sysinfo->{'hw_ver'};
 }
 
 # mapping for different hardware versions
@@ -625,22 +624,22 @@ sub TPLinkHS110__evaljson($$) {
 	Writeable are only "On", "Off" and the nightmode (On/Off) (Nightmode: the LEDs of the outlet are switched off).<br>	
 	Further programming of the outlet should be done by TPLinks app "Kasa", which funtionality is partly redundant<br>
 	with FHEMs core functions.
-  <p>
+  <br><br>
   <b>Attributs</b>
 	<ul>
 		<li><b>interval</b>: The interval in seconds, after which FHEM will update the current measurements. Default: 300s</li>
 			An update of the measurements is done on each switch (On/Off) as well.
-		<p>
+		<br><br>
 		<li><b>timeout</b>:  Timeout in seconds used while communicationg with the outlet. Default: 1s</li>
 			<i>Warning:</i>: the timeout of 1s is chosen fairly aggressive. It could lead to errors, if the outlet is not answerings the requests
 			within this timeout.<br>
 			Please consider, that raising the timeout could mean blocking the whole FHEM during the timeout!
-		<p>
+		<br><br>
 		<li><b>disable</b>: The execution of the module is suspended. Default: no.</li>
 			<i>Warning: if your outlet is not on or not connected to the wifi network, consider disabling this module
 			by the attribute "disable". Otherwise the cyclic update of the outlets measurments will lead to blockings in FHEM.</i>
 	</ul>
-  <p>
+  <br><br>
   <b>Requirements</b>
 	<ul>
 	This module uses the follwing perl-modules:<br><br>
@@ -673,23 +672,23 @@ sub TPLinkHS110__evaljson($$) {
 	Geschrieben werden jedoch nur die Schaltzustände  "An", "Aus" sowie der Nachtmodus An/Aus (Nachtmodus = LEDs der Steckdose ausschalten).<br>
 	Für eine weitergehende Programmierung der Steckdosen wird daher die TP Link App "Kasa" empfohlen, wobei deren<br>
 	Funktionen wie Timer etc. letztlich redundant zu Kernfunktionen von FHEM sind.
-  <p>
+  <br><br>
   <b>Attribute</b>
 	<ul>
 		<li><b>interval</b>: Das Intervall in Sekunden, nach dem FHEM die Messwerte aktualisiert. Default: 300s</li>
 			Eine Aktualisierung der Messwerte findet auch bei jedem Schaltvorgang statt.
-		<p>
+		<br><br>
 		<li><b>timeout</b>:  Der Timeout in Sekunden, der bei der Kommunikation mit der Steckdose verwendet wird. Default: 1s</li>
 			<i>Achtung</i>: der Timeout von 1s ist knapp gewählt. Ggf. kann es zu Fehlermeldungen kommen, wenn die Steckdose nicht 
 			schnell genug antwortet.<br>
 			Bitte beachten Sie aber auch, dass längere Timeouts FHEM für den Zeitraum des Requests blockieren!
-		<p>
+		<br><br>
 		<li><b>disable</b>: Die Ausführung des Moduls wird gestoppt. Default: no.</li>
 			<i>Achtung: wenn Ihre Steckdose nicht in Betrieb oder über das WLAN erreichbar ist, sollten Sie
 			dieses FHEM-Modul per Attribut "disable" abschalten, da sonst beim zyklischen Abruf der Messdaten
 			der Steckdose Timeouts auftreten, die FHEM unnötig verlangsamen.</i>
 	</ul>
-  <p>
+  <br><br>
   <b>Requirements</b>
 	<ul>
 	Das Modul benötigt die folgenden Perl-Module:<br><br>
