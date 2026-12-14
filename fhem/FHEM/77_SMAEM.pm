@@ -21,7 +21,7 @@
 #  - apt-get install install libio-socket-multicast-perl
 #
 #  Origin:
-#  https://gitlab.com/volkerkettenbach/FHEM-SMA-Speedwire
+#  https://github.com/ktnbch/FHEM-SMA-Speedwire
 #
 ################################################################################################# 
 
@@ -36,6 +36,9 @@ eval "use FHEM::Meta;1" or my $modMetaAbsent = 1;
 
 # Versions History by DS_Starter 
 our %SMAEM_vNotesIntern = (
+  "4.4.0" => "13.12.2026  support SMA Energy Meter CT (EM-3CT63A-21, 664 bytes, based on PR #9 by louperti), ".
+                          "generic OBIS parser SMAEM_parseObis: bounded by SMA Net 2 tag length, 8-byte values only for meter readings (D=8), ".
+                          "all other records 4 bytes (fixes error register 0:97.97.0 of the EM CT) ",
   "4.3.1" => "28.10.2021  Support for  Softwareversion 2.07.5.R",
   "4.3.0" => "06.12.2020  attribute serialNumber may contain multiple serial numbers, extend logging with serial number ",
   "4.2.0" => "14.04.2020  delete 'use bignum' ",
@@ -378,21 +381,27 @@ sub SMAEM_Read {
   
   return if(IsDisabled($name));
   
-  $socket->recv($data, 656);
+  $socket->recv($data, 2048);
   my $dl = length($data);
-  
+
   if(substr(unpack('H*', $data), 32, 4) ne "6069") {
       return;
   }
-  
+
   if($dl == 600) {                                                  # Each SMAEM packet is 600 bytes of packed payload
       $model = "EM / HM 2.0 < 2.03.4.R";
-  } 
+  }
   elsif($dl == 608) {                                               # Each packet of HM with FW >= 2.03.4.R is 608 bytes of packed payload
       $model = "HM 2.0 >= 2.03.4.R";
-  } 
+  }
+  elsif($dl == 664) {                                               # SMA Energy Meter CT (EM-3CT63A-21)
+      $model = "EM CT";
+  }
+  elsif($dl > 600) {                                                # unknown, but contains at least all channels of an EM -> parse generically
+      $model = "unknown ($dl bytes)";
+      Log3 ($name, 4, "SMAEM $name - Buffer length ".$dl." is not usual. Parsing it anyway.");
+  }
   else {
-      $model = "unknown";
       Log3 ($name, 3, "SMAEM $name - Buffer length ".$dl." is not usual. May be your meter has been updated with a new firmware.");
       return;
   }
@@ -454,6 +463,66 @@ return;
 }
 
 ###############################################################
+#  OBIS-Kennzahlen eines Energy-Meter-Telegramms zerlegen
+#
+#  Input:  Telegramm als Hex-String (unpack('H*', $data))
+#  Return: (\%obis, $warn)
+#          %obis: "1:C.D.E" => Messwert, "144:0.0.0" => Softwareversion
+#          $warn: Text, falls die Zerlegung vorzeitig abgebrochen
+#                 wurde (abgeschnittener Record), sonst undef
+#
+#  Aufbau laut SMA "EMETER-Protokoll-TI" (Big Endian):
+#  Byte 12-13: Länge des "SMA Net 2"-Blocks (Tag 0x0010), gezählt
+#              ab Byte 16 (Protokoll-ID 0x6069). Der Block endet also
+#              bei Byte 16+Länge; danach folgt das End-Tag 00000000.
+#  Byte 28 ff: Records aus 4 Byte OBIS-Kennung (B C D E) und Wert.
+#              Zählerstände (Messart D = 8) haben einen 8-Byte-Wert,
+#              alle anderen Records einen 4-Byte-Wert: Momentanwerte
+#              (D = 4), herstellerspezifische Kanäle (B >= 128, z.B.
+#              144 = Softwareversion) und sonstige Kennzahlen wie das
+#              Fehlerregister 0:97.97.0 des Energy Meter CT.
+###############################################################
+sub SMAEM_parseObis {
+    my $hex    = shift;
+    my $hexlen = length($hex);
+    my $obis   = {};
+    my $warn;
+
+    return ($obis, "telegram too short ($hexlen hex chars)") if($hexlen < 64);
+
+    my $end = (16 + hex(substr($hex,24,4))) * 2;                              # Ende des SMA-Net-2-Blocks
+    $end    = $hexlen if($end > $hexlen || $end <= 56);
+    my $i   = 56;                                                             # Start nach Header (28 Bytes)
+
+    no warnings qw(overflow portable);
+    while ($i + 8 <= $end) {
+        last if(substr($hex,$i,8) eq "00000000");                             # End-Tag
+
+        my $b = hex(substr($hex,$i,2));                                       # OBIS Klassen
+        my $c = hex(substr($hex,$i+2,2));
+        my $d = hex(substr($hex,$i+4,2));
+        my $e = hex(substr($hex,$i+6,2));
+        my $length = ($b < 128 && $d == 8) ? 16 : 8;                          # Wertlänge in Hex-Zeichen
+
+        if ($i + 8 + $length > $end) {
+            $warn = "truncated OBIS record $b:$c.$d.$e at byte ".($i/2);
+            last;
+        }
+
+        if ($b == 144) {                                                      # Softwareversion
+            $obis->{"144:0.0.0"} = hex(substr($hex,$i+8,2)).".".sprintf("%02d", hex(substr($hex,$i+10,2))).".".sprintf("%02d", hex(substr($hex,$i+12,2))).".".chr(hex(substr($hex,$i+14,2)));
+        }
+        elsif ($b < 128) {                                                    # Standardkanal
+            $obis->{"1:".$c.".".$d.".".$e} = hex(substr($hex,$i+8,$length));
+        }
+                                                                              # andere herstellerspezifische Kanäle werden übersprungen
+        $i += 8 + $length;
+    }
+
+return ($obis, $warn);
+}
+
+###############################################################
 #          non-blocking Inverter Datenabruf
 ###############################################################
 sub SMAEM_DoParse {
@@ -494,29 +563,9 @@ sub SMAEM_DoParse {
     my $hex = unpack('H*', $data);
     
     # OBIS Kennzahlen Zerlegung
-    my $obis = {};
-    my $i    = 56;                                                           # Start nach Header (28 Bytes)
-    my $length;
-    my ($b,$c,$d,$e);                                                        # OBIS Klassen
-    
-    no warnings qw(overflow portable);
-    while (substr($hex,$i,8) ne "00000000" && $i<=($dl*2)) {
-        $b = hex(substr($hex,$i,2));
-        $c = hex(substr($hex,$i+2,2));
-        $d = hex(substr($hex,$i+4,2));
-        $e = hex(substr($hex,$i+6,2));
-        $length = $d*2;
-        if ($b == 144) {
-            # Firmware Version
-            $obis->{$b.":0.0.0"} = hex(substr($hex,$i+8,2)).".".sprintf("%02d", hex(substr($hex,$i+10,2))).".".sprintf("%02d", hex(substr($hex,$i+12,2))).".".chr(hex(substr($hex,$i+14,2)));
-            $i = $i + 16;
-            next;
-        }
-        $obis->{"1:".$c.".".$d.".".$e} = hex(substr($hex,$i+8,$length));
-        $i = $i + 8 + $length;
-    }
-    use warnings;
-    
+    my ($obis, $parsewarn) = SMAEM_parseObis($hex);
+    Log3 ($name, 3, "SMAEM $name - OBIS parsing of packet from $smaserial stopped early: $parsewarn") if($parsewarn);
+
     Log3 ($name, 5, "SMAEM $name - OBIS metrics identified:");
     my @ui;                                                                  # Array für "unknown items"
     foreach my $k (sort keys %{$obis}) {
@@ -1136,6 +1185,7 @@ return;
     <code>define &lt;name&gt; SMAEM [&lt;interface&gt;]</code><br>
     <br>
     Defines a SMA Energy Meter (SMAEM), a bidirectional energy meter/counter used in photovoltaics. 
+    Supported devices: SMA Energy Meter (1st generation), Sunny Home Manager 2.0 and SMA Energy Meter CT (EM-3CT63A-21). <br>
 	The optional parameter <b>interface</b> defines a specific network interface to use, e.g. "eth0".
     <br><br>
     You need at least one SMAEM on your local subnet or behind a multicast enabled network of routers to receive multicast messages from the SMAEM over the
@@ -1204,8 +1254,8 @@ return;
   
   <a name="noCoprocess"></a>
   <li><b>noCoprocess</b> <br>
-  If set, the energy evaluation takes place in a separate backround process. At default a
-  parallel background process is started every evaluation period. This attribute can be helpful to optimize 
+  If set, the energy evaluation is not moved to a separate background process. By default a
+  parallel background process is started every evaluation period. This attribute can be helpful to optimize
   the FHEM system.
   </li>
   <br>
@@ -1247,6 +1297,7 @@ return;
     <code>define &lt;name&gt; SMAEM [&lt;Interface&gt;]</code><br>
     <br>
     Definiert ein SMA Energy Meter (SMAEM), einen bidirektionalen Stromzähler, der häufig in Photovolatikanlagen der Firma SMA zum Einsatz kommt.
+    Unterstützte Geräte: SMA Energy Meter (1. Generation), Sunny Home Manager 2.0 und SMA Energy Meter CT (EM-3CT63A-21). <br>
     Der optionale Parameter <b>Interface</b> legt das zu benutzende Netzwerk-Interface fest, zum Beispiel "eth0". 
     <br><br>
     Sie brauchen mindest ein SMAEM in Ihrem lokalen Netzwerk oder hinter einen multicastfähigen Netz von Routern, um die Daten des SMAEM über die
@@ -1402,10 +1453,10 @@ return;
     "repository": {
       "x_dev": {
         "type": "git",
-        "url": "https://gitlab.com/volkerkettenbach/FHEM-SMA-Speedwire",
-        "web": "https://gitlab.com/volkerkettenbach/FHEM-SMA-Speedwire/blob/master/77_SMAEM.pm",
+        "url": "https://github.com/ktnbch/FHEM-SMA-Speedwire",
+        "web": "https://github.com/ktnbch/FHEM-SMA-Speedwire/blob/master/77_SMAEM.pm",
         "x_branch": "dev",
-        "x_raw": "https://gitlab.com/volkerkettenbach/FHEM-SMA-Speedwire/raw/master/77_SMAEM.pm"
+        "x_raw": "https://github.com/ktnbch/FHEM-SMA-Speedwire/raw/master/77_SMAEM.pm"
       }      
     }
   },
