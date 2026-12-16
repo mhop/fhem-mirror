@@ -198,10 +198,12 @@ MQTT2_CLIENT_doinit($)
 
   ############################## SUBSCRIBE & RESEND Non-Acked
   } elsif($hash->{connecting} == 2) {
+    $hash->{connecting} = 3;
+
     my $s = AttrVal($name, "subscriptions", "#");
-    if($s eq "setByTheProgram") {
-      $s = ($hash->{".subscriptions"} ? $hash->{".subscriptions"} : "#");
-    }
+    $s = $hash->{".subscriptions"} if($s eq "setByTheProgram");
+    return MQTT2_CLIENT_doinit($hash) if(!defined($s));
+
     my $msg = 
         pack("n", $hash->{FD}). # packed Identifier
         join("", map { pack("n", length($_)).$_.pack("C",0) } # QOS:0
@@ -209,8 +211,6 @@ MQTT2_CLIENT_doinit($)
     MQTT2_CLIENT_send($hash,
       pack("C",0x82).
       MQTT2_CLIENT_calcRemainingLength(length($msg)).$msg, 0, 1);
-    $hash->{connecting} = 3;
-
 
   } elsif($hash->{connecting} == 3) {
     delete($hash->{connecting});
