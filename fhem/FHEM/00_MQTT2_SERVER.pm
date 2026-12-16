@@ -324,9 +324,11 @@ MQTT2_SERVER_dump($$$$)
   my ($sname, $dir, $hash, $msg) = @_;
   my ($tlen, $off) = MQTT2_SERVER_getLength($msg,1);
   my $cpt = $cptype{ord(substr($msg,0,1)) >> 4};
+  my $fl = ord(substr($msg,0,1)) & 0xf;
   my $pl = substr($msg, $off);
   $pl =~ s/([^ -~])/"(".ord($1).")"/ge;
-  Log3 $sname,5, "$dir\@$hash->{PEER}:$hash->{PORT} $cpt len:$tlen payload:$pl";
+  Log3 $sname, 5,
+      "$dir\@$hash->{PEER}:$hash->{PORT} $cpt flags:$fl len:$tlen payload:$pl";
 }
 
 sub
