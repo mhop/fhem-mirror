@@ -404,10 +404,6 @@ FW_Read($$)
       TcpServer_WriteBlocking($hash, pack("CCn",0x88,0x2,1000));
       CommandDelete(undef, $name); # Want to call FW_Undef
       return;
-
-    } elsif($op == 9) { # Ping
-      return addToWritebuffer($hash, chr(0x8A).chr(0)); # Pong
-
     }
 
     if( $len == 126 ) {
@@ -426,22 +422,26 @@ FW_Read($$)
     return if(length($hash->{BUF}) < $i+$len);
 
     my $data = substr($hash->{BUF}, $i, $len);
+    $hash->{BUF} = substr($hash->{BUF}, $i+$len);
+
     if($mask) {
       my $idx = 0;
       $data = pack("C*", map { $_ ^ $m[$idx++ % 4] } unpack("C*", $data));
     }
 
-    $data = Encode::decode('UTF-8', $data) if($unicodeEncoding && $op == 1);
+    if($op == 9) { # Ping
+      $data = substr($data, 0, 125);
+      addToWritebuffer($hash, chr(0x8A).chr(length($data)).$data); # Send Pong
 
-    my $ret = FW_fC($data);
-    FW_addToWritebuffer($hash,
+    } elsif($op == 1 || $op == 2) { # ignore Pong and Continuation
+      $data = Encode::decode('UTF-8', $data) if($unicodeEncoding && $op == 1);
+      my $ret = FW_fC($data);
+      FW_addToWritebuffer($hash,
                        FW_longpollInfo("JSON", defined($ret) ? $ret : "")."\n");
-    $hash->{BUF} = substr($hash->{BUF}, $i+$len);
+    }
     FW_Read($hash, 1) if($hash->{BUF});
     return;
   }
-
-
 
   if(!$hash->{HDR}) {
     if(length($hash->{BUF}) > 1000000) {
