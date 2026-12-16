@@ -2,7 +2,7 @@
  *
  *  fhem_eventcollector.js
  *
- *  $Id: fhem_eventcollector.js 0455 2026-12-10 00:00:00Z schwatter $
+ *  $Id: fhem_eventcollector.js 0456 2026-12-16 00:00:00Z schwatter $
  *
  *  Frontend for 73_EventCollector.pm (FHEMWEB):
  *   card  : Mini-Card (Live-Sparkline, pulsierender Punkt, Tooltip)
@@ -33,7 +33,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.55';
+  var VERSION = '4.56';
   if (window.eventCollector && window.eventCollector.version === VERSION) {
     window.eventCollector.init();
     return;
@@ -803,11 +803,11 @@
       var R = Math.max(30 * k, axOff ? Math.min(h / 2 - zi(4), w / 2 - zi(4)) : Math.min(h / 2 - zi(16), w / 2 - zi(34)));
       if (!axOff) R = Math.max(30 * k, Math.min(h / 2 - zi(16), w / 2 - sideFor(R)));
       var side = sideFor(R), step = stepFor(R);
-      var inner = Math.max(R * 0.22, R - n * Math.max(10 * k, Math.min(26 * k, R * 0.78 / n)) * 1.2);
-      var band = (R - inner) / n, bw = Math.max(5 * k, band * 0.8);
+      var inner = Math.max(R * 0.22, R - n * Math.max(10 * k, Math.min(17 * k, R * 0.78 / n)) * 1.2);
+      var band = (R - inner) / n, bw = Math.max(4 * k, band * 0.5);      // schmale Ringe, halber Ringabstand
       var cx = w / 2, cy = h / 2;
       var rev = rows.slice().reverse();      // Kategorie 0 = innen -> erste Serie außen
-      var fs = Math.max(zi(10), Math.min(zi(14), Math.round(bw * 0.6))), FF = 'sans-serif', GAP = zi(8);
+      var fs = Math.max(zi(10), Math.min(zi(14), Math.round(band * 0.6))), FF = 'sans-serif', GAP = zi(8);
       // Beschriftung links oben: Wert + Einheit immer vollständig, nur der Name wird gekürzt.
       // Reicht der Platz links nicht, rückt das Diagramm nach rechts (soweit die Skala rechts noch passt).
       var txt = rows.map(function (r) {

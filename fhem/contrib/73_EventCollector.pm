@@ -2,7 +2,7 @@
 #
 #  73_EventCollector.pm
 #
-#  $Id: 73_EventCollector.pm 0455 2026-12-10 00:00:00Z schwatter $
+#  $Id: 73_EventCollector.pm 0456 2026-12-16 00:00:00Z schwatter $
 #
 #  Collects numeric events of any devices and shows them in FHEMWEB as an
 #  ECharts mini card (live sparkline) or full diagram.
@@ -112,7 +112,7 @@ sub EventCollector_Look($$) {
     return \%l;
 }
 
-my $EventCollector_Version = '4.55';
+my $EventCollector_Version = '4.56';
 my $EventCollector_Echarts = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
 my $EventCollector_Num     = qr/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/;
 # Logzeile (eigene und FileLog): "<Zeit> <Device> [<Reading>:] <Zahl|Wort>", ohne Reading = state
