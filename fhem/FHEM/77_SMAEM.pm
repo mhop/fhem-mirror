@@ -36,6 +36,8 @@ eval "use FHEM::Meta;1" or my $modMetaAbsent = 1;
 
 # Versions History by DS_Starter 
 our %SMAEM_vNotesIntern = (
+  "4.4.1" => "17.12.2026  ignore 0x6069 telegrams without meter readings (other senders on the network), log them once per serial, ".
+                          "no reading SoftwareVersion if the telegram has none (fixes PERL WARNING line 726, Forum: #topic,51569.msg1373211) ",
   "4.4.0" => "13.12.2026  support SMA Energy Meter CT (EM-3CT63A-21, 664 bytes, based on PR #9 by louperti), ".
                           "generic OBIS parser SMAEM_parseObis: bounded by SMA Net 2 tag length, 8-byte values only for meter readings (D=8), ".
                           "all other records 4 bytes (fixes error register 0:97.97.0 of the EM CT) ",
@@ -415,7 +417,17 @@ sub SMAEM_Read {
   
   return if(!$smaserial);
   return if($refsn && $refsn !~ /$smaserial/);                        # nur selektiv eine EM mit angegebener Serial(s) lesen (default: alle)
-  
+
+  # nur Telegramme mit Zählerständen verarbeiten (andere 0x6069-Sender ignorieren)
+  my ($chkobis, $chkwarn) = SMAEM_parseObis($hex);
+  if(!SMAEM_isMeterTelegram($chkobis)) {
+      my $susy  = hex(substr($hex,36,4));
+      my $level = $hash->{HELPER}{IGNORED}{$smaserial}++ ? 5 : 3;      # einmal pro Absender sichtbar loggen
+      Log3 ($name, $level, "SMAEM $name - telegram from serial $smaserial (SUSyID $susy, $dl bytes) contains no meter readings, ignored".
+                           ($chkwarn ? " ($chkwarn)" : ""));
+      return;
+  }
+
   $hash->{MODEL} = $model;
   
   # alle Serialnummern in HELPER sammeln und ggf. speichern
@@ -520,6 +532,17 @@ sub SMAEM_parseObis {
     }
 
 return ($obis, $warn);
+}
+
+###############################################################
+#  Prüft, ob ein zerlegtes Telegramm von einem Energiezähler
+#  stammt: Zählerstände Bezug (1.8.0) und Einspeisung (2.8.0)
+#  müssen enthalten sein. Andere Geräte, die ebenfalls mit
+#  Protokoll 0x6069 senden, werden so ignoriert.
+###############################################################
+sub SMAEM_isMeterTelegram {
+    my $obis = shift;
+return (defined $obis->{"1:1.8.0"} && defined $obis->{"1:2.8.0"}) ? 1 : 0;
 }
 
 ###############################################################
@@ -723,7 +746,7 @@ sub SMAEM_DoParse {
     my $grid_freq = $obis->{"1:14.4.0"}/1000          if($obis->{"1:14.4.0"});
     push(@row_array, $ps."GridFreq ".$grid_freq."\n") if($grid_freq);
     
-    push(@row_array, $ps."SoftwareVersion ".$obis->{"144:0.0.0"}."\n");
+    push(@row_array, $ps."SoftwareVersion ".$obis->{"144:0.0.0"}."\n") if(defined $obis->{"144:0.0.0"});
     push(@row_array, "SerialNumber ".$smaserial."\n") if(!$ps);
     push(@row_array, $ps."SUSyID ".$susyid."\n");
     

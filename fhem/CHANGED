@@ -1,5 +1,7 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix:  77_SMAEM: 4.4.1: ignore 0x6069 telegrams without meter readings (log
+            once per sender), no PERL WARNING for missing SoftwareVersion
  - bugfix:  76_SolarForecast: ungeplanter Rückfall auf upSoC um Mitternacht
  - feature: 24_TPLinkHS110: support KP115(UK) (realtime data, thanks to the FHEM
             forum topic 122560), fix 4-byte length prefix for commands longer
