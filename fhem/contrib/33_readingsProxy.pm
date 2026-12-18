@@ -29,7 +29,7 @@ use vars qw(%defs);
 use vars qw(%attr);
 use vars qw($readingFnAttributes);
 use vars qw($init_done);
-use Data::Dumper;
+#use Data::Dumper;
 sub Log($$);
 sub Log3($$$);
 
@@ -88,6 +88,7 @@ readingsProxy_updateDevices($)
     if( defined($defs{$device}) ) {
       $proxies{$device}{$reading} = $proxy;
       $hash->{primaryProxy} //= $proxydef; # the first proxy is for state, set, get and value
+      $hash->{primaryDevice} //= $device; # the first proxy is for state, set, get and value
     }
   }
   InternalTimer(gettimeofday(), "readingsProxy_setNotifyDev", $hash);
@@ -109,6 +110,7 @@ sub readingsProxy_Define($$)
   $hash->{STATE} = 'Initialized';
 
   delete $hash->{primaryProxy};
+  delete $hash->{primaryDevice};
   readingsProxy_updateDevices($hash) if( $init_done );
 
   return;
