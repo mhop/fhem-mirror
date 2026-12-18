@@ -36,6 +36,8 @@ eval "use FHEM::Meta;1" or my $modMetaAbsent = 1;
 
 # Versions History by DS_Starter 
 our %SMAEM_vNotesIntern = (
+  "4.4.2" => "18.12.2026  read up to the end tag if the SMA Net 2 tag length in the header is wrong (Elgris smart meter), ".
+                          "fixes missing SoftwareVersion, Forum: #topic,51569.msg1373278 ",
   "4.4.1" => "17.12.2026  ignore 0x6069 telegrams without meter readings (other senders on the network), log them once per serial, ".
                           "no reading SoftwareVersion if the telegram has none (fixes PERL WARNING line 726, Forum: #topic,51569.msg1373211) ",
   "4.4.0" => "13.12.2026  support SMA Energy Meter CT (EM-3CT63A-21, 664 bytes, based on PR #9 by louperti), ".
@@ -487,6 +489,10 @@ return;
 #  Byte 12-13: Länge des "SMA Net 2"-Blocks (Tag 0x0010), gezählt
 #              ab Byte 16 (Protokoll-ID 0x6069). Der Block endet also
 #              bei Byte 16+Länge; danach folgt das End-Tag 00000000.
+#              Steht dort kein End-Tag (z.B. Elgris-Zähler, die die
+#              Länge des EM 1.0 angeben, aber mehr Records senden),
+#              wird die Längenangabe ignoriert und bis zum End-Tag
+#              bzw. Paketende gelesen.
 #  Byte 28 ff: Records aus 4 Byte OBIS-Kennung (B C D E) und Wert.
 #              Zählerstände (Messart D = 8) haben einen 8-Byte-Wert,
 #              alle anderen Records einen 4-Byte-Wert: Momentanwerte
@@ -504,6 +510,7 @@ sub SMAEM_parseObis {
 
     my $end = (16 + hex(substr($hex,24,4))) * 2;                              # Ende des SMA-Net-2-Blocks
     $end    = $hexlen if($end > $hexlen || $end <= 56);
+    $end    = $hexlen if($end + 8 <= $hexlen && substr($hex,$end,8) ne "00000000");   # Längenangabe passt nicht (z.B. Elgris): bis zum End-Tag lesen
     my $i   = 56;                                                             # Start nach Header (28 Bytes)
 
     no warnings qw(overflow portable);
