@@ -57,14 +57,7 @@ use SubProcess;
 use vars qw($FW_ME $FW_subdir);                                      # predeclare global variable names
 
 my %DbLog_vNotesIntern = (
-  "5.12.0"  => "08.09.2026 Einbau SVG Cache (benötigt FHEMWEB plotfork=0) ".
-                           "neues Attribut sampleDataCacheLifetime: Zwischenspeicherung Leseliste (DbLog_sampleDataFn) ".
-                           "In der SQL-Abfrage mit den Beispieldaten für die aktuelle Tabelle überflüssiges 'GROUP BY' entfernt ".
-                           "SVG-Cache: Hintergrundaktualisierung veralteter Cache-Einträge über SubProcess (stale-while-revalidate) ".
-                           "keine Blockierung bei Cache-Treffer oder Aktualisierung ".
-                           "neues Attribut plotCacheKeepalive: proaktive Hintergrundaktualisierung des Plot-Caches ".
-                           "(vermeidet kurzzeitig veraltete Anzeige nach Ablauf von plotCacheLifetime) ".
-                           "Attribut noSupportPK als varaltet gekennzeichnet ",                           
+  "5.12.1"  => "19.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",                       
   "1.7.1"   => "15.12.2016 initial rework "
 );
 
@@ -5501,9 +5494,11 @@ return;
 ################################################################################
 sub DbLog_SBP_Read {
   my $hash = shift;
+  
+  return if $$ != $hash->{PID};																# v5.12.1
 
   my $subprocess = $hash->{".fhem"}{subprocess};
-  my $retserial  = $subprocess->readFromChild();                                              # hier lesen wir aus der globalen Select-Schleife, was in der onRun-Funktion geschrieben wurde
+  my $retserial  = $subprocess->readFromChild();                                          	# hier lesen wir aus der globalen Select-Schleife, was in der onRun-Funktion geschrieben wurde
 
   if(defined $retserial) {
       my $ret = eval { thaw ($retserial) };
@@ -5513,8 +5508,8 @@ sub DbLog_SBP_Read {
       my $name     = $ret->{name};
       my $msg      = $ret->{msg};
       my $ot       = $ret->{ot};
-      my $reqdbdat = $ret->{reqdbdat};                                                        # 1 = Request Übertragung DB Verbindungsparameter
-      my $oper     = $ret->{oper};                                                            # aktuell ausgeführte Operation
+      my $reqdbdat = $ret->{reqdbdat};                                                     	# 1 = Request Übertragung DB Verbindungsparameter
+      my $oper     = $ret->{oper};                                                          # aktuell ausgeführte Operation
 
       ## Log3Parent - Log3() Ausgabe
       ################################
@@ -5532,7 +5527,7 @@ sub DbLog_SBP_Read {
       # Log3 ($name, 1, "$name - Read result of operation: $oper");
       # Log3 ($name, 1, "$name - DbLog_SBP_Read: name: $name, msg: $msg, ot: $ot, rowlback: ".Dumper $rowlback);
 
-      if($reqdbdat) {                                                                         # Übertragung DB Verbindungsparameter ist requested
+      if($reqdbdat) {                                                                      	# Übertragung DB Verbindungsparameter ist requested
           my $rst = DbLog_SBP_sendConnectionData ($hash);
           if (!$rst) {
               Log3 ($name, 3, "$name - requested DB connection parameters are transmitted");
