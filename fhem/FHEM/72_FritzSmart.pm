@@ -41,7 +41,7 @@ use strict;
 use warnings;
 our $UserAgentParaU;
 our $UserAgentParaP;
-our $ModulVersion = "26.12.07";
+our $ModulVersion = "26.12.19";
 
 ###############################################################################
 # handle package UserAgentClient
@@ -1704,19 +1704,17 @@ sub Fritz_dbgLogInit($@) {
      if($aVal == 5) {
 
        unless (defined $defs{$hash->{helper}{debugLog}}) {
-         my $dMod  = 'defmod ' . $hash->{helper}{debugLog} . ' FileLog ' . $dbgLogFile . ' FakeLog readonly';
 
-         main::fhem($dMod, 1);
+         main::fhem('defmod ' . $hash->{helper}{debugLog} . ' FileLog ' . $dbgLogFile . ' FakeLog readonly', 1);
 
          if (my $dRoom = main::AttrVal($name, "room", undef)) {
-           $dMod = 'attr -silent ' . $hash->{helper}{debugLog} . ' room ' . $dRoom;
-           main::fhem($dMod, 1);
+           main::fhem('attr -silent ' . $hash->{helper}{debugLog} . ' room ' . $dRoom, 1);
          }
 
          if (my $dGroup = main::AttrVal($name, "group", undef)) {
-           $dMod = 'attr -silent ' . $hash->{helper}{debugLog} . ' group ' . $dGroup;
-           main::fhem($dMod, 1);
+           main::fhem('attr -silent ' . $hash->{helper}{debugLog} . ' group ' . $dGroup, 1);
          }
+
        }
 
        $hash->{helper}{logDebug} = 1;
@@ -1736,6 +1734,7 @@ sub Fritz_dbgLogInit($@) {
                          . '</html>';
 
      } elsif($aVal < 5 && $hash->{helper}{logDebug}) {
+
        main::fhem("delete " . $hash->{helper}{debugLog}, 1);
 
        Fritz_Log $name, 3, "redirection debugLog: $dbgLogFile stopped";
@@ -1861,8 +1860,9 @@ sub Fritz_Define_Modul($$)
    my $name = $args[0];
 
    # INTERNALS
-   $hash->{NAME}                 = $name;
-   $hash->{VERSION}              = $ModulVersion;
+   $hash->{NAME}      = $name;
+   $hash->{VERSION}   = $ModulVersion;
+   $hash->{NOTIFYDEV} = "global";
 
    # initialize DEGUB LOg function
    Fritz_dbgLogInit($hash, "init", "verbose", main::AttrVal($name, "verbose", -1));
@@ -2070,10 +2070,11 @@ sub Fritz_Rename_Modul($$)
 {
   my ($new, $old) = @_;
 
-  my $hash = $defs{$new};
+  my $hash    = $defs{$new};
+  my $hashOld = $defs{$old};
 
-  my $old_index = "Fritz_".$old."_passwd";
-  my $new_index = "Fritz_".$new."_passwd";
+  my $old_index = "FritzSmart_".$old."_passwd";
+  my $new_index = "FritzSmart_".$new."_passwd";
 
   $hash->{NAME} = $old;
   my $tCred = Fritz_Helper_read_Password($hash);
@@ -2088,17 +2089,17 @@ sub Fritz_Rename_Modul($$)
     Fritz_Log $hash, 2, "unable to delete $old_index password from file: $err";
   }
 
-  main::RemoveInternalTimer($hash->{helper}{TimerReadout});
-  main::RemoveInternalTimer($hash->{helper}{TimerCmd});
+  main::RemoveInternalTimer($hashOld->{helper}{TimerReadout});
+  main::RemoveInternalTimer($hashOld->{helper}{TimerCmd});
 
-  main::BlockingKill( $hash->{helper}{READOUT_RUNNING_PID} )
-     if exists $hash->{helper}{READOUT_RUNNING_PID};
+  main::BlockingKill( $hashOld->{helper}{READOUT_RUNNING_PID} )
+     if exists $hashOld->{helper}{READOUT_RUNNING_PID};
 
-  main::BlockingKill( $hash->{helper}{SHINFO_RUNNING_PID} )
-     if exists $hash->{helper}{SHINFO_RUNNING_PID};
+  main::BlockingKill( $hashOld->{helper}{SHINFO_RUNNING_PID} )
+     if exists $hashOld->{helper}{SHINFO_RUNNING_PID};
 
   main::BlockingKill( $hash->{helper}{CMD_RUNNING_PID} )
-     if exists $hash->{helper}{CMD_RUNNING_PID};
+     if exists $hashOld->{helper}{CMD_RUNNING_PID};
 
   $hash->{helper}{TimerReadout}  = $new . ".Readout";
   $hash->{helper}{TimerCmd}      = $new . ".Cmd";
@@ -4698,8 +4699,20 @@ sub Fritz_Set_Modul($$@)
 
             my $RebootTime = strftime("%H:%M",localtime(time() + ($val[0] * 60)));
 
-            main::fhem("delete act_Reboot_$name", 1);
-            main::fhem('defmod act_Reboot_' . $name . ' at ' . $RebootTime . ' {main::fhem("get ' . $name . ' tr064Command DeviceConfig:1 deviceconfig Reboot")}');
+            my $supDevice = 'act_Reboot_' . $name;
+
+            main::fhem("delete $supDevice", 1);
+            main::fhem('defmod ' . $supDevice . ' at ' . $RebootTime . ' {main::fhem("get ' . $name . ' tr064Command DeviceConfig:1 deviceconfig Reboot")}');
+
+            if (my $dRoom = main::AttrVal($name, "room", undef)) {
+              main::fhem('attr -silent ' . $supDevice . ' room ' . $dRoom, 1);
+            }
+
+#           if (my $dGroup = main::AttrVal($name, "group", undef)) {
+#             $dMod = 'attr -silent ' . $supDevice . ' group ' . $dGroup;
+#             main::fhem($dMod, 1);
+#           }
+
 
           }
           else {
@@ -8844,7 +8857,7 @@ sub Fritz_Readout_Run_Web_LuaData($$$$)
 
              Fritz_Readout_Add_Reading $hash, $roReadings, $tam ."_x_num_mail_type",       $resultData->{data}->{tamoptions}->{mail_type};
 
-             if ($resultData->{data}->{tamoptions}->{usb_usage} eq "on") {
+             if (exists($resultData->{data}->{tamoptions}->{usb_usage}) && ($resultData->{data}->{tamoptions}->{usb_usage} eq "on")) {
                Fritz_Readout_Add_Reading $hash, $roReadings, $tam ."_x_usb_usage",           $resultData->{data}->{tamoptions}->{usb_usage};
                Fritz_Readout_Add_Reading $hash, $roReadings, $tam ."_x_usb_usage_path",      $resultData->{data}->{tamoptions}->{usb_usage_path};
              } else {
@@ -18798,7 +18811,7 @@ sub Fritz_call_LuaData($$$@)
 
          my $holiday = 'id="uiHoliday_' .$i. 'StartDay" name="Holiday' .$i. 'StartDay" value="(.*?)"\>';
          ($tmp) = ($smartCont =~ m/$holiday/igs);
-         $profile_content .= '"Holiday1StartDay":"' . $tmp . '",' if $tmp;
+         $profile_content .= '"Holiday' .$i. 'StartDay":"' . $tmp . '",' if $tmp;
 
          $holiday = 'id="uiHoliday_' .$i. 'StartMonth" name="Holiday' .$i. 'StartMonth" value="(.*?)"\>';
          ($tmp) = ($smartCont =~ m/$holiday/igs);
@@ -19115,7 +19128,8 @@ sub Fritz_call_LuaData($$$@)
          html => $data
        };
 
-       my $json_coder  = JSON::PP->new->utf8->pretty;
+#       my $json_coder  = JSON::PP->new->utf8->pretty;
+       my $json_coder  = JSON->new->utf8->pretty;
        my $json_string = $json_coder->encode($htmlJson);
        $json_string =~ s/^\{\s*"html" : (.*?)\}$/$1/igs;
        $data = $json_string;
@@ -19347,9 +19361,12 @@ sub Fritz_Get_supportData($@)
      main::fhem("delete " . $name . "_supportData", 1);
      main::fhem("deletereading " . $name . " shd.*_valve.*", 1);
      main::fhem("deletereading " . $name . " shd.*_RXItem.*", 1);
+
      delete($hash->{SupportData});
+
      main::readingsSingleUpdate($hash, "retStat_supDataBusy", 0, 1);
      main::readingsSingleUpdate($hash, "retStat_supDataLoad", "deleted", 1);
+
      return "Info: Support Informations deleted";
    }
 
@@ -19450,18 +19467,15 @@ sub Fritz_Get_supportData($@)
        my $supDevice = $name . "_supportData";
 
        if( $filename && ($makeReading == 0 || $makeReading == 1 || $makeReading == 3)) {
-         my $dMod  = 'defmod ' .$supDevice. ' FileLog ' . $filename . ' FakeLog readonly';
 
-         main::fhem($dMod, 1);
+         main::fhem('defmod ' .$supDevice. ' FileLog ' . $filename . ' FakeLog readonly', 1);
 
          if (my $dRoom = main::AttrVal($name, "room", undef)) {
-           $dMod = 'attr -silent ' .$supDevice. ' room ' . $dRoom;
-           main::fhem($dMod, 1);
+           main::fhem('attr -silent ' .$supDevice. ' room ' . $dRoom, 1);
          }
 
          if (my $dGroup = main::AttrVal($name, "group", undef)) {
-           $dMod = 'attr -silent ' .$supDevice. ' group ' . $dGroup;
-           main::fhem($dMod, 1);
+           main::fhem('attr -silent ' .$supDevice. ' group ' . $dGroup, 1);
          }
 
          $hash->{SupportData} = '<html>'

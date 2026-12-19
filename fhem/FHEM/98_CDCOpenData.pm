@@ -53,8 +53,58 @@ use warnings;
 use Blocking;
 use HttpUtils;
 
-my $ModulVersion = "01.17f";
+my $ModulVersion = "01.17i";
 my $missingModul = "";
+
+# colour scales: [mm/h (lower limit, exclusive), colour], from low to high.
+# DWD: colours of the legend of the DWD WarnWetter app
+# WOL: colours of wetteronline.de
+# The limits may be different for each scale. A new scale is simply a new entry here (and in the value list
+# of the attribute colorscale in CDCOpenData_Initialize).
+my %CDCOpenData_rainScales = (
+   DWD => [
+      [ 0.1, '#33FFFF' ],   # cyan
+      [ 0.4, '#009934' ],   # gruen
+      [   2, '#99CC00' ],   # gruen-gelb
+      [   5, '#FFFF02' ],   # gelb
+      [  10, '#FF8900' ],   # orange
+      [  30, '#FF0000' ],   # rot
+      [  75, '#CC0099' ],   # violett
+      [ 150, '#0000FF' ],   # blau
+   ],
+   WOL => [
+      [ 0.1, '#AAFFFF' ],   # hellcyan
+      [ 0.4, '#53D2FF' ],   # hellblau
+      [   2, '#33ADFF' ],   # blau
+      [   5, '#2294F3' ],   # mittelblau
+      [  10, '#177EDC' ],   # dunkelblau
+      [  30, '#0D6EC7' ],   # tiefblau
+      [  75, '#903290' ],   # violett
+      [ 150, '#C72BC7' ],   # magenta
+   ],
+);
+
+# Between two colours of a scale there is one intermediate colour (as in the DWD app). It is created here
+# once for every scale: its limit is the geometric mean of the two limits (= middle on the logarithmic
+# scale, e.g. 0.2 mm/h between 0.1 and 0.4), its colour is the mean of the two colours (in sRGB).
+# Result per scale: 15 steps [limit in mm/h (exclusive), colour], from low to high
+my %CDCOpenData_rainColors;
+foreach my $scale (keys %CDCOpenData_rainScales) {
+
+  my $base = $CDCOpenData_rainScales{$scale};
+
+  for my $i (0 .. $#$base) {
+    push @{ $CDCOpenData_rainColors{$scale} }, $base->[$i];
+    next if $i == $#$base;
+
+    my ($v0, $c0) = @{ $base->[$i] };
+    my ($v1, $c1) = @{ $base->[$i + 1] };
+    my @a = map { hex } $c0 =~ /^#(..)(..)(..)$/;
+    my @b = map { hex } $c1 =~ /^#(..)(..)(..)$/;
+    push @{ $CDCOpenData_rainColors{$scale} },
+         [ sqrt($v0 * $v1), sprintf('#%02X%02X%02X', map { int(($a[$_] + $b[$_]) / 2 + 0.5) } 0 .. 2) ];
+  }
+}
 
 sub CDCOpenData_Log($$$);
 sub CDCOpenData_DebugLog($$$$;$);
@@ -301,6 +351,7 @@ sub CDCOpenData_Initialize($)
                     ."nonblockingTimeOut:50,75,100,125 "
                     ."locations "
                     ."rainRadarFactor:1,12 "
+					."colorscale:DWD,WOL "
                     ."numberOfDays:1,2,3,4,5,6,7,8,9,10 "
                     ."tmpRadolanData "
                     ."disable:0,1 "
@@ -326,17 +377,9 @@ sub CDCOpenData_Define($$)
 
    return "CDCOpenData_Define: define <name> CDCOpenData <[name:]latitude,longitude>" . @args if(@args < 1 && @args > 2);
 
-   my $name      = $args[0];
-   $hash->{NAME} = $name;
-
-   # since October 2026 DWD delivers the radar forecast as ODIM-HDF5 files. They are read with the
-   # command line tool 'h5dump' (Debian/Raspbian: sudo apt-get install hdf5-tools)
-
-   my $h5dump = CDCOpenData_find_h5dump();
-   unless ($h5dump) {
-     CDCOpenData_Log $name, 3, "h5dump not found";
-     return "Error|h5dump not found, install: sudo apt-get install hdf5-tools";
-   }
+   my $name           = $args[0];
+   $hash->{NAME}      = $name;
+   $hash->{NOTIFYDEV} = "global";
 
    if (!defined $args[2]) {
       my $home = AttrVal("global", "latitude", 49.473067) . "," . AttrVal("global", "longitude", 6.800607);
@@ -427,9 +470,6 @@ sub CDCOpenData_Delete ($$)
 {
    my ( $hash, $name ) = @_;
 
-   #my $index = $hash->{TYPE} . "_" . $name . "_passwd";
-   #setKeyValue($index, undef);
-
    if (my $dLog = AttrVal($name, "RainRadarFileLog", undef)) {
      fhem('delete ' . $dLog, 1) if defined $defs{$dLog};
    }
@@ -471,23 +511,32 @@ sub CDCOpenData_Rename($$)
 {
    my ($new, $old) = @_;
 
-   #my $old_index = "CDCOpenData_".$old."_passwd";
-   #my $new_index = "CDCOpenData_".$new."_passwd";
+   my $hashNew = $defs{$new};
+   my $hashOld = $defs{$old};
 
-   #my ($err, $old_pwd) = getKeyValue($old_index);
-
-   #setKeyValue($new_index, $old_pwd);
-   #setKeyValue($old_index, undef);
-
-   if (my $dLog = AttrVal($new, "RainRadarFileLog", undef)) {
-     return undef unless defined $defs{$dLog};
-
-     my $dMod  = 'defmod ' . $dLog . ' FileLog ./log/' . $new . '-%Y-%m.log ' . $new . ':Home_rain_radar/.*';
-     fhem($dMod, 1);
-
-     $dMod = 'attr ' . $dLog . ' -silent outputFormat { return $1 . " " . $NAME ." " . $EVENT . "\n" if $EVENT =~ /radar:(\d\d\d\d-\d\d-\d\d_\d\d:\d\d:\d\d)/;; return $TIMESTAMP . " " . $NAME ." " . $EVENT . "\n";; }';
-     fhem($dMod, 1);
+   if ($hashOld->{helper}{CronTime}) {
+     CDCOpenData_Log $hashOld, 3, "removing InternalTimer: CDCOpenData_StopTimer";
+     CDCOpenData_StopTimer($hashOld);
+   } else {
+     RemoveInternalTimer($hashOld->{helper}{TimerReadout});
    }
+
+   RemoveInternalTimer($hashOld->{helper}{TimerCmd});
+
+   BlockingKill( $hashOld->{helper}{READOUT_RUNNING_PID} ) if exists $hashOld->{helper}{READOUT_RUNNING_PID};
+
+   BlockingKill( $hashOld->{helper}{CMD_RUNNING_PID} ) if exists $hashOld->{helper}{CMD_RUNNING_PID};
+
+   # Vorbereitung für CRON Prozess
+   $hashNew->{'CONFIG'}->{'IN_REQUEST'} = 0;
+
+   my $cron = AttrVal($new, 'cronTime', '0 * * * *');
+   $hashNew->{'CONFIG'}->{'CRON'} = \$cron;
+
+   CDCOpenData_Log $new, 4, "start timer: CDCOpenData_Readout_Start -> $hashNew";
+   InternalTimer(gettimeofday() + 1, \&CDCOpenData_Cron_Run, $hashNew, 0);
+
+   CDCOpenData_Log $new, 4, "start of Device readout parameters";
 
    return undef;
 }
@@ -681,7 +730,11 @@ sub CDCOpenData_Attr($@)
      }
    }
 
-
+   if ($aName eq "colorscale" && $cmd eq "set") {
+     return "colorscale: $aVal. Valid is DWD (colours of the DWD WarnWetter app) or WOL (wetteronline.de)."
+        unless exists $CDCOpenData_rainScales{$aVal};
+   } # end colorscale
+   
    if ($aName eq "rainRadarFactor" && $cmd eq "set") {
      return "rainRadarFactor: $aVal. Valid is a number greater than 0, e.g. 1 (mm per 5 min) or 12 (mm/h)."
         unless $aVal =~ /^\d+(?:\.\d+)?$/ && $aVal > 0;
@@ -857,13 +910,14 @@ sub CDCOpenData_Set($$@)
    my $list =  " update:noArg"
             .  " htmlBarAsStateFormat:";
 
-   my $geoRefList;
+   my @geoNames;
    my $geoCnt = 0;
 
    my $geoRef = $hash->{LOCATION};
       $geoRef .= " " . AttrVal($name, "locations", "");
 
    foreach my $location (split / /, $geoRef) {
+     next if $location eq "";
      my $geoName;
      if ($location =~ /(.*?):/) {
        $geoName = $1;
@@ -871,10 +925,10 @@ sub CDCOpenData_Set($$@)
      } else {
        $geoName = "loc" . $geoCnt++;
      }
-     $geoRefList .= $geoName . "_rain_radar,";
+     push @geoNames, $geoName . "_rain_radar";
    }
 
-   chop($geoRefList);
+   my $geoRefList = join(",", @geoNames);
 
    $list .= $geoRefList;
 
@@ -888,7 +942,11 @@ sub CDCOpenData_Set($$@)
    }
 
    elsif ( lc $cmd eq 'htmlbarasstateformat' ) {
-      return "wrong parameter" if int @val != 1 || $val[0] !~ /$geoRefList/;
+
+      unless (int @val == 1 && grep { $_ eq $val[0] } @geoNames) {
+        CDCOpenData_Log $hash, 3, "set $name $cmd: wrong parameter '" . join(" ", @val) . "', valid: $geoRefList";
+        return "wrong parameter '" . join(" ", @val) . "', choose one of: $geoRefList";
+      }
 
       CommandAttr(undef,"$name stateFormat {CDCOpenData_radar2html('$name','$val[0]',0)}");
 
@@ -1146,16 +1204,10 @@ sub CDCOpenData_Readout_Run_Data($@)
    }
 
    if ( $dwdData =~ /rainRadarbyLocation/ ) {
-     if (my $cFileLog = AttrVal($name, "clearRadarFileLog", undef)) {
-       fhem("set $cFileLog clear", 1) if defined $defs{$cFileLog};
-     }
-     if (my $cFileLog = AttrVal($name, "RainRadarFileLog", undef)) {
-       fhem("set $cFileLog clear", 1) if defined $defs{$cFileLog};
-     }
-     CDCOpenData_Log $name, 5, "start CDCOpenData_Readout_Run_Rain_Since_Midnight with $name, $fromGet";
+     CDCOpenData_Log $name, 5, "start CDCOpenData_get_RegenRadar_atLocations with $name, $fromGet";
      $returnStrR = CDCOpenData_get_RegenRadar_atLocations($name, $time, $latlong, $fromGet);
      return $name . "|" . encode_base64($returnStrR,"") if $returnStrR =~ /Error\|/;
-   }
+   }   
 
    $returnStr .= $returnStrM . "|" if $returnStrM ne "";
 
@@ -1241,6 +1293,237 @@ sub CDCOpenData_tar_index {
 
 } # end CDCOpenData_tar_index
 
+# known values of the DWD products (ODIM-HDF5, as of December 2026). They are only used if the attributes
+# cannot be read out of a file.
+my %CDCOpenData_h5Known = (
+   rv => { gain => 0.001, offset => -0.001, nodata => 4294967295, quantity => 'ACRR' },
+   rw => { gain => 0.1,   offset => 0,      nodata => 65535,      quantity => 'ACRR' },
+   sf => { gain => 0.1,   offset => 0,      nodata => 65535,      quantity => 'ACRR' },
+   yw => { gain => 0.01,  offset => 0,      nodata => 65535,      quantity => 'RATE' },
+);
+
+# attributes that are read out of the files
+my @CDCOpenData_h5Names = qw(gain offset nodata quantity startdate starttime enddate endtime
+                             projdef xscale yscale xsize ysize UL_lat UL_lon LR_lat LR_lon);
+
+############################################
+# round up to a multiple of 8
+sub CDCOpenData_h5_pad8 { return ($_[0] + 7) & ~7 }
+
+# One scalar attribute out of the content of an HDF5 file. $h is the position of its header: an object header
+# message of type attribute, version 1 (8 byte header: version, reserved, size of name / datatype / dataspace,
+# then name, datatype, dataspace and data, each padded to a multiple of 8 bytes).
+# Returns the value (number or text) or undef if there is no valid attribute at $h.
+############################################
+sub CDCOpenData_h5_attr_at {
+
+   my ($cref, $h, $nsize) = @_;
+
+   return undef if $h < 0 || $h + 8 > length($$cref);
+
+   my ($ver, $res, $ns, $ds, $ss) = unpack('C C v v v', substr($$cref, $h, 8));
+   return undef unless $ver == 1 && $ns == $nsize && $ds >= 8 && $ss >= 2;
+
+   my $p  = $h + 8 + CDCOpenData_h5_pad8($ns);
+   my $dt = substr($$cref, $p, $ds);   $p += CDCOpenData_h5_pad8($ds);
+   my $sp = substr($$cref, $p, $ss);   $p += CDCOpenData_h5_pad8($ss);
+   return undef if length($dt) < $ds || length($sp) < $ss;
+
+   # only scalar values
+   my ($sver, $rank) = unpack('C C', $sp);
+   return undef unless ($sver == 1 || $sver == 2) && $rank == 0;
+
+   my ($cv, $b1, $b2, $b3, $size) = unpack('C C C C V', $dt);
+   my $class = $cv & 0x0f;                           # 0 integer, 1 float, 3 string
+   return undef if $size < 1 || $size > 4096 || $p + $size > length($$cref);
+
+   my $data = substr($$cref, $p, $size);
+   my $be   = $b1 & 1;                               # byte order (integer and float): 1 = big endian
+
+   if ($class == 3) {
+      $data =~ s/\0.*//s;
+      return $data;
+   }
+
+   if ($class == 1) {
+      return unpack($be ? 'd>' : 'd<', $data) if $size == 8;
+      return unpack($be ? 'f>' : 'f<', $data) if $size == 4;
+      return undef;
+   }
+
+   if ($class == 0) {
+      my $signed = ($b1 & 0x08) ? 1 : 0;
+      if ($size == 1) { return $signed ? unpack('c', $data) : unpack('C', $data) }
+      if ($size == 2) { return unpack($be ? ($signed ? 's>' : 'n') : ($signed ? 's<' : 'v'), $data) }
+      if ($size == 4) { return unpack($be ? ($signed ? 'l>' : 'N') : ($signed ? 'l<' : 'V'), $data) }
+      if ($size == 8) {
+         my ($lo, $hi) = $be ? reverse(unpack('N2', $data)) : unpack('V2', $data);
+         my $v = $hi * 4294967296 + $lo;
+         $v -= 18446744073709551616 if $signed && $hi >= 2147483648;
+         return $v;
+      }
+   }
+
+   return undef;
+
+} # end CDCOpenData_h5_attr_at
+
+# Several scalar attributes by name out of the content of an HDF5 file (reference): {name => value}
+# Names that are not found are missing in the result.
+############################################
+sub CDCOpenData_h5_attrs {
+
+   my ($cref, @names) = @_;
+   my %res;
+
+   foreach my $n (@names) {
+      my $pat = $n . "\0";
+      my $pos = 0;
+      while ( ($pos = index($$cref, $pat, $pos)) >= 0 ) {
+         my $v = CDCOpenData_h5_attr_at($cref, $pos - 8, length($pat));
+         if (defined $v) { $res{$n} = $v; last }
+         $pos++;
+      }
+   }
+
+   return \%res;
+
+} # end CDCOpenData_h5_attrs
+
+# geometry of the data matrix from the attributes: projection (projdef), pixel size, corners.
+# Returns the grid or undef. The ODIM corner (UL) is the outer corner of the upper left pixel or its centre,
+# the lower right corner (LR) tells which.
+############################################
+sub CDCOpenData_h5_grid_from_attrs {
+
+   my ($hash, $a, $product, $rows, $cols) = @_;
+   my $name = $hash->{NAME};
+
+   return undef unless defined $a->{projdef} && $a->{projdef} =~ /\+proj=stere/
+                    && defined $a->{UL_lat} && defined $a->{UL_lon};
+
+   my %p;
+   while ( $a->{projdef} =~ /\+(\w+)=(\S+)/g ) { $p{$1} = $2 }
+
+   my ($ea, $eb);
+   if (defined $p{R}) {
+      $ea = $eb = $p{R};
+   } elsif (defined $p{a}) {
+      $ea = $p{a};
+      $eb = $p{b} // (($p{ellps} // "") =~ /WGS84/i ? 6356752.314245 : $ea);
+   } elsif (($p{ellps} // "") =~ /WGS84/i) {
+      ($ea, $eb) = (6378137, 6356752.314245);
+   }
+   return undef unless defined $ea;
+
+   my $g = { rows => $rows, cols => $cols, a => $ea, b => $eb,
+             lat_ts => $p{lat_ts} // 60, lon_0 => $p{lon_0} // 10,
+             xscale => $a->{xscale} || 1000, yscale => $a->{yscale} || 1000, ulOff => 0 };
+   ($g->{ulx}, $g->{uly}) = CDCOpenData_stere_xy($a->{UL_lat}, $a->{UL_lon}, $g);
+
+   if (defined $a->{LR_lat} && defined $a->{LR_lon}) {
+      my ($x, $y) = CDCOpenData_stere_xy($a->{LR_lat}, $a->{LR_lon}, $g);
+      my $dx = ($x - $g->{ulx}) / $g->{xscale};
+      my $dy = ($g->{uly} - $y) / $g->{yscale};
+      if (abs($dx - $cols) < 0.6 && abs($dy - $rows) < 0.6) {
+         $g->{ulOff} = 0;
+      } elsif (abs($dx - ($cols - 1)) < 0.6 && abs($dy - ($rows - 1)) < 0.6) {
+         $g->{ulOff} = 0.5;
+      } else {
+         CDCOpenData_Log $name, 2, "$product: ODIM corner coordinates do not fit to the matrix size ($rows x $cols, "
+                                 . sprintf("%.2f x %.2f", $dy, $dx) . " pixels between UL and LR)";
+         return undef;
+      }
+   }
+
+   return $g;
+
+} # end CDCOpenData_h5_grid_from_attrs
+
+# Scaling, geometry and accumulation interval of a product out of the (first) file of the product (reference
+# to the content). Never fails: if attributes are missing, the known values are used (log level 3).
+# Returns { gain, offset, nodata, quantity, grid, scale, src }
+#   grid: { fixed => 1, rows, cols } = the fixed 1200 x 1100 grid of the DWD (CDCOpenData_rowcol_for_geo_position)
+#         or the grid from the attributes (CDCOpenData_grid_rowcol)
+#   scale: factor to mm per 5 minutes (only YW: rate in mm/h * interval / 3600)
+############################################
+sub CDCOpenData_h5_meta {
+
+   my ($hash, $product, $cref) = @_;
+   my $name = $hash->{NAME};
+
+   my $a = CDCOpenData_h5_attrs($cref, @CDCOpenData_h5Names);
+   my $k = $CDCOpenData_h5Known{$product} // $CDCOpenData_h5Known{rw};
+   my %m;
+
+   if ( defined $a->{gain} && defined $a->{offset} && $a->{gain} > 0 ) {
+      $m{gain}     = $a->{gain};
+      $m{offset}   = $a->{offset};
+      $m{nodata}   = $a->{nodata}   // $k->{nodata};
+      $m{quantity} = $a->{quantity} // $k->{quantity};
+      $m{src}      = "file";
+
+      # the known values are no limits - the file counts - but a change is worth a note
+      if ( abs($m{gain} - $k->{gain}) > 1e-9 || abs($m{offset} - $k->{offset}) > 1e-9 ) {
+         CDCOpenData_Log $name, 3, "$product: gain/offset in the file ($m{gain} / $m{offset}) differ from the known values ($k->{gain} / $k->{offset})";
+      }
+   } else {
+      CDCOpenData_Log $name, 3, "$product: no scaling attributes found in the hdf5 file, using the known values";
+      %m = ( %$k, src => "known" );
+   }
+
+   # accumulation interval of the file in seconds
+   my $iv;
+   if ( ($a->{startdate} // "") =~ /^(\d{4})(\d\d)(\d\d)$/ ) {
+      my ($sy, $sm, $sd) = ($1, $2, $3);
+      if ( ($a->{starttime} // "") =~ /^(\d\d)(\d\d)(\d\d)$/ ) {
+         my ($sh, $si, $ss) = ($1, $2, $3);
+         if ( ($a->{enddate} // "") =~ /^(\d{4})(\d\d)(\d\d)$/ ) {
+            my ($ey, $em, $ed) = ($1, $2, $3);
+            if ( ($a->{endtime} // "") =~ /^(\d\d)(\d\d)(\d\d)$/ ) {
+               my ($eh, $ei, $es) = ($1, $2, $3);
+               my $t0 = eval { timegm($ss, $si, $sh, $sd, $sm - 1, $sy) };
+               my $t1 = eval { timegm($es, $ei, $eh, $ed, $em - 1, $ey) };
+               $iv = $t1 - $t0 if defined $t0 && defined $t1;
+            }
+         }
+      }
+   }
+
+   # YW: the 5 minute product has quantity RATE (mm/h), the amount of the interval is rate * interval / 3600.
+   # (An accumulated quantity with another interval than 5 minutes is scaled to 5 minutes.)
+   $m{scale} = 1;
+   if ($product eq 'yw') {
+      $iv = 300 unless defined $iv && $iv >= 60 && $iv <= 7200;
+      if (uc($m{quantity}) eq 'RATE') {
+         $m{scale} = $iv / 3600;
+      } elsif ($iv != 300) {
+         $m{scale} = 300 / $iv;
+      }
+      CDCOpenData_Log $name, 4, "yw: quantity '$m{quantity}', interval $iv s, values are scaled by $m{scale}";
+   }
+
+   # grid
+   my ($rows, $cols) = ($a->{ysize}, $a->{xsize});
+   unless ( defined $rows && defined $cols && $rows =~ /^\d+$/ && $cols =~ /^\d+$/ && $rows > 0 && $cols > 0 ) {
+      ($rows, $cols) = (1200, 1100);
+   }
+
+   my $g = CDCOpenData_h5_grid_from_attrs($hash, $a, $product, $rows, $cols);
+   if ($g) {
+      $m{grid} = $g;
+      CDCOpenData_Log $name, 4, "$product grid: $rows x $cols from the file attributes, ulOff $g->{ulOff}";
+   } elsif ($rows == 1200 && $cols == 1100) {
+      $m{grid} = { fixed => 1, rows => 1200, cols => 1100 };
+      CDCOpenData_Log $name, 4, "$product grid: fixed 1200 x 1100 grid of the DWD";
+   } else {
+      $m{grid} = undef;
+   }
+
+   return \%m;
+
+} # end CDCOpenData_h5_meta
+
 # get rain radar at a location
 #######################################################################
 sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
@@ -1273,13 +1556,10 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
    CDCOpenData_Log $name, 5, "################ get_RegenRadar_atLocations called ################";
 
    # since October 2026 DWD delivers the radar forecast as ODIM-HDF5 files. The scaling attributes are read
-   # with the command line tool 'h5dump' (Debian/Raspbian: sudo apt-get install hdf5-tools), the data array
-   # is unpacked directly from the zlib compressed chunk (see CDCOpenData_hd5_inflate).
+   # directly out of the file, the data array is unpacked directly from the zlib compressed chunk
+   # (see CDCOpenData_h5_meta and CDCOpenData_hd5_inflate). The command line tool 'h5dump' is not needed;
+   # if it is installed it is used only as the last resort if no data chunk is found.
    my $h5dump = CDCOpenData_find_h5dump();
-   unless ($h5dump) {
-     CDCOpenData_Log $name, 3, "h5dump not found";
-     return $fail->("h5dump not found, install: sudo apt-get install hdf5-tools");
-   }
 
    # download the archive "composite_rv_LATEST.tar" (uncompressed tar, 25 ODIM-HDF5 files, one per
    # 5 minutes of the forecast) via http into memory
@@ -1323,8 +1603,6 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
    my $geoCnt = 0;
    my $geoName = "";
 
-   my $tmpdir = File::Temp->newdir();     # removed automatically when $tmpdir goes out of scope
-
    # locations -> name and row/column in the 1200 x 1100 grid
    my @locs;
    foreach my $location (split / /, $geoRef) {
@@ -1350,6 +1628,7 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
    my %raw;                       # $raw{<location index>}{<forecast minute>}
    my ($gain, $offset, $nodata);
    my $chunkOffset;               # position of the compressed data chunk, found in the first file, the same in all others
+   my $tmpdir;                    # only needed for the last resort with h5dump
 
    foreach my $minute (sort { $a <=> $b } keys %hd5_member) {
      my $m = $idx->{$hd5_member{$minute}};
@@ -1360,31 +1639,11 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
        next;
      }
 
-     my $hd5_file = "$tmpdir/rv_$minute.hd5";
-
      # scaling from the first file: precipitation [mm per 5 min] = gain * raw + offset
-     # (h5dump needs a real file)
      unless (defined $gain) {
-
-       if ( open(my $out, '>:raw', $hd5_file) ) {
-         print $out $file_content;
-         close $out;
-       } else {
-         CDCOpenData_Log $name, 3, "Regen Radar: cannot write $hd5_file: $!";
-         next;
-       }
-
-       $gain   = CDCOpenData_h5_value($hash, $h5dump, '-a', '/dataset1/data1/what/gain',   $hd5_file);
-       $offset = CDCOpenData_h5_value($hash, $h5dump, '-a', '/dataset1/data1/what/offset', $hd5_file);
-       $nodata = CDCOpenData_h5_value($hash, $h5dump, '-a', '/dataset1/data1/what/nodata', $hd5_file);
-       $nodata = 4294967295 unless defined $nodata;
-
-       unless (defined $gain && defined $offset) {
-         unlink $hd5_file;
-         CDCOpenData_Log $name, 3, "Regen Radar: cannot read gain/offset from " . $hd5_member{$minute};
-         undef $gain;
-         next;
-       }
+       my $meta = CDCOpenData_h5_meta($hash, 'rv', \$file_content);
+       ($gain, $offset, $nodata) = @$meta{qw(gain offset nodata)};
+       CDCOpenData_Log $name, 4, "Regen Radar: gain $gain, offset $offset, nodata $nodata (source: $meta->{src})";
      }
 
      # unpack the data array from the compressed chunk and take the values from there
@@ -1399,19 +1658,20 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
        }
        undef $raster;
 
-     } else {
+     } elsif ($h5dump) {
 
        # no usable chunk found (format changed?): read each value with h5dump
        CDCOpenData_Log $name, 3, "Regen Radar: no data chunk found in " . $hd5_member{$minute} . ", using h5dump";
 
-       unless (-e $hd5_file) {
-         if ( open(my $out, '>:raw', $hd5_file) ) {
-           print $out $file_content;
-           close $out;
-         } else {
-           CDCOpenData_Log $name, 3, "Regen Radar: cannot write $hd5_file: $!";
-           next;
-         }
+       $tmpdir //= File::Temp->newdir();     # removed automatically when $tmpdir goes out of scope
+       my $hd5_file = "$tmpdir/rv_$minute.hd5";
+
+       if ( open(my $out, '>:raw', $hd5_file) ) {
+         print $out $file_content;
+         close $out;
+       } else {
+         CDCOpenData_Log $name, 3, "Regen Radar: cannot write $hd5_file: $!";
+         next;
        }
 
        for my $i (0 .. $#locs) {
@@ -1419,9 +1679,11 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
          $raw{$i}{$minute} = CDCOpenData_h5_value($hash, $h5dump, '-d', '/dataset1/data1/data',
                                                   '-s', $locs[$i]{row} . "," . $locs[$i]{col}, '-c', '1,1', $hd5_file);
        }
-     }
+       unlink $hd5_file;
 
-     unlink $hd5_file;
+     } else {
+       CDCOpenData_Log $name, 3, "Regen Radar: no data chunk found in " . $hd5_member{$minute} . " (format changed?) and h5dump is not installed";
+     }
    }
 
    undef $tardata;
@@ -1469,7 +1731,7 @@ sub CDCOpenData_get_RegenRadar_atLocations($$$$) {
 
    return join('|', @roReadings);
 
-}
+} # end CDCOpenData_get_RegenRadar_atLocations
 
 
 #######################################################################
@@ -1659,25 +1921,6 @@ sub CDCOpenData_h5_first {
 
 } # end CDCOpenData_h5_first
 
-# numeric attributes are printed with full precision (default of h5dump are 6 digits only)
-sub CDCOpenData_h5_attr {
-
-   my ($h5dump, $file, $path) = @_;
-   return CDCOpenData_h5_first($h5dump, '-m', '%.10g', '-a', $path, $file);
-
-}
-
-# size of the data matrix: (rows, columns)
-sub CDCOpenData_h5_dims {
-
-   my ($h5dump, $file) = @_;
-
-   foreach my $line ( CDCOpenData_h5_run($h5dump, '-H', '-d', '/dataset1/data1/data', $file) ) {
-     return ($1, $2) if $line =~ /DATASPACE\s+SIMPLE\s*\{\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)/;
-   }
-   return ();
-
-} # end CDCOpenData_h5_dims
 
 # north polar stereographic projection (true at latitude lat_ts) -> (x, y) in metres.
 # $g: a, b (ellipsoid axes), lat_ts, lon_0
@@ -1706,86 +1949,6 @@ sub CDCOpenData_stere_xy {
 
 } # end CDCOpenData_stere_xy
 
-# geometry of the data matrix of a product (read from the first file, then remembered).
-# Preferred source: the ODIM attributes /where (projdef, UL_lat, UL_lon, xscale, yscale, LR_lat, LR_lon).
-# Without them, the classic 900 x 900 RADOLAN grid (sphere, R = 6370.04 km) is assumed.
-############################################
-sub CDCOpenData_h5_grid {
-
-   my ($hash, $h5dump, $file, $product) = @_;
-   my $name = $hash->{NAME};
-
-   return $CDCOpenData_gridMemo{$product} if $CDCOpenData_gridMemo{$product};
-
-   my ($rows, $cols) = CDCOpenData_h5_dims($h5dump, $file);
-   unless ($rows) {
-     CDCOpenData_Log $name, 3, "$product: cannot read the size of /dataset1/data1/data";
-     return undef;
-   }
-
-   my %w;
-   foreach my $a (qw(projdef xscale yscale UL_lat UL_lon LR_lat LR_lon)) {
-     $w{$a} = CDCOpenData_h5_attr($h5dump, $file, "/where/$a");
-   }
-
-   my $g;
-
-   if ( defined $w{projdef} && $w{projdef} =~ /\+proj=stere/ && defined $w{UL_lat} && defined $w{UL_lon} ) {
-
-     my %p;
-     while ( $w{projdef} =~ /\+(\w+)=(\S+)/g ) { $p{$1} = $2 }
-
-     my ($a, $b);
-     if (defined $p{R}) {
-       $a = $b = $p{R};
-     } elsif (defined $p{a}) {
-       $a = $p{a};
-       $b = $p{b} // (($p{ellps} // "") =~ /WGS84/i ? 6356752.314245 : $a);
-     } elsif (($p{ellps} // "") =~ /WGS84/i) {
-       ($a, $b) = (6378137, 6356752.314245);
-     }
-
-     if (defined $a) {
-       $g = { rows => $rows, cols => $cols, a => $a, b => $b,
-              lat_ts => $p{lat_ts} // 60, lon_0 => $p{lon_0} // 10,
-              xscale => $w{xscale} || 1000, yscale => $w{yscale} || 1000, ulOff => 0, src => "where" };
-       ($g->{ulx}, $g->{uly}) = CDCOpenData_stere_xy($w{UL_lat}, $w{UL_lon}, $g);
-
-       # Is the corner the outer corner of the upper left pixel (ODIM standard) or its centre?
-       # The lower right corner tells.
-       if (defined $w{LR_lat} && defined $w{LR_lon}) {
-         my ($x, $y) = CDCOpenData_stere_xy($w{LR_lat}, $w{LR_lon}, $g);
-         my $dx = ($x - $g->{ulx}) / $g->{xscale};
-         my $dy = ($g->{uly} - $y) / $g->{yscale};
-         if (abs($dx - $cols) < 0.6 && abs($dy - $rows) < 0.6) {
-           $g->{ulOff} = 0;
-         } elsif (abs($dx - ($cols - 1)) < 0.6 && abs($dy - ($rows - 1)) < 0.6) {
-           $g->{ulOff} = 0.5;
-         } else {
-           CDCOpenData_Log $name, 2, "$product: ODIM corner coordinates do not fit to the matrix size ($rows x $cols, "
-                                   . sprintf("%.2f x %.2f", $dy, $dx) . " pixels between UL and LR)";
-         }
-       }
-     }
-   }
-
-   if (!$g && $rows == 900 && $cols == 900) {
-     # classic RADOLAN grid, origin at the upper left corner of the matrix, spherical earth
-     $g = { rows => 900, cols => 900, a => 6370040, b => 6370040, lat_ts => 60, lon_0 => 10,
-            xscale => 1000, yscale => 1000, ulOff => 0, src => "RADOLAN standard grid",
-            ulx => -523464.340008831, uly => -3758642.11729744 };
-   }
-
-   unless ($g) {
-     CDCOpenData_Log $name, 3, "$product: unknown grid $rows x $cols and no usable /where attributes";
-     return undef;
-   }
-
-   CDCOpenData_Log $name, 4, "$product grid: $rows x $cols, source $g->{src}, ulOff $g->{ulOff}";
-   $CDCOpenData_gridMemo{$product} = $g;
-   return $g;
-
-} # end CDCOpenData_h5_grid
 
 # row and column of a geo position in the grid $g, empty list if outside
 ############################################
@@ -1802,29 +1965,6 @@ sub CDCOpenData_grid_rowcol {
 
 } # end CDCOpenData_grid_rowcol
 
-# length of the accumulation interval of a file in seconds (from /dataset1/what), undef if not available
-############################################
-sub CDCOpenData_h5_interval {
-
-   my ($h5dump, $file) = @_;
-   my @t;
-
-   foreach my $k (qw(startdate starttime enddate endtime)) {
-     my $v = CDCOpenData_h5_first($h5dump, '-a', "/dataset1/what/$k", $file);
-     return undef unless defined $v && $v =~ /^\d+$/;
-     push @t, $v;
-   }
-
-   my @e;
-   foreach my $i (0, 2) {
-     return undef unless $t[$i] =~ /^(\d{4})(\d\d)(\d\d)$/ && $t[$i+1] =~ /^(\d\d)(\d\d)(\d\d)$/;
-     push @e, eval { timegm($6, $5, $4, $3, $2 - 1, $1) };
-   }
-
-   return undef unless defined $e[0] && defined $e[1];
-   return $e[1] - $e[0];
-
-} # end CDCOpenData_h5_interval
 
 # Raster (zeilenweise) aus dem komprimierten Chunk einer hd5-Datei entpacken.
 #   $cref   Referenz auf den Dateiinhalt
@@ -1872,61 +2012,14 @@ sub CDCOpenData_radolan_values {
    my ($hash, $product, $content, $locs) = @_;
    my $name = $hash->{NAME};
 
-   my $h5dump = CDCOpenData_find_h5dump();
-   return ("h5dump not found, install: sudo apt-get install hdf5-tools") unless $h5dump;
-
-   my $tmpdir  = File::Temp->newdir();
-   my $file    = "$tmpdir/radolan.h5";
-   my $written = 0;
-
-   # h5dump needs a real file; it is only written if h5dump is really needed
-   my $write = sub {
-     return "" if $written;
-     if ( open(my $out, '>:raw', $file) ) {
-       print $out $content;
-       close $out;
-       $written = 1;
-       return "";
-     }
-     return "cannot write $file: $!";
-   };
-
    # Scaling, grid and accumulation interval are the same for all files of a product.
-   # They are read with h5dump from the first file of the product only.
+   # They are read out of the first file of the product only.
    my $m = $CDCOpenData_attrMemo{$product};
 
    unless ($m) {
-
-     my $e = $write->();
-     return ($e) if $e;
-
-     my $gain   = CDCOpenData_h5_attr($h5dump, $file, '/dataset1/data1/what/gain');
-     my $offset = CDCOpenData_h5_attr($h5dump, $file, '/dataset1/data1/what/offset');
-     my $nodata = CDCOpenData_h5_attr($h5dump, $file, '/dataset1/data1/what/nodata');
-
-     return ("$product: cannot read gain/offset of the hdf5 file") unless defined $gain && defined $offset;
-     $nodata = 4294967295 unless defined $nodata;
-
-     my $g = CDCOpenData_h5_grid($hash, $h5dump, $file, $product);
-     return ("$product: unknown grid geometry") unless $g;
-
-     # YW: the 5 minute product has quantity RATE (mm/h), the amount of the interval is rate * interval / 3600.
-     # (An accumulated quantity with another interval than 5 minutes is scaled to 5 minutes.)
-     my $scale = 1;
-     if ($product eq 'yw') {
-       my $quantity = CDCOpenData_h5_first($h5dump, '-a', '/dataset1/data1/what/quantity', $file) // "";
-       my $iv       = CDCOpenData_h5_interval($h5dump, $file);
-       $iv = 300 unless defined $iv && $iv >= 60 && $iv <= 7200;
-
-       if (uc($quantity) eq 'RATE') {
-         $scale = $iv / 3600;
-       } elsif ($iv != 300) {
-         $scale = 300 / $iv;
-       }
-       CDCOpenData_Log $name, 4, "yw: quantity '$quantity', interval $iv s, values are scaled by $scale";
-     }
-
-     $m = $CDCOpenData_attrMemo{$product} = { gain => $gain, offset => $offset, nodata => $nodata, grid => $g, scale => $scale };
+     $m = CDCOpenData_h5_meta($hash, $product, \$content);
+     return ("$product: unknown grid geometry") unless $m->{grid};
+     $CDCOpenData_attrMemo{$product} = $m;
    }
 
    my ($gain, $offset, $nodata, $g, $scale) = @$m{qw(gain offset nodata grid scale)};
@@ -1935,13 +2028,32 @@ sub CDCOpenData_radolan_values {
    # unpack the data matrix directly out of the compressed chunk (uint16 or uint32)
    my $raster = CDCOpenData_hd5_inflate(\$content, \$CDCOpenData_chunkOff{$product}, [ 2 * $npix, 4 * $npix ]);
    my $width  = defined $raster ? length($$raster) / $npix : 0;
-   CDCOpenData_Log $name, 3, "$product: no data chunk found in the file, using h5dump" unless defined $raster;
+
+   # last resort without chunk: h5dump, if it is installed
+   my ($h5dump, $tmpdir, $file);
+   unless (defined $raster) {
+     $h5dump = CDCOpenData_find_h5dump();
+     if ($h5dump) {
+       CDCOpenData_Log $name, 3, "$product: no data chunk found in the file, using h5dump";
+       $tmpdir = File::Temp->newdir();
+       $file   = "$tmpdir/radolan.h5";
+       if ( open(my $out, '>:raw', $file) ) {
+         print $out $content;
+         close $out;
+       } else {
+         return ("cannot write $file: $!");
+       }
+     } else {
+       return ("$product: no data chunk found in the file (format changed?) and h5dump is not installed");
+     }
+   }
 
    my %val;
 
    foreach my $loc (@$locs) {
 
-     my ($row, $col) = CDCOpenData_grid_rowcol($g, $loc->{lat}, $loc->{lon});
+     my ($row, $col) = $g->{fixed} ? CDCOpenData_rowcol_for_geo_position($loc->{lat}, $loc->{lon})
+                                   : CDCOpenData_grid_rowcol($g, $loc->{lat}, $loc->{lon});
 
      unless (defined $row) {
        CDCOpenData_Log $name, 4, "$product: $loc->{key} is outside of the grid";
@@ -1954,8 +2066,6 @@ sub CDCOpenData_radolan_values {
        # little endian, row 0 is the northern edge
        $raw = unpack($width == 2 ? 'v' : 'V', substr($$raster, $width * ($row * $g->{cols} + $col), $width));
      } else {
-       my $e = $write->();
-       return ($e) if $e;
        $raw = CDCOpenData_h5_first($h5dump, '-d', '/dataset1/data1/data', '-s', "$row,$col", '-c', '1,1', $file);
      }
      CDCOpenData_Log $name, 5, "$product: $loc->{key} row $row col $col raw " . ($raw // "undef");
@@ -2428,6 +2538,15 @@ sub CDCOpenData_Readout_Process($$)
 
    my $textRadarLog = "";
 
+   # The FileLogs of the radar forecast are emptied only now, when new radar values have arrived.
+   # After an error or a timeout the readings and the FileLogs keep the last values.
+   if (!defined $values{Error} && $string =~ /_rain_radar:\d{4}-\d\d-\d\d_/) {
+     foreach my $fAttr (qw(clearRadarFileLog RainRadarFileLog)) {
+       my $cFileLog = AttrVal($name, $fAttr, undef);
+       fhem("set $cFileLog clear", 1) if $cFileLog && defined $defs{$cFileLog};
+     }
+   }
+   
    readingsBeginUpdate($hash);
 
    if ( defined $values{Error} ) {
@@ -2538,7 +2657,7 @@ sub CDCOpenData_Readout_Process($$)
        }
      }
 
-     CDCOpenData_DebugLog($hash, $hash->{helper}{rainLog} . '.log', undef, $textRadarLog, "no") if $ownRadarFLog;
+     CDCOpenData_DebugLog($hash, $hash->{helper}{rainLog} . '.log', undef, $textRadarLog, "no") if $ownRadarFLog && $textRadarLog ne "";
 
      my $msg = keys( %values ) . " values captured in " . $values{readoutTime} . " s";
      readingsBulkUpdate( $hash, "retStat_lastReadout", $msg );
@@ -3033,8 +3152,7 @@ sub CDCOpenData_mk_subdirs{
 
 } # end CDCOpenData_mk_subdirs
 
-
-############################################
+###########################################
 # This is for htmlCode {CDCOpenData_radar2html('CDC','loc0_rain_radar')} Niederschlagsvorhersage (CDCOpenData)
 # to create a HTML bar table with raincolors for the radarvalues.
 # The colours follow the scale of the DWD WarnWetter app (rain intensity in mm/h). The readings are
@@ -3049,6 +3167,9 @@ sub CDCOpenData_radar2html {
   my $factor = AttrVal($name, 'rainRadarFactor', 1);
   $factor = 1 unless $factor =~ /^\d+(?:\.\d+)?$/ && $factor > 0;
   my $toMMH = 12 / $factor;
+  
+  # colour scale of this device (attribute colorscale, DWD or WOL)
+  my $scale = AttrVal($name, 'colorscale', 'DWD');  
 
   my $as_htmlBarhead = '<tr style="font-size:x-small">';
   my $as_htmlTitel   = '';
@@ -3062,7 +3183,7 @@ sub CDCOpenData_radar2html {
     my $timestamp  = substr(ReadingsTimestamp($name, $reading . '/' . $i2, '2000-01-01 00:00:00'), 11, 5);
 
     my $mmh   = $radarvalue < 0 ? -1 : $radarvalue * $toMMH;
-    my $color = CDCOpenData_rain2color($mmh);
+    my $color = CDCOpenData_rain2color($mmh, $scale);
 
     my $bg  = $color eq 'nodata' ? 'background-color:#D0D0D0;'
             : $color ne ''       ? 'background-color:' . $color . ';'
@@ -3089,28 +3210,19 @@ sub CDCOpenData_radar2html {
 
 } # end CDCOpenData_radar2html
 
-# colour scale of the DWD WarnWetter app: [lower limit in mm/h (exclusive), colour], from the top down
-my @CDCOpenData_rainColors = (
-   [ 150, '#0000FF' ],   # blau
-   [  75, '#A000FF' ],   # violett
-   [  30, '#FF0000' ],   # rot
-   [  10, '#FF8C00' ],   # orange
-   [   5, '#FFFF00' ],   # gelb
-   [   2, '#BEFF00' ],   # gruen-gelb
-   [ 0.4, '#00C800' ],   # gruen
-   [ 0.1, '#00FFFF' ],   # cyan
-);
-
 ############################################
 # colour of a rain intensity in mm/h
+#   $scale: name of the colour scale (DWD, WOL); unknown or missing: DWD
 # returns '#rrggbb', '' (no rain, <= 0.1 mm/h) or 'nodata' (negative value = no valid value)
 sub CDCOpenData_rain2color {
 
-  my $mmh = shift;
+  my ($mmh, $scale) = @_;
 
   return 'nodata' if !defined $mmh || $mmh !~ /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/ || $mmh < 0;
 
-  foreach my $c (@CDCOpenData_rainColors) {
+  my $steps = $CDCOpenData_rainColors{ $scale // 'DWD' } // $CDCOpenData_rainColors{DWD};
+
+  foreach my $c (reverse @$steps) {
     return $c->[1] if $mmh > $c->[0];
   }
 
@@ -3290,6 +3402,14 @@ sub CDCOpenData_rain2color {
          Default is 1 (mm per 5 min). 12 converts to the rain intensity in mm/h, the unit of the colour scale of the DWD WarnWetter app.<br>
          The change takes effect with the next update.
       </li><br>
+	  
+      <li><a name="colorscale"></a>
+         <dt><code>attr &lt;name&gt; colorscale &lt;DWD | WOL&gt;</code></dt>
+         <br>
+         Colour scale of the HTML bar of the rain radar (see set htmlBarAsStateFormat).<br>
+         DWD (default): colours of the DWD WarnWetter app, WOL: colours of wetteronline.de.<br>
+         The colours refer to the rain intensity in mm/h, independent of rainRadarFactor.
+      </li><br>
 
       <li><a name="locations"></a>
          <dt><code>attr &lt;name&gt; locations &lt;[name:]latitude,longitude&gt; [[name:]&lt;latitude,longitude&gt;] ...</code></dt>
@@ -3351,9 +3471,9 @@ sub CDCOpenData_rain2color {
    Die Werte beruhen auf Regenradar-Messungen die an die gemessenen Mengen der Wetterstation angeeicht wurden.<br>
    Die räumliche Auflösung beträgt dabei 1 km, was die Daten für diejenigen interessant macht, die keine eigene Regenmengenmessung zur Verfügung haben.<br>
    <br>
-   Seit Oktober 2026 stellt der DWD die Radarvorhersage als ODIM-HDF5-Dateien bereit. Diese lassen sich mit dem<br>
-   Befehlszeilen-Tool „h5dump“ (Debian/Raspbian: sudo apt-get install hdf5-tools) auslesen.<br>
-   Die hdf5-tools sind für die Nutzung des Moduls zwingend erforderlich.
+   Seit Oktober 2026 stellt der DWD die Radarvorhersage als ODIM-HDF5-Dateien bereit. Das Modul liest sie direkt,<br>
+   es werden keine externen Programme benötigt (das Tool „h5dump“ aus dem Paket hdf5-tools wird nur noch als<br>
+   Notlösung genutzt, falls es installiert ist und sich das Dateiformat ändern sollte).
    <br>
    <br>
 
@@ -3392,7 +3512,7 @@ sub CDCOpenData_rain2color {
          <br>
          Die Farben entsprechen der Skala der DWD WarnWetter App (Regenintensität in mm/h, unabhängig von rainRadarFactor):<br>
          &gt; 0,1 cyan, &gt; 0,4 grün, &gt; 2 grün-gelb, &gt; 5 gelb, &gt; 10 orange, &gt; 30 rot, &gt; 75 violett, &gt; 150 blau.
-         Grau: kein gültiger Wert. Der Tooltip eines Feldes zeigt Uhrzeit und Intensität.
+         Grau: kein gültiger Wert. Der Tooltip eines Feldes zeigt Uhrzeit und Intensität.		 
       </li><br>
 
    </ul>
@@ -3504,6 +3624,14 @@ sub CDCOpenData_rain2color {
          Standard ist 1 (mm pro 5 min). 12 rechnet auf die Regenintensität in mm/h um, die Einheit der Farbskala der DWD WarnWetter App.<br>
          Die Änderung wirkt ab der nächsten Aktualisierung.
       </li><br>
+	  
+      <li><a name="colorscale"></a>
+         <dt><code>attr &lt;name&gt; colorscale &lt;DWD | WOL&gt;</code></dt>
+         <br>
+         Farbskala des HTML-Balkens der Regenradar-Vorhersage (siehe set htmlBarAsStateFormat).<br>
+         DWD (Standard): Farben der DWD WarnWetter App, WOL: Farben von wetteronline.de.<br>
+         Die Farben beziehen sich auf die Regenintensität in mm/h, unabhängig von rainRadarFactor.
+      </li><br>	 
 
       <li><a name="locations"></a>
          <dt><code>attr &lt;name&gt; locations &lt;[name:]latitude,longitude&gt; [[name:]&lt;latitude,longitude&gt;] ...</code></dt>

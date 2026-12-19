@@ -43,7 +43,7 @@ eval "use Net::Async::Ping;1"       or $missingModul .= "Net::Async::Ping ";
 eval "use List::Util qw(pairmap);1" or $missingModul .= "List::Util ";
 
 my $ModuleName = "PRESENCE2";
-my $ModuleVersion = "01.07";
+my $ModuleVersion = "01.07a";
 my %LOG_Text = (
    0 => "SERVER:",
    1 => "ERROR:",
@@ -287,8 +287,8 @@ sub PRESENCE2_Define($$) {
    my $name = $hash->{NAME};
 
    $hash->{NOTIFYDEV} = "global";
-   $hash->{NAME}    = $name;
-   $hash->{VERSION} = $ModuleVersion;
+   $hash->{NAME}      = $name;
+   $hash->{VERSION}   = $ModuleVersion;
 
    # initialize DEBUG LOG function
    $hash->{helper}{FhemLog3Std}  = AttrVal($name, "FhemLog3Std", 0);
@@ -340,10 +340,10 @@ sub PRESENCE2_Define($$) {
          return $msg;
        }
 
-       if ($a[4] =~ /(([0-9A-Fa-f]{2}[-:]){5}[0-9A-Fa-f]{2})|(([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4})/ ) {
-         $hash->{MAC} = $1;
+       if ($a[4] =~ /\A(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\z/i ) {
+         $hash->{MAC} = $a[4];
        } else {
-         my $msg = "not a valid mac: $1";
+         my $msg = "not a valid mac: $a[4]";
          Log3 $name, 2, "$ModuleName ($name) - " . $msg;
          return $msg;
        }
