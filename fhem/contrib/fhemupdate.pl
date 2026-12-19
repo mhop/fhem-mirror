@@ -16,9 +16,6 @@ print "fhemupdate.pl START: ".localtime()."\n";
 my $homedir="/home/rko/fhemupdate";
 my $destdir="/var/www/html/fhem.de";
 
-chdir("$homedir/culfw");
-system("svn update .") if(!$debug);
-
 chdir("$homedir/fhem");
 system("svn update .") if(!$debug);
 die "SVN failed, exiting\n" if($?);
@@ -163,10 +160,7 @@ if($diff) {
   system("svn commit -m '$fname: fhemupdate checkin'");
 }
 
-system("cp -p ../culfw/Devices/CUL/*.hex fhemupdate/FHEM");
-system("cp -p ../culfw/Devices/CUL/*.hex fhemupdate/FHEM/firmware");
 system("cp -p FHEM/firmware/*.hex        fhemupdate/FHEM/firmware");
-
 
 # copy the stuff to the external dir
 my $rsyncopts="-a --delete --verbose";
@@ -178,7 +172,6 @@ if(-f "commandref_changed") {
 }
 
 system("cp CHANGED MAINTAINER.txt $destdir");
-system("cp $destdir/stats/data/fhem_statistics_db.sqlite ..");
 
 chdir("$homedir");
 
