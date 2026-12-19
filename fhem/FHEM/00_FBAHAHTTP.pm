@@ -323,26 +323,27 @@ FBAHAHTTP_ProcessStack($)
     timeout => AttrVal($name, "fbTimeout", 4),
     callback => sub {
       if($_[1]) {
-        Log3 $name, 3, "$name: $_[1]";
+        Log3 $name, 3, "$name: $_[1] (affected cmd: $msg)";
         delete $hash->{".SID"};
         $hash->{CmdStack} = ();
         return;
-      }
-      
-      my $ret = (defined($_[2]) ? $_[2] : "") ;
-      $ret =~ s/[\r\n]//g;
-      Log3 $name, 5, "FBAHAHTTP_Write reply for $name: $ret";
-      if($ret eq "") {
-        if($hash->{RetriedCmd}) {
-          Log3 $name, 1,
+
+      } else {
+        my $ret = (defined($_[2]) ? $_[2] : "") ;
+        $ret =~ s/[\r\n]//g;
+        Log3 $name, 5, "FBAHAHTTP_Write reply for $name: $ret";
+        if($ret eq "") {
+          if($hash->{RetriedCmd}) {
+            Log3 $name, 1,
               "$name: No sensible response for $msg after reconnect, giving up";
-          $hash->{CmdStack} = ();
+            $hash->{CmdStack} = ();
+            return;
+          }
+          return if(FBAHAHTTP_connect($hash, 0));
+          $hash->{RetriedCmd} = $msg;
+          FBAHAHTTP_ProcessStack($hash);
           return;
         }
-        return if(FBAHAHTTP_connect($hash, 0));
-        $hash->{RetriedCmd} = $msg;
-        FBAHAHTTP_ProcessStack($hash);
-        return;
       }
 
       delete($hash->{RetriedCmd});
