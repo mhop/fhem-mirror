@@ -1,5 +1,6 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix:  57_SSCal: v2.4.12, einige Bugfixes und kleine Anpassungen
  - bugfix:  77_SMAEM: 4.4.2: read up to the end tag if the data length in the
             telegram header is wrong (Elgris smart meter), fixes missing
             SoftwareVersion
