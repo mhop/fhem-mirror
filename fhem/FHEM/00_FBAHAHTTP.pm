@@ -149,7 +149,7 @@ FBAHAHTTP_Poll($)
     timeout => AttrVal($name, "fbTimeout", 4),
     callback => sub {
       if($_[1]) {
-        Log3 $name, 3, "$name: $_[1]";
+        Log3 $name, 3, "$name: $_[1] (getdevicelistinfos)";
         delete $hash->{".SID"};
         return;
       }
@@ -262,7 +262,7 @@ FBAHAHTTP_GetTemplateList($$)
     callback => sub {
       if($_[1]) {
         delete $hash->{".SID"};
-        return $callbackFn->("$name: $_[1]");
+        return $callbackFn->("$name: $_[1] (gettemplatelistinfos)");
       }
       my $ret = (defined($_[2]) ? $_[2] : "") ;
       my %r;
