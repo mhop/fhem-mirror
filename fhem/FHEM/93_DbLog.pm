@@ -11464,7 +11464,8 @@ attr SMA_Energymeter DbLogValueFn
       or exclude the record from logging. <br><br>
 
       It is possible to access the variables $TIMESTAMP, $DEVICE (source device), $DEVICETYPE, $EVENT, $READING, 
-      $VALUE (reading value) and $UNIT (unit of reading value) can be accessed and modified before logging to the database. <br>
+      $VALUE (reading value) and $UNIT (unit of reading value) can be accessed and modified before logging to the database. 
+	  <b>Important:</b> A $DEVICE that is modified within the function must be defined in FHEM! <br>
       Read only access exists to $LASTTIMESTAMP, $LASTVALUE and $NAME (Name of the DbLog Device). <br><br>
 
       The variables $LASTTIMESTAMP and $LASTVALUE contain time and value of the last logged record of
@@ -13443,7 +13444,7 @@ attr SMA_Energymeter DbLogValueFn
 
        Es kann auf die Variablen $TIMESTAMP, $DEVICE (Quellendevice), $DEVICETYPE, $EVENT, $READING, $VALUE 
        (Wert des Readings) und $UNIT (Einheit des Readingswert) zugegriffen und diese vor dem Loggen in die Datenbank 
-       verändert werden. <br>
+       verändert werden. <b>Wichtig:</b> Ein in der Funktion verändertes $DEVICE muß in FHEM definiert sein! <br>
        Nur Lesezugriff besteht auf $LASTTIMESTAMP, $LASTVALUE und $NAME (Name des DbLog Devices). <br><br>
 
        Die Variablen $LASTTIMESTAMP und $LASTVALUE enthalten Zeit und Wert des zuletzt protokollierten Datensatzes von
