@@ -325,8 +325,6 @@ FBAHAHTTP_ProcessStack($)
       if($_[1]) {
         Log3 $name, 3, "$name: $_[1] (affected cmd: $msg)";
         delete $hash->{".SID"};
-        $hash->{CmdStack} = ();
-        return;
 
       } else {
         my $ret = (defined($_[2]) ? $_[2] : "") ;
