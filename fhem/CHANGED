@@ -1,5 +1,10 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - new:    70_LGTVwebOS.pm: Steuerung moderner LG Fernseher.
+ - bugfix: 73_PRESENCE2.pm: Fehlerkorrekturen.
+ - bugfix: 72_FritzSmart: Fehlerkorrekturen.
+ - feature: 98_CDCOpenData.pm:
+            - HTMLBar auf DWD App 'Warnwetter' Farben umgestellt
  - bugfix:  93_DBLog: blocking DbLog in spez. Situationen (Forum: #146075)
  - bugfix:  57_SSCal: v2.4.12, einige Bugfixes und kleine Anpassungen
  - bugfix:  77_SMAEM: 4.4.2: read up to the end tag if the data length in the
