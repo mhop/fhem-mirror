@@ -1,4 +1,4 @@
-REV 32011
+REV 32014
 DIR unused
 UPD 2026-12-18_07:45:03 470528 ./CHANGED
 UPD 2020-10-26_19:49:05 18092 ./GPL_V2.txt
@@ -771,8 +771,8 @@ UPD 2026-12-15_07:45:12 5685525 docs/commandref.html
 UPD 2026-12-15_07:45:16 3700738 docs/commandref_DE.html
 UPD 2026-01-05_07:45:03 86606 docs/commandref_frame.html
 UPD 2026-01-05_07:45:03 97294 docs/commandref_frame_DE.html
-UPD 2026-12-18_09:36:16 336530 docs/commandref_modular.html
-UPD 2026-12-18_09:36:18 348350 docs/commandref_modular_DE.html
+UPD 2026-12-19_07:45:16 336530 docs/commandref_modular.html
+UPD 2026-12-19_07:45:18 348350 docs/commandref_modular_DE.html
 UPD 2015-07-28_14:05:35 4778 docs/cul_rfr.jpg
 UPD 2015-07-28_14:05:35 19949 docs/faq.html
 UPD 2015-07-28_14:05:35 938 docs/fhemdoc.js
