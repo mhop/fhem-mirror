@@ -26,6 +26,7 @@ sub FW_fileList($;$);
 sub FW_htmlEscape($);
 sub FW_iconName($);
 sub FW_iconPath($);
+sub FW_informDevspec($);
 sub FW_logWrapper($);
 sub FW_makeEdit($$$);
 sub FW_makeImage(@);
@@ -49,6 +50,7 @@ sub FW_submit($$@);
 sub FW_textfield($$$);
 sub FW_textfieldv($$$$;$);
 sub FW_updateHashes();
+sub FW_updateInformDevices($$);
 sub FW_visibleDevices(;$);
 sub FW_widgetOverride($$;$);
 sub FW_Read($$);
@@ -690,12 +692,7 @@ FW_initInform($$)
   }
   $FW_id2inform{$FW_id} = $me if($FW_id);
 
-  my $filter = $me->{inform}{filter};
-  # Regexp escaping moved to fhemweb.js (#80390, #128362, #128442 )
-  $filter = "NAME=.*" if($filter eq "room=all");
-  $filter = "room!=.+" if($filter eq "room=Unsorted");
-
-  my %h = map { $_ => 1 } devspec2array($filter);
+  my %h = map { $_ => 1 } devspec2array(FW_informDevspec($me->{inform}{filter}));
 
   my $addInform = AttrVal($FW_wname, "additionalInform", undef); #144147
   map {$h{$_} = 1} split(',', $addInform) if($addInform);
@@ -738,6 +735,49 @@ FW_initInform($$)
   }
 }
 
+sub
+FW_informDevspec($)
+{
+  my ($filter) = @_;
+  return $filter if(!defined($filter));
+  # Regexp escaping moved to fhemweb.js (#80390, #128362, #128442 )
+  return "NAME=.*"  if($filter eq "room=all");
+  return "room!=.+" if($filter eq "room=Unsorted");
+  return $filter;
+}
+
+sub
+FW_updateInformDevices($$) #146140
+{
+  my ($ntfy, $events) = @_;
+  my $devs = $ntfy->{inform}{devices};
+  return if(!$devs);
+
+  foreach my $ev (@{$events}) {
+    my ($type, $d, $new) = split(" ", $ev);
+    next if(!defined($d));
+
+    if($type eq "DELETED" || $type eq "RENAMED") {
+      my $known = delete $devs->{$d};
+      delete $FW_visibleDeviceHash{$d};
+      next if($type eq "DELETED" || !defined($new));
+      if($known) { # && RENAMED
+        $devs->{$new} = $FW_visibleDeviceHash{$new} = 1;
+        next;
+      }
+      $d = $new;
+
+    } elsif($type !~ m/^(DEFINED|MODIFIED|ATTR|DELETEATTR)$/) {
+      next;
+    }
+
+    next if($devs->{$d} || !$defs{$d});
+    my $spec = FW_informDevspec($ntfy->{inform}{filter});
+    next if(!defined($spec) ||
+            !grep { $_ eq $d } devspec2array($spec, undef, [$d]));
+    $devs->{$d} = $FW_visibleDeviceHash{$d} = 1;
+  }
+}
 
 sub
 FW_addToWritebuffer($$@)
@@ -3319,6 +3359,8 @@ FW_Notify($$)
   return if(!$ntfy->{devauth}{$dn});
 
   if($dn eq "global" && $isStatus) {
+    FW_updateInformDevices($ntfy, $dev->{CHANGED}) if($isStatus);
+
     my $vs = int(@structChangeHist) ? 'visible' : 'hidden';
     my $data = FW_longpollInfo($h->{fmt},
         "#FHEMWEB:$ntfy->{NAME}","\$('#saveCheck').css('visibility','$vs')","");
