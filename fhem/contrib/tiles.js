@@ -536,7 +536,7 @@ var tl = (function($){
     cfg.ds = cfg.ds || {}; // eigene Groessen je Dashboard: { "@key": { dev: {w,h,g ...} } }
     cfg.db = $.isArray(cfg.db) ? cfg.db : [];   // Dashboards: [{k, n, d:[dev...], m:Menue, l:Layout}]
     cfg.s.layout = { vertical:"stack", horizontal:"groups", masonry:"groups", auto:"groups" }[cfg.s.layout] || cfg.s.layout;
-    if(["groups","stack","flat"].indexOf(cfg.s.layout) < 0) cfg.s.layout = "groups";
+    if(["groups","stack","flat","pages"].indexOf(cfg.s.layout) < 0) cfg.s.layout = "groups";
     if(!cfg.v || cfg.v < 2) {   // Umstellung auf Reihen-Layout: Handy-Breite wieder automatisch
       if(cfg.s.mw == "full") cfg.s.mw = "";
       cfg.v = 2;
@@ -1453,6 +1453,33 @@ var tl = (function($){
     ta.focus();
   }
 
+  // FHEM-Popups (FW_okDialog u.a., jQuery-UI) ueber unseren modalen Fenstern: ein modales <dialog> liegt in
+  // der obersten Ebene des Browsers und macht den Rest der Seite unbedienbar - das Popup wuerde verdeckt.
+  // Darum wandert es in das offene Fenster hinein (dort oben und bedienbar).
+  $(document).on("dialogopen", function(e){
+    var dl = $(e.target), uw = dl.closest(".ui-dialog");
+    try { if(dl.dialog("option", "resizable")) dl.dialog("option", "resizable", false); } catch(x) {}
+    // Fenster ist Spalte (Titel | Inhalt scrollt | Knoepfe): Knoepfe bleiben immer im Fenster.
+    // Mindestgroesse = Titel + Knoepfe + etwas Inhalt, damit nichts herausragt.
+    if(uw.length && !uw.children(".tl-dlgrs").length) gripOn(uw[0], false, function(){
+      dl.css({ height: "", minHeight: 0, maxHeight: "none", width: "auto" });
+    }, function(){
+      var tb = uw.children(".ui-dialog-titlebar"), bp = uw.children(".ui-dialog-buttonpane");
+      var pad = dl.outerHeight() - dl.height();
+      var bw = 0; bp.find(".ui-dialog-buttonset").children().each(function(){ bw += $(this).outerWidth(true); });
+      return { w: Math.max(220, bw + 40), h: (tb.outerHeight(true) || 0) + (bp.outerHeight(true) || 0) + pad + 48 };
+    });
+    var top = $("dialog.tl-dlg[open]").filter(function(){ try { return this.matches(":modal"); } catch(x) { return !$(this).hasClass("tl-panel") && !$(this).hasClass("tl-inline"); } }).last();
+    if(!top.length) return;
+    var w = $(e.target).closest(".ui-dialog");
+    if(!w.length || $.contains(top[0], w[0])) return;
+    var ov = w.prev(".ui-widget-overlay");
+    if(ov.length) top.append(ov);
+    top.append(w.addClass("tl-inmodal"));
+    // mittig setzen (feste px, damit beim Ziehen an der Ecke die linke obere Ecke stehen bleibt)
+    w.css({ left: Math.max(8, (window.innerWidth - w.outerWidth())/2), top: Math.max(8, (window.innerHeight - w.outerHeight())/2) });
+  });
+
   window.f18_speak = window.f18_speak || speak;   // Kompatibilit\u00e4t
 
   // Men\u00fc-Zustand pro Browser (localStorage), damit Handy/PC unabh\u00e4ngig sind
@@ -1628,6 +1655,72 @@ var tl = (function($){
     save(); relayout(true);
   }
 
+  // ---------------------------------------------------------------- Gruppen als Seiten
+  // Einstellung "jede Gruppe eine Seite": im Raum ist immer nur eine Gruppe zu sehen, oben eine Leiste
+  // mit allen Gruppen; Wischen links/rechts oder Pfeiltasten blaettern. Im Bearbeitungsmodus alle Gruppen.
+  var gpKey = null, gpSig = null;
+  // Auch im Bearbeitungsmodus seitenweise (Groesse ziehen innerhalb der Gruppe); dort zusaetzlich "Alle",
+  // um Kacheln zwischen Gruppen zu verschieben, und leere/ausgeblendete Gruppen bekommen eine Seite.
+  function gpOn() { return curLayout() == "pages" && $(".tl-groups").length > 0; }
+  function gpEdit() { return $("body").hasClass("tl-editing"); }
+  function gpPages() { var g = $(".tl-groups .tl-grp"); return (gpEdit() ? g : g.not(".tl-empty,.tl-ghid")).get(); }
+  function gpUpdate() {
+    var on = gpOn(), grps = $(".tl-groups .tl-grp"), bar = $("#tl-gtabs");
+    $("body").toggleClass("tl-gpages", on);
+    if(!on) { grps.removeClass("tl-gpoff"); bar.remove(); gpSig = null; return; }
+    var pages = gpPages(), keys = pages.map(function(g){ return g.getAttribute("data-grp"); });
+    var k = gpKey, ed = gpEdit();
+    if(k == "*" && !ed) k = null;                       // "Alle" gibt es nur beim Bearbeiten
+    if(k == null) try { k = localStorage.getItem("tl_gp_"+room); } catch(e) {}
+    if(keys.indexOf(k) < 0 && k != "*") k = keys[0];
+    gpKey = k;
+    grps.each(function(){ $(this).toggleClass("tl-gpoff", k != "*" && this.getAttribute("data-grp") !== k); });
+    $("body").toggleClass("tl-gpall", k == "*");
+    var sig = keys.map(grpName).join("|")+"#"+k+(ed ? "E" : "");
+    if(sig === gpSig && bar.length) return;
+    gpSig = sig;
+    if(!bar.length) bar = $('<nav id="tl-gtabs" role="tablist" aria-label="Gruppen"></nav>').insertBefore(".tl-groups")
+      .on("click", "button", function(){ gpGo(this.getAttribute("data-k")); });
+    bar.prop("hidden", keys.length < 2 && !ed).empty();
+    (ed ? keys.concat(["*"]) : keys).forEach(function(key){
+      $('<button type="button" role="tab"></button>').attr({ "data-k": key, "aria-selected": key === k })
+        .toggleClass("active", key === k).toggleClass("tl-gpallbtn", key == "*")
+        .text(key == "*" ? "Alle (verschieben)" : grpName(key)).appendTo(bar);
+    });
+    var a = bar.children(".active")[0];
+    if(a) bar[0].scrollLeft = a.offsetLeft - (bar[0].clientWidth - a.offsetWidth)/2;
+  }
+  function gpGo(k) {
+    if(k === gpKey) return;
+    gpKey = k;
+    if(k != "*") try { localStorage.setItem("tl_gp_"+room, k); } catch(e) {}
+    gpUpdate(); colSig = null;
+    window.scrollTo(window.scrollX, 0);
+    relayout(true);
+  }
+  function gpStep(d) {
+    var keys = gpPages().map(function(g){ return g.getAttribute("data-grp"); }), i = keys.indexOf(gpKey) + d;
+    if(i >= 0 && i < keys.length) gpGo(keys[i]);
+  }
+  function gpInput() {
+    var t0 = null;
+    $(document).on("touchstart", "#content", function(e){
+      if(!$("body").hasClass("tl-gpages") || gpEdit() || e.originalEvent.touches.length != 1) { t0 = null; return; }
+      if($(e.target).closest("input,select,textarea,a,button,.tl-rng,.slider,.tl-scroll,[class*='_widget'],svg,canvas,[_echarts_instance_],.tl-cmds").length) { t0 = null; return; }
+      var t = e.originalEvent.touches[0]; t0 = { x:t.clientX, y:t.clientY, t:Date.now() };
+    }).on("touchend", "#content", function(e){
+      if(!t0) return;
+      var t = e.originalEvent.changedTouches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y;
+      if(Date.now() - t0.t < 700 && Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx)/2) gpStep(dx < 0 ? 1 : -1);
+      t0 = null;
+    });
+    $(document).on("keydown", function(e){
+      if(!$("body").hasClass("tl-gpages") || e.altKey || e.ctrlKey || e.metaKey) return;
+      if($(e.target).closest("input,select,textarea,[contenteditable],dialog").length || $("dialog[open]").length) return;
+      if(e.key == "ArrowRight") gpStep(1); else if(e.key == "ArrowLeft") gpStep(-1);
+    });
+  }
+
   function updCounts() {
     $(".tl-groups .tl-grp").each(function(){
       var n = $(this).find("tr.tl-tile").length;          // auch gestapelte (in .tl-tcol)
@@ -1637,6 +1730,7 @@ var tl = (function($){
     });
     var all = $(".tl-groups tr.tl-tile");
     $("body").toggleClass("tl-allhid", all.length > 0 && !all.not(".tl-hidden").length);
+    gpUpdate();
   }
 
   function buildTiles() {
@@ -2639,7 +2733,7 @@ var tl = (function($){
   var colSig = null;
   function buildCols(box, editing) {
     var st = cfg.st[room] || {};
-    var vis = function(g){ return editing || !$(g).is(".tl-empty,.tl-ghid"); };
+    var vis = function(g){ return !$(g).hasClass("tl-gpoff") && (editing || !$(g).is(".tl-empty,.tl-ghid")); };
     var sig = $(box).find(".tl-grp").map(function(){
       var k = this.getAttribute("data-grp");
       return k+(st[k] ? "^" : "")+(vis(this) ? "" : "-");
@@ -2917,6 +3011,8 @@ var tl = (function($){
       if(!box || !box.clientWidth) return;
       var min = +cfg.s.min, gap = +cfg.s.gap, W = box.clientWidth;
       var lay = curLayout(), editing = $("body").hasClass("tl-editing"), mob = isMobile();
+      gpUpdate();
+      if(lay == "pages") lay = gpKey == "*" ? "groups" : "stack";
       // Nichts geaendert (Breite, Modus, Anzahl der Kacheln, Inhalte, Einstellungen) -> kein neues Layout.
       // Ein erzwungenes relayout(true) laeuft immer.
       var nT = box.getElementsByClassName("tl-tile").length, nH = box.getElementsByClassName("tl-hidden").length;
@@ -3097,7 +3193,7 @@ var tl = (function($){
       // 2. Gruppen: natuerliche Breite = alle Einheiten in einer Reihe
       buildCols(box, editing);
       var ginfo = function(g){
-        var us = $(g).hasClass("tl-collapsed") ? [] : unitsOf($(g).find("table.tl-grid > tbody").get());
+        var us = $(g).hasClass("tl-collapsed") && !$("body").hasClass("tl-gpages") ? [] : unitsOf($(g).find("table.tl-grid > tbody").get());
         // g (Raster, 24 Teile) bezieht sich auf die Seitenbreite: Kachelbreite = g/24 der Seite, egal in
         // welcher Gruppe. Die Gruppe ist damit genau so breit wie ihre breiteste Reihe - sie waechst und
         // schrumpft mit den Kacheln (Hoehe ebenso), und zwei Gruppen nebeneinander bleiben stabil.
@@ -3108,13 +3204,14 @@ var tl = (function($){
       // Einheiten = einzelne Gruppen oder Spalten aus gestapelten Gruppen
       var units = $(box).children(".tl-grp, .tl-col").filter(function(){
         if($(this).hasClass("tl-col"))                   // Spalte nur, wenn eine Gruppe sichtbar ist
-          return editing || $(this).children(".tl-grp").not(".tl-empty,.tl-ghid").length > 0;
-        return editing || !$(this).is(".tl-empty,.tl-ghid");
+          return $(this).children(".tl-grp").filter(function(){
+            return !$(this).hasClass("tl-gpoff") && (editing || !$(this).is(".tl-empty,.tl-ghid")); }).length > 0;
+        return !$(this).hasClass("tl-gpoff") && (editing || !$(this).is(".tl-empty,.tl-ghid"));
       }).get();
       var info = [];
       var uinfo = units.map(function(u){
         var gs = $(u).hasClass("tl-col") ? $(u).children(".tl-grp").filter(function(){
-                   return editing || !$(this).is(".tl-empty,.tl-ghid"); }).get() : [u];
+                   return !$(this).hasClass("tl-gpoff") && (editing || !$(this).is(".tl-empty,.tl-ghid")); }).get() : [u];
         var is = gs.map(ginfo);
         info = info.concat(is);
         var nat = Math.max.apply(null, is.map(function(o){ return o.nat; }).concat([min]));
@@ -3912,7 +4009,16 @@ var tl = (function($){
       if(onClose) onClose(d.returnValue);
       d.remove();
     });
-    if(!opts.inline) d.addEventListener("click", function(e){ if(e.target === d) d.close("cancel"); });
+    if(!opts.inline) {
+      // Schliessen per Klick daneben nur, wenn Druecken UND Loslassen auf dem Hintergrund waren -
+      // sonst schliesst z.B. ein Groesse-Ziehen, das ausserhalb losgelassen wird, das Fenster
+      var downBg = false;
+      d.addEventListener("pointerdown", function(e){ downBg = e.target === d && !$("body").hasClass("tl-resizing-dlg"); });
+      d.addEventListener("click", function(e){
+        if(e.target === d && downBg && Date.now() - gripEnd > 400) d.close("cancel");
+        downBg = false;
+      });
+    }
     $(d).on("click", "[data-close]", function(){ d.close($(this).attr("data-close")); });
     if(opts.inline) {                                   // fest auf der Seite (Einstellungsseite)
       $(d).addClass("tl-inline").appendTo(opts.inline);
@@ -3929,9 +4035,62 @@ var tl = (function($){
       });
       d.show ? d.show() : d.setAttribute("open", "");
     } else {
+      $(d).addClass("tl-modal");
       if(d.showModal) d.showModal(); else d.setAttribute("open", "");
+      dlgGrip(d);
     }
     return d;
+  }
+
+  // Fenster an der Ecke unten rechts groesser/kleiner ziehen. Das Fenster ist zentriert: es waechst
+  // nach beiden Seiten, darum doppelte Mausstrecke - die Ecke bleibt unter dem Finger.
+  function dlgGrip(d) { gripOn(d, true); }
+  // center: Fenster ist zentriert (waechst nach beiden Seiten -> doppelte Strecke), sonst bleibt links oben stehen.
+  // Bewegung per requestAnimationFrame gebuendelt; Zeiger fest am Griff (Pointer Capture) -> kein Stocken.
+  var gripEnd = 0;
+  function gripOn(el, center, onSize, minFn) {
+    var g = $('<div class="tl-dlgrs" title="Gr\u00f6\u00dfe \u00e4ndern" aria-hidden="true" draggable="false"></div>').appendTo(el), k = center ? 2 : 1;
+    // Browser-eigenes Ziehen (Drag&Drop, Textauswahl) wuerde die Zeigerereignisse abbrechen -> "Haken"
+    g.on("dragstart mousedown selectstart", function(e){ e.preventDefault(); e.stopPropagation(); });
+    g.on("click", function(e){ e.stopPropagation(); });
+    // natives Ereignis: FHEMs jQuery 1.11 kennt pointerId/pointerType nicht (waere undefined)
+    g[0].addEventListener("pointerdown", function(e){
+      if(e.button > 0) return;
+      e.preventDefault(); e.stopPropagation();
+      var gEl = this, r = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, last = null, raf = 0, pid = e.pointerId;
+      try { window.getSelection().removeAllRanges(); } catch(x) {}
+      try { gEl.setPointerCapture(pid); } catch(x) {}
+      var mn = minFn ? minFn() : { w: 300, h: 200 };
+      $(el).addClass("tl-sized");
+      $("body").addClass("tl-resizing-dlg");
+      var apply = function(){
+        raf = 0; if(!last) return;
+        var maxW = center ? window.innerWidth - 16 : window.innerWidth - r.left - 8;
+        var maxH = center ? window.innerHeight - 16 : window.innerHeight - r.top - 8;
+        var w = Math.round(Math.max(mn.w, Math.min(maxW, r.width  + k*(last.x - x0))));
+        var h = Math.round(Math.max(mn.h, Math.min(maxH, r.height + k*(last.y - y0))));
+        el.style.width = w+"px"; el.style.height = h+"px";
+        if(onSize) onSize(w, h);
+      };
+      // Ereignisse am Fenster (nicht am Griff): kommen auch an, wenn die Zeiger-Bindung verloren geht
+      var mv = function(ev){
+        if(ev.pointerId !== pid) return;
+        if(ev.buttons === 0 && ev.pointerType == "mouse") { up(ev); return; }   // Loslassen verpasst
+        last = { x: ev.clientX, y: ev.clientY }; if(!raf) raf = requestAnimationFrame(apply);
+      };
+      var up = function(ev){
+        if(ev && ev.pointerId !== undefined && ev.pointerId !== pid) return;
+        window.removeEventListener("pointermove", mv, true); window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", up, true); window.removeEventListener("blur", up);
+        if(raf) { cancelAnimationFrame(raf); raf = 0; }
+        apply();
+        try { gEl.releasePointerCapture(pid); } catch(x) {}
+        $("body").removeClass("tl-resizing-dlg");
+        gripEnd = Date.now();
+      };
+      window.addEventListener("pointermove", mv, true); window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", up, true); window.addEventListener("blur", up);
+    });
   }
   function swatches() {
     return '<div class="tl-preview">'+SWATCHES.map(function(c){
@@ -4227,7 +4386,8 @@ var tl = (function($){
         '<label>Gruppen<select name="layout">'+
           '<option value="groups">kleine Gruppen nebeneinander</option>'+
           '<option value="stack">jede Gruppe eigene Zeile</option>'+
-          '<option value="flat">ohne Gruppen, alles am St\u00fcck</option></select></label>'+
+          '<option value="flat">ohne Gruppen, alles am St\u00fcck</option>'+
+          '<option value="pages">jede Gruppe eine Seite (bl\u00e4ttern)</option></select></label>'+
         range("min",    "Kachelbreite (min.)", 120, 360, 10)+
         range("rowh",   "Kachelh\u00f6he (min.)",    80, 240, 10)+
         range("gap",    "Abstand",               4,  28,  1)+
@@ -4865,6 +5025,7 @@ var tl = (function($){
     if(!$(".tl-groups").length) revealSoon();           // keine Kacheln (Detailseite, Listen): sofort zeigen
     buildChrome();
     settingsPage();                                     // "Select style": Skin-Einstellungen wie bei f18
+    gpInput();                                          // Gruppen als Seiten: Wischen / Pfeiltasten
     dashMenu();
     menuIcons();
     aiButton();
@@ -6004,5 +6165,5 @@ var tl = (function($){
     b.toggleClass("tl-rec", DBG.on());
   }
 
-  return { ver: "2026-12-20a", edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
+  return { ver: "2026-12-20b", edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
 })(jQuery);

@@ -1648,3 +1648,79 @@ dialog.tl-dlg.tl-inline .tl-cards { column-width: 380px; column-gap: 16px; }
 dialog.tl-dlg.tl-inline .tl-cards > .tl-card { break-inside: avoid; margin: 0 0 16px; }
 dialog.tl-dlg.tl-inline .tl-form > header, dialog.tl-dlg.tl-inline .tl-form > footer { align-self: stretch; box-sizing: border-box; width: 100%; }
 dialog.tl-dlg.tl-inline .tl-form > footer { position: sticky; bottom: 8px; }
+
+/* ---------- Gruppen als Seiten: eine Gruppe sichtbar, Leiste zum Blaettern ---------- */
+body.tl-gpages .tl-grp.tl-gpoff { display: none !important; }
+body.tl-gpages:not(.tl-editing) .tl-grp > .tl-group { display: none !important; }       /* Name steht in der Leiste */
+body.tl-gpages:not(.tl-editing) .tl-grp.tl-collapsed > table { display: flex !important; } /* nie eingeklappt */
+body.tl-gpages .tl-groups { margin-top: 0 !important; }
+#tl-gtabs {
+  position: sticky; top: calc(var(--tl-top) + 8px); z-index: 20;
+  display: flex; gap: 4px; width: max-content; max-width: 100%; box-sizing: border-box;
+  margin: 0 0 var(--tl-gap); padding: 4px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth;
+  border-radius: 14px; background: var(--tl-surface); border: 1px solid var(--tl-border); box-shadow: var(--tl-shadow);
+}
+#tl-gtabs[hidden] { display: none; }
+#tl-gtabs::-webkit-scrollbar { display: none; }
+#tl-gtabs button {
+  flex: none; border: 0; background: transparent; color: var(--tl-muted); cursor: pointer;
+  padding: 8px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+#tl-gtabs button:hover { color: var(--tl-fg); background: var(--tl-surface2); }
+#tl-gtabs button.active { background: var(--tl-accent); color: #fff; }
+#tl-gtabs button:focus-visible { outline: 2px solid var(--tl-accent); outline-offset: 1px; }
+body.tl-kiosk #tl-gtabs { top: 8px; }
+@media (max-width: 560px) { #tl-gtabs button { padding: 7px 12px; font-size: 13px; } }
+#tl-gtabs button.tl-gpallbtn { margin-left: 6px; border: 1px dashed var(--tl-border); font-weight: 500; }
+#tl-gtabs button.tl-gpallbtn.active { border-color: transparent; }
+body.tl-editing #tl-gtabs { outline: 2px dashed color-mix(in srgb, var(--tl-accent) 55%, transparent); outline-offset: 2px; }
+
+/* Gruppen untereinander/nebeneinander: weniger Luft zwischen Kopfzeile und erster Gruppenueberschrift */
+body:not(.tl-flat):not(.tl-gpages) .tl-groups:not(:has(> .tl-grp:first-child.tl-gnohdr)) { margin-top: -18px; }
+body.tl-editing:not(.tl-flat):not(.tl-gpages) .tl-groups { margin-top: -18px; }
+
+/* FHEM-Popup innerhalb eines modalen Fensters (z.B. Rohdefinitions-Editor -> Ausfuehren -> OK) */
+dialog.tl-dlg > .ui-dialog.tl-inmodal { position: fixed !important; z-index: 10 !important; overflow: visible !important; }
+dialog.tl-dlg > .ui-widget-overlay { position: fixed !important; inset: 0; z-index: 9 !important; }
+div.ui-dialog { overflow: visible !important; }
+div.ui-dialog .ui-dialog-content { max-height: calc(100vh - 160px); overflow: auto !important; }
+/* neuere jQuery-UI: "Close" als Text im Knopf - nur das x zeigen */
+div.ui-dialog button.ui-dialog-titlebar-close { font-size: 0 !important; color: var(--tl-muted) !important; }
+/* leere Titelzeile (FW_okDialog): nur ein schmaler Rand oben */
+div.ui-dialog .ui-dialog-titlebar:has(> .ui-dialog-title:empty), div.ui-dialog.no-close .ui-dialog-titlebar:not(:has(.ui-dialog-title:not(:empty))) { padding: 0 !important; height: 14px; }
+div.ui-dialog .ui-dialog-content { padding-top: 10px !important; line-height: 1.5; }
+
+/* ---------- Groesse aendern: farbige Ecke unten rechts an jedem Popup ---------- */
+div.ui-dialog .ui-resizable-handle { z-index: 11 !important; }
+div.ui-dialog .ui-resizable-se, .tl-dlgrs {
+  position: absolute; right: 3px; bottom: 3px; width: 22px; height: 22px; z-index: 11;
+  cursor: nwse-resize; touch-action: none; border-radius: 6px; background: none !important;
+  text-indent: 0 !important; overflow: visible !important;
+}
+div.ui-dialog .ui-resizable-se::before, .tl-dlgrs::before {
+  content: ""; position: absolute; right: 5px; bottom: 5px; width: 10px; height: 10px;
+  border-right: 3px solid var(--tl-accent); border-bottom: 3px solid var(--tl-accent); border-radius: 0 0 4px 0;
+}
+div.ui-dialog .ui-resizable-se:hover, .tl-dlgrs:hover { background: color-mix(in srgb, var(--tl-accent) 15%, transparent) !important; }
+/* eigene modale Fenster: Inhalt scrollt, die Ecke bleibt stehen */
+dialog.tl-dlg.tl-modal { overflow: hidden; display: flex; flex-direction: column; }
+dialog.tl-dlg.tl-modal:not([open]) { display: none; }
+dialog.tl-dlg.tl-modal > .tl-form { flex: 1 1 auto; min-height: 0; overflow: auto; }
+dialog.tl-dlg.tl-modal.tl-sized { max-width: none; max-height: none; }
+dialog.tl-dlg.tl-modal.tl-sized > .tl-form > textarea, dialog.tl-dlg.tl-modal.tl-sized > .tl-form > .CodeMirror { flex: 1 1 auto; min-height: 80px; height: auto; }
+/* Form ist hier der Scrollbereich: Kopf/Fuss ohne negativen Rand, sonst verrutscht "sticky" um den Innenabstand */
+dialog.tl-dlg.tl-modal > .tl-form { padding-top: 0; padding-bottom: 0; }
+dialog.tl-dlg.tl-modal > .tl-form > header { margin-top: 0; }
+dialog.tl-dlg.tl-modal > .tl-form > footer { margin-bottom: 0; }
+/* waehrend des Ziehens: keine Textauswahl, Zeiger bleibt */
+body.tl-resizing-dlg, body.tl-resizing-dlg * { user-select: none !important; cursor: nwse-resize !important; }
+div.ui-dialog.tl-sized { max-width: none !important; }
+div.ui-dialog > .tl-dlgrs { z-index: 12; }
+/* gezogenes FHEM-Popup: Spalte - Inhalt fuellt/scrollt, Knopfleiste bleibt unten im Fenster */
+div.ui-dialog.tl-sized { display: flex !important; flex-direction: column; box-sizing: border-box; }
+div.ui-dialog.tl-sized > .ui-dialog-titlebar, div.ui-dialog.tl-sized > .ui-dialog-buttonpane { flex: none; }
+div.ui-dialog.tl-sized > .ui-dialog-content { flex: 1 1 auto; min-height: 0 !important; height: auto !important; max-height: none !important; overflow: auto !important; }
+/* Platz fuer die Griff-Ecke: Knoepfe ruecken etwas nach links */
+div.ui-dialog .ui-dialog-buttonpane { padding-right: 30px !important; }
+dialog.tl-dlg.tl-modal > .tl-form > footer { padding-right: 32px; }
