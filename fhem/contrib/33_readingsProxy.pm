@@ -88,7 +88,7 @@ readingsProxy_updateDevices($)
     if( defined($defs{$device}) ) {
       $proxies{$device}{$reading} = $proxy;
       $hash->{primaryProxy} //= $proxydef; # the first proxy is for state, set, get and value
-      $hash->{primaryDevice} //= $device; # the first proxy is for state, set, get and value
+      $hash->{DEVICE} //= $device; # the first proxy is for state, set, get and value
     }
   }
   InternalTimer(gettimeofday(), "readingsProxy_setNotifyDev", $hash);
@@ -110,7 +110,7 @@ sub readingsProxy_Define($$)
   $hash->{STATE} = 'Initialized';
 
   delete $hash->{primaryProxy};
-  delete $hash->{primaryDevice};
+  delete $hash->{DEVICE};
   readingsProxy_updateDevices($hash) if( $init_done );
 
   return;
@@ -219,7 +219,7 @@ readingsProxy_Notify($$)
       } elsif($s =~ m/^DEFINED ([^ ]*)$/) {
         # DEFINED
         my ($defname) = ($1);
-        readingsProxy_updateDevices($hash) if( !$hash->{PROXIES}{$defname} );
+        readingsProxy_updateDevices($hash) if( !$hash->{PROXIES}{$defname} && InternalVal($name,'DEF','nOnE') =~ m{$defname:.*}xms );
       }
     }
     return; #end global events
