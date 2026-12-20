@@ -72,7 +72,7 @@ use MIME::Base64;
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.15.0" => "05.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.15.2" => "20.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "0.1.0"  => "09.12.2020  initiale Version "
 );
 
@@ -394,8 +394,8 @@ my @dd = qw( aiProcess
              aiData_long
              apiCall
              apiProcess
-			 batteryChargeManagement
-			 batterySocManagement
+             batteryChargeManagement
+             batterySocManagement
              collectData
              collectData_long
              consumerPlanning
@@ -923,7 +923,7 @@ my %hqtxt = (                                                                   
   fchor  => { EN => qq{Forecast horizon},
               DE => qq{Vorhersagehorizont}                                                                                  },
   fchort => { EN => qq{Forecast horizon: %d h from the start of today (00:00), i.e. until the end of day +%d (plantControl: forecastHorizon=%d)},
-              DE => qq{Vorhersagehorizont: %d h ab Tagesbeginn (00:00 Uhr), d.h. bis Ende Tag +%d (plantControl: forecastHorizon=%d)}                },		  
+              DE => qq{Vorhersagehorizont: %d h ab Tagesbeginn (00:00 Uhr), d.h. bis Ende Tag +%d (plantControl: forecastHorizon=%d)}                },       
   object => { EN => qq{Object},
               DE => qq{Pr&uuml;fobjekt}                                                                                     },
   swonnm => { EN => qq{swoncond not met},
@@ -15918,10 +15918,10 @@ sub _batSocTarget {
           next;
       }
 
-	  ##########
-	  # Step 1 #
       ##########
-	  
+      # Step 1 #
+      ##########
+      
       my $oldd2care = CircularVal ($name, 99, 'days2care'.$bn,            0);
       my $ltsmsr    = CircularVal ($name, 99, 'lastTsMaxSocRchd'.$bn, undef);
       my $soc       = BatteryVal  ($name, $bn, 'bcharge',                 0);                   # aktuelle Ladung in %
@@ -15976,38 +15976,38 @@ sub _batSocTarget {
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - basics -> expected energy for charging after application Share factor: $pvexpect Wh");
           Log3 ($name, 1, "$name DEBUG> SoC Step1 Bat $bn - compare with SoC history -> preliminary new Target: $target %");
       }
-	  
-	  ##########
-	  # Step 2 #
+      
       ##########
-	  
+      # Step 2 #
+      ##########
+      
       ## Pflege-SoC (Soll SoC MAXSOCDEF bei $stepSoc % Steigerung p. Tag)
       #####################################################################
       my $sunset  = CurrentVal ($name, 'sunsetTodayTs',  $t);
       my $sunrise = CurrentVal ($name, 'sunriseTodayTs', $t);
-      my $delayts = $sunrise + (($sunset - $sunrise) / 2);                                     	# V 1.59.5 neues SoC-Ziel ab ca. Mittag berechnen/anwenden
+      my $delayts = $sunrise + (($sunset - $sunrise) / 2);                                      # V 1.59.5 neues SoC-Ziel ab ca. Mittag berechnen/anwenden
       my $nt      = (timestampToTimestring ($name, $delayts, $paref->{lang}))[0];
       my $la      = '';
       my $careSoc = $target;
 
       my $ntsmsc    = CircularVal ($name, 99, 'nextTsMaxSocChge'.$bn, $t);
-      my $days2care = __batCareDaysToDue ($name, $t, $ntsmsc);                                 	# verbleibende Kalendertage (Wechsel 00:00) bis der Batterie Pflege-SoC (default 95%) erreicht sein soll
-	  my $docare    = 0;                                                                       	# keine Zwangsanwendung care SoC
+      my $days2care = __batCareDaysToDue ($name, $t, $ntsmsc);                                  # verbleibende Kalendertage (Wechsel 00:00) bis der Batterie Pflege-SoC (default 95%) erreicht sein soll
+      my $docare    = 0;                                                                        # keine Zwangsanwendung care SoC
       my $carecalc  = 0;                                                                        # 1 = Pflege-SoC wurde berechnet (careSoc ist verbindliche Untergrenze)
-	  
-      my $whneed    = ($maxSoc / 100 * $batinstcap) - ($soc / 100 * $batinstcap);              	# benötigte Ladeenergie in Wh bis $maxSoc
+      
+      my $whneed    = ($maxSoc / 100 * $batinstcap) - ($soc / 100 * $batinstcap);               # benötigte Ladeenergie in Wh bis $maxSoc
       $whneed       = round0 (max (0, $whneed));
 
       if ($t > $delayts || $pvexpect < $whneed || !$days2care) {
           $carecalc = 1;
-		  $data{$name}{circular}{99}{'days2care'.$bn} = $days2care;                            	# verbleibende Tage bis zum Pflege-SoC erreicht werden soll
+          $data{$name}{circular}{99}{'days2care'.$bn} = $days2care;                             # verbleibende Tage bis zum Pflege-SoC erreicht werden soll
 
-          $careSoc = $maxSoc - ($days2care * $stepSoc);                                        	# Pflege-SoC um rechtzeitig den $maxsoc zu erreichen bei $stepSoc % Steigerung pro Tag
+          $careSoc = $maxSoc - ($days2care * $stepSoc);                                         # Pflege-SoC um rechtzeitig den $maxsoc zu erreichen bei $stepSoc % Steigerung pro Tag
           $careSoc = $careSoc < $lowSoc ? $lowSoc : $careSoc;
 
           if ($careSoc >= $target) {
-              $target = $careSoc;                                                              	# resultierender Target-SoC unter Berücksichtigung $caresoc
-              $docare = 1;                                                                     	# Zwangsanwendung care SoC
+              $target = $careSoc;                                                               # resultierender Target-SoC unter Berücksichtigung $caresoc
+              $docare = 1;                                                                      # Zwangsanwendung care SoC
           }
 
           $la = "calc care SoC -> docare: $docare, care SoC: $careSoc %, remain days until care SoC: $days2care, Target: $target %";
@@ -16019,10 +16019,10 @@ sub _batSocTarget {
       debugLog ($paref, 'batterySocManagement', "SoC Step2 Bat $bn - basics -> Energy expected for charging: $pvexpect Wh, need until maxsoc: $whneed Wh");
       debugLog ($paref, 'batterySocManagement', "SoC Step2 Bat $bn - $la");
 
-	  ##########
-	  # Step 3 #
       ##########
-	  
+      # Step 3 #
+      ##########
+      
       ## Aufladewahrscheinlichkeit beachten
       #######################################
       my $csopt     = ReadingsNum ($name, 'Battery_OptimumBaseSoC_'.$bn, $lowSoc);              # aktuelles SoC Optimum
@@ -16055,12 +16055,12 @@ sub _batSocTarget {
 
       debugLog ($paref, 'batterySocManagement', "SoC Step3 Bat $bn - charging probability -> docare: $docare, Target: $target % ".$logadd);
 
-	  ##########
-	  # Step 4 #
       ##########
-	  
+      # Step 4 #
+      ##########
+      
       ## low/up-Grenzen beachten
-      ############################				
+      ############################              
       $target = $docare           ? $target :
                 $target > $upSoc  ? $upSoc  :
                 $target < $lowSoc ? $lowSoc :
@@ -16074,10 +16074,10 @@ sub _batSocTarget {
       debugLog ($paref, 'batterySocManagement', "SoC Step4 Bat $bn - basics -> docare: $docare, lowSoc: $lowSoc %, upSoc: $upSoc %");
       debugLog ($paref, 'batterySocManagement', "SoC Step4 Bat $bn - observe low/up limits -> Target: $target %");
 
-	  ##########
-	  # Step 5 #
       ##########
-	  
+      # Step 5 #
+      ##########
+      
       ## auf $stepSoc Schritte anpassen (40,45,50,...)
       ##################################################
       my $flo = floor ($target / $stepSoc);
@@ -16087,10 +16087,10 @@ sub _batSocTarget {
 
       debugLog ($paref, 'batterySocManagement', "SoC Step5 Bat $bn - rounding the SoC to steps of ".$stepSoc." % -> Target: $target %");
 
-	  ##########
-	  # Step 6 #
       ##########
-	  
+      # Step 6 #
+      ##########
+      
       ## Ladeanforderung
       ####################
       if ($soc < $target) {
@@ -20433,6 +20433,7 @@ sub _calcConsForecast_legacy {
       __exincl_from_pvHistory ( { name       => $name,
                                   day        => $day,
                                   todayname  => $todayname,
+                                  tomdayname => $tomdayname,
                                   st         => $st,
                                   cofciwd    => $cofciwd,
                                   fcld       => $fcld,
@@ -20451,8 +20452,12 @@ sub _calcConsForecast_legacy {
       my $isToday  = NexthoursVal ($name, $nh, 'today', 0);
       my $hod      = NexthoursVal ($name, $nh, 'hourofday', undef);
       my $nhn      = (split 'NextHour', $nh)[1];
-      my $u        = $usage->{nxt}{$hod};                                                           # Kurzreferenz
-      my $con_base = $u->{con} // 0;                                                                # Basiswert lesen, NICHT modifizieren
+	  
+      my $u        = $isToday																		# v2.15.2
+                   ? $usage->{nxt}{$hod}
+                   : ($usage->{tomh}{$hod} // $usage->{nxt}{$hod});									# Für tomorrow-Stunden das Profil des Folgetags verwenden. Fehlt dafür ein Wert, auf das bisherige nxt-Profil zurückfallen.  
+
+      my $con_base = $u->{con};                                                                    	# v2.15.2
       my $conraw   = $con_base;
 
       my ($msg1, $msg2, $msg3, $msg4) = ('', '', '', '');
@@ -20539,25 +20544,25 @@ sub __readConFromCircular {
   my $lct        = $paref->{lct};
   my $dayname    = $paref->{dayname};
   my $tomdayname = $paref->{tomdayname};
-  my $cofciwd    = $paref->{cofciwd};                               # consForecastIdentWeekdays (default: 0)
-  my $usage      = $paref->{usage};                                 # Referenz von %usage
-  my $ncds       = $paref->{ncds};                                  # consForecastIdentWeekdays ? consForecastLastDays * 7 : consForecastLastDays
-  my $nhist      = $paref->{nhist};                                 # Anzahl vorhandener Tage in pvHistory
+  my $cofciwd    = $paref->{cofciwd};                                               # consForecastIdentWeekdays (default: 0)
+  my $usage      = $paref->{usage};                                                 # Referenz von %usage
+  my $ncds       = $paref->{ncds};                                                  # consForecastIdentWeekdays ? consForecastLastDays * 7 : consForecastLastDays
+  my $nhist      = $paref->{nhist};                                                 # Anzahl vorhandener Tage in pvHistory
 
   my (@conhtod, @conhtom);
 
-  my $con_all_ref = $data{$name}{circular}{$hod}{con_all} // {};    # Sichere Referenzen holen (verhindert Autovivification)
+  my $con_all_ref = $data{$name}{circular}{$hod}{con_all} // {};                    # Sichere Referenzen holen (verhindert Autovivification)
 
-  if ($cofciwd) {                                                   # --- nur Stunde eines bestimmten Wochentags (Mo...So) einbeziehen
+  if ($cofciwd) {                                                                   # --- nur Stunde eines bestimmten Wochentags (Mo...So) einbeziehen
       if (my $tod_arr = $con_all_ref->{$dayname}) {
           push @conhtod, @$tod_arr if @$tod_arr;
       }
       
-      if (my $tom_arr = $con_all_ref->{$tomdayname}) {              # für den nächsten Tag
+      if (my $tom_arr = $con_all_ref->{$tomdayname}) {                              # für den nächsten Tag
           push @conhtom, @$tom_arr if @$tom_arr;
       }
   }
-  else {                                                            # --- alle aufgezeichneten Wochentage in der Stunde berücksichtigen
+  else {                                                                            # --- alle aufgezeichneten Wochentage in der Stunde berücksichtigen
       my $mix = 0;
       
       for my $dy (keys %$con_all_ref) {
@@ -20572,7 +20577,7 @@ sub __readConFromCircular {
 
               if (defined $val) {
                   push @conhtod, $val;
-                  push @conhtom, $val;                              # V2.5.1
+                  push @conhtom, $val;                              
               }
           }
       }
@@ -20592,31 +20597,41 @@ sub __readConFromCircular {
                   ? round0 (avgArray    (\@conhtod, $hnumtod))
                   : round0 (medianArray (\@conhtod));
 
-      $usage->{nxt}{$hod}{con} = $hcontod;                          # prognostizierter Verbrauch der Stunde hh (Hour of Day)
+      $usage->{nxt}{$hod}{con} = $hcontod;                                          # prognostizierter Verbrauch der Stunde hh (Hour of Day)
       $usage->{nxt}{$hod}{num} = $hnumtod;
 
       # --- mit consForecastLastDays = 0
-      if ($fcld == 0) {                                             # Prognose aus hist. Tagen für Stunde löschen wenn keine Integration historischer Tage gewünscht
+      if ($fcld == 0) {                                                             # Prognose aus hist. Tagen für Stunde löschen wenn keine Integration historischer Tage gewünscht
           $usage->{nxt}{$hod}{con} = 0;
           $usage->{nxt}{$hod}{num} = 1;
       }
   }
 
-  if ($hnumtom) {
+  if ($hnumtom) {     
       # --- Stunden des nächsten Tages
-      if ($fcld != 0) {
-          if ($fcld > 0 && $hnumtom > $fcld) {
-              splice @conhtom, 0, ($hnumtom - $fcld);
-              $hnumtom = scalar @conhtom;
+      if ($hnumtom) {
+          if ($fcld != 0) {
+              if ($fcld > 0 && $hnumtom > $fcld) {
+                  splice @conhtom, 0, ($hnumtom - $fcld);
+                  $hnumtom = scalar @conhtom;
+              }
+
+              my $hcontom = ($ncds <= $nhist)
+                          ? round0 (avgArray    (\@conhtom, $hnumtom))
+                          : round0 (medianArray (\@conhtom));
+
+              $usage->{tom}{con}       += $hcontom;                                 # Tagessumme prognostizierter Verbrauch morgen
+              $usage->{tom}{num}       += $hnumtom;
+              $usage->{tomh}{$hod}{con} = $hcontom;                                 # Stundenwert morgen
           }
-
-          my $hcontom = ($ncds <= $nhist)
-                      ? round0 (avgArray    (\@conhtom, $hnumtom))
-                      : round0 (medianArray (\@conhtom));
-
-          $usage->{tom}{con} += $hcontom;                           # Summe prognostizierter Verbrauch des Tages
-          $usage->{tom}{num} += $hnumtom;
+          else {
+              $usage->{tomh}{$hod}{con} = 0;                                        # fcld=0: Historie ignorieren
+          }
       }
+      
+      # Auch ohne historische Treffer muss fcld=0 den bekannten Nullwert
+      # liefern. Damit bleibt das Verhalten konsistent zu usage->{nxt}.
+      $usage->{tomh}{$hod}{con} = 0 if ($fcld == 0 && !defined $usage->{tomh}{$hod}{con});
   }
 
 return;
@@ -20629,12 +20644,13 @@ return;
 sub __exincl_from_pvHistory {
   my $paref      = shift;
   my $name       = $paref->{name};
-  my $day        = $paref->{day};                         # aktuelles Tagdatum (01...31)
-  my $todayname  = $paref->{todayname};                   # aktueller Tagname
+  my $day        = $paref->{day};                           # aktuelles Tagdatum (01...31)
+  my $todayname  = $paref->{todayname};                     # aktueller Tagname
+  my $tomdayname = $paref->{tomdayname};                    # Tagname morgen
   my $st         = $paref->{st};
-  my $cofciwd    = $paref->{cofciwd};
+  my $cofciwd    = $paref->{cofciwd};						# consForecastIdentWeekdays (default: 0)
   my $fcld       = $paref->{fcld};
-  my $usage      = $paref->{usage};                       # Referenz von %usage
+  my $usage      = $paref->{usage};                         # Referenz von %usage
   my $debug      = $paref->{debug};
 
   my $mday     = int($day);
@@ -20664,9 +20680,10 @@ sub __exincl_from_pvHistory {
               #################################################################
               $do = 1;
 
-              if ($cofciwd) {                                                                               # nur gleiche Tage (Mo...So) einbeziehen
-                  my $hdn = HistoryVal ($name, $dhist, 99, 'dayname', undef);
-                  $do     = 0 if(!$hdn || $hdn ne $todayname);
+              my $hdn = HistoryVal ($name, $dhist, 99, 'dayname', undef);
+
+              if ($cofciwd) {
+                  $do = 0 if (!$hdn || ($hdn ne $todayname && $hdn ne $tomdayname));
               }
 
               if ($do) {
@@ -20679,9 +20696,17 @@ sub __exincl_from_pvHistory {
                           my $cegy = HistoryVal ($name, $dhist, $hod, "csme${c}", undef);
 
                           if (defined $cegy) {                                                              # historische Con und Anzahl für späteres Exclude zusammenfassen
-                              $cegy                         = round2 ($cegy);
-                              $usage->{nxt}{$hod}{histcon} += $cegy;
-                              $usage->{nxt}{$hod}{histnum}++;
+                              $cegy = round2 ($cegy);
+                              
+                              if (!$cofciwd || ($hdn && $hdn eq $todayname)) {
+                                  $usage->{nxt}{$hod}{histcon} += $cegy;
+                                  $usage->{nxt}{$hod}{histnum}++;
+                              }
+
+                              if (!$cofciwd || ($hdn && $hdn eq $tomdayname)) {
+                                  $usage->{tomh}{$hod}{histcon} += $cegy;
+                                  $usage->{tomh}{$hod}{histnum}++;
+                              }
 
                               if ($debug =~ /consumption_long/xs) {
                                   Log3 ($name, 1, "$name DEBUG> day=$dhist, hod=$hod, consumer '$c' register exclude -> $cegy Wh");
@@ -20696,10 +20721,10 @@ sub __exincl_from_pvHistory {
 
                           if ($rt >= $plson && $rt <= $plsoff) {
                               my $plancon = defined $data{$name}{consumers}{$c}{epiecAVG}{$epiecelem}
-                                            ? $data{$name}{consumers}{$c}{epiecAVG}{$epiecelem}
-                                            : defined $data{$name}{consumers}{$c}{epieces}{$lap}
-                                            ? $data{$name}{consumers}{$c}{epieces}{$lap}
-                                            : 0;
+                                          ? $data{$name}{consumers}{$c}{epiecAVG}{$epiecelem}
+                                          : defined $data{$name}{consumers}{$c}{epieces}{$lap}
+                                          ? $data{$name}{consumers}{$c}{epieces}{$lap}
+                                          : 0;
 
                               if (defined $plancon) {
                                   $usage->{nxt}{$hod}{plancon} += $plancon;
@@ -43439,7 +43464,7 @@ to ensure that the system configuration is correct.
             <tr><td>                                  </td><td>The horizon is counted starting at the beginning of the day (12:00 a.m.) and always ends at the end of the last day.                                                     </td></tr>
             <tr><td>                                  </td><td>The remaining forecast duration therefore shortens as the day progresses (for 3 days: 72 hours at 12:00 a.m., 52 hours at 8:00 p.m.).                                    </td></tr>
             <tr><td>                                  </td><td><b>2</b> = until the end of tomorrow (48 h), <b>3</b> = until the end of the day after tomorrow (72 h), <b>4</b> = until the end of day +3 (96 h).                       </td></tr>
-			<tr><td>                                  </td><td>If a DWD device is used as the weather source, its <b>forecastDays</b> attribute must be at least                                                                        </td></tr>
+            <tr><td>                                  </td><td>If a DWD device is used as the weather source, its <b>forecastDays</b> attribute must be at least                                                                        </td></tr>
             <tr><td>                                  </td><td>forecastHorizon - 1. Whether the full forecast horizon is available also depends on the data source                                                                      </td></tr>
             <tr><td>                                  </td><td>(e.g., DWD ICON-D2 provides approx. 48 h; ForecastSolar depends on the plan).                                                                                            </td></tr>
             <tr><td>                                  </td><td>Value: <b>2 | 3 | 4</b>, default: 3                                                                                                                                      </td></tr>
@@ -46651,7 +46676,7 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
             <tr><td>                                  </td><td>Der Horizont wird ab Tagesbeginn (00:00 Uhr) gezählt und endet immer am Ende des letzten Tages.                                                                      </td></tr>
             <tr><td>                                  </td><td>Die verbleibende Vorhersagedauer verkürzt sich daher im Tagesverlauf (bei 3 Tagen: 72 h um 00:00 Uhr, 52 h um 20:00 Uhr).                                            </td></tr>
             <tr><td>                                  </td><td><b>2</b> = bis Ende morgen (48 h), <b>3</b> = bis Ende übermorgen (72 h), <b>4</b> = bis Ende Tag +3 (96 h).                                                         </td></tr>
-			<tr><td>                                  </td><td>Wird ein DWD-Device als Wetterquelle verwendet, muss dessen Attribut <b>forecastDays</b> mindestens                                                                  </td></tr>
+            <tr><td>                                  </td><td>Wird ein DWD-Device als Wetterquelle verwendet, muss dessen Attribut <b>forecastDays</b> mindestens                                                                  </td></tr>
             <tr><td>                                  </td><td>forecastHorizon - 1 betragen. Ob der volle Horizont verfügbar ist, hängt auch von der Datenquelle ab                                                                 </td></tr>
             <tr><td>                                  </td><td>(z. B. liefert DWD ICON-D2 ca. 48 h, ForecastSolar abhängig vom Tarif).                                                                                              </td></tr>
             <tr><td>                                  </td><td>Wert: <b>2 | 3 | 4</b>, default: 3                                                                                                                                   </td></tr>
