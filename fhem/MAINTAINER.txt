@@ -698,6 +698,8 @@ contrib/PRESENCE/lepresenced PatrickR             Unterstützende Dienste
 contrib/RHASSPY/*            drhirn/Beta-User     Frontends/Sprachsteuerung
 contrib/SIP/*                Wzut                 Sonstiges
 contrib/SolarForecast/*      DS_Starter           Solaranlagen
+contrib/tilesstyle.css       schwatter            Frontends
+contrib/tiles.js             schwatter            Frontends
 contrib/voicecontrol.js      schwatter            Frontends
 contrib/WebViewControl/*     Dirk                 Mobile Devices
 contrib/Widgets/DateTimePicker* Matscher          Frontends

@@ -1,0 +1,6008 @@
+"use strict";
+/* ==========================================================================
+   FHEMWEB style "tiles" \u2013 responsives Kachel-Design mit Editor pro Kachel
+   Dateien:   www/pgm2/tiles.js  +  www/pgm2/tilesstyle.css
+   Aktivieren: attr WEB stylesheetPrefix tiles
+   Die Einstellungen liegen in der Datei <FHEM>/.tiles/<FHEMWEB-Name>.json
+   (kein rotes "?" beim Speichern). Altbestand im Attribut styleData
+   (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
+   ========================================================================== */
+if(typeof FW_version == "object")
+  FW_version["tiles.js"] = "$Id: tiles.js 1.0 2026-11-12 $";
+
+// Kein Springen beim Laden (immer an, ohne Einstellung):
+// 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
+// 2. nur der Inhaltsbereich bleibt kurz unsichtbar, bis die Kacheln einmal fertig angeordnet sind
+//    (Menue und Kopfzeile sind sofort da). Sicherheitsnetz: spaetestens nach 2,5 s sichtbar (auch per CSS).
+(function(){
+  var h = document.documentElement;
+  try {
+    var c = JSON.parse(localStorage.getItem("tl_themecache") || "null");
+    if(c && c.t) {
+      h.setAttribute("data-tl-theme", c.t);
+      for(var k in c.v) h.style.setProperty(k, c.v[k]);
+    }
+  } catch(e) {}
+  h.classList.add("tl-hold");
+  window.tlReveal = function(){ h.classList.remove("tl-hold"); try { performance.mark("tl:reveal"); } catch(e) {} };
+  try { performance.mark("tl:js-start"); } catch(e) {}
+  setTimeout(window.tlReveal, 2500);
+})();
+
+
+// Diagnose ueber Seitenwechsel: in der Konsole  localStorage.tlDiag=1  setzen, Seiten durchklicken,
+// dann  tlDiag()  (Tabelle aller Seitenaufrufe)  /  tlDiag(true)  (loeschen)  /  copy(localStorage.tl_diag)
+(function(){
+  var on = false; try { on = !!localStorage.getItem("tlDiag"); } catch(e) {}
+  window.tlDiag = function(clr){
+    var a = []; try { a = JSON.parse(localStorage.getItem("tl_diag") || "[]"); } catch(e) {}
+    if(clr) { localStorage.removeItem("tl_diag"); console.log("geloescht"); return; }
+    console.table(a); return a;
+  };
+  if(!on || !window.performance) return;
+  var lt = [], cls = 0, ms = function(x){ return Math.round(x); };
+  try { new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ lt.push(e.duration); }); }).observe({ type:"longtask", buffered:true }); } catch(e) {}
+  try { new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ if(!e.hadRecentInput) cls += e.value; }); }).observe({ type:"layout-shift", buffered:true }); } catch(e) {}
+  var mut = 0, mo = null;
+  function startMO(){ try { mo = new MutationObserver(function(m){ mut += m.length; }); mo.observe(document.body, { subtree:true, childList:true, attributes:true, characterData:true }); } catch(e) {} }
+  if(document.body) startMO(); else document.addEventListener("DOMContentLoaded", startMO);
+  var rec = { t:new Date().toLocaleTimeString("de-DE"), url:(location.search || location.pathname).slice(0, 60) };
+  function snap(){
+    var n = performance.getEntriesByType("navigation")[0] || {}, pt = {}, mk = {};
+    performance.getEntriesByType("paint").forEach(function(p){ pt[p.name] = ms(p.startTime); });
+    performance.getEntriesByType("mark").forEach(function(m){ if(/^tl:/.test(m.name)) { mk[m.name] = mk[m.name] || []; mk[m.name].push(ms(m.startTime)); } });
+    var ly = performance.getEntriesByType("measure").filter(function(m){ return /^tl:layout/.test(m.name); });
+    var res = performance.getEntriesByType("resource").slice().sort(function(a,b){ return b.duration - a.duration; })[0];
+    rec.ttfb = ms((n.responseStart||0) - (n.requestStart||0)); rec.dom = ms(n.domContentLoadedEventEnd||0); rec.load = ms(n.loadEventEnd||0);
+    rec.fcp = pt["first-contentful-paint"]; rec.jsStart = mk["tl:js-start"] && mk["tl:js-start"][0];
+    rec.reveal = mk["tl:reveal"] && mk["tl:reveal"][0];
+    rec.lay = ly.length; rec.layMs = ms(ly.reduce(function(a,m){ return a + m.duration; }, 0));
+    rec.layMax = ms(Math.max.apply(null, ly.map(function(m){ return m.duration; }).concat([0])));
+    rec.layLast = ly.length ? ms(ly[ly.length-1].startTime + ly[ly.length-1].duration) : 0;
+    rec.skip = (mk["tl:skip"] || []).length;
+    rec.lt = lt.length; rec.ltMs = ms(lt.reduce(function(a,b){ return a + b; }, 0));
+    rec.cls = +cls.toFixed(3); rec.mut = mut; rec.dom_n = document.getElementsByTagName("*").length;
+    rec.req = performance.getEntriesByType("resource").length;
+    rec.slow = res ? ms(res.duration) + "ms " + res.name.replace(location.origin, "").slice(0, 50) : "";
+    rec.sec = ms(performance.now() / 1000);
+    try {
+      var a = JSON.parse(localStorage.getItem("tl_diag") || "[]");
+      if(a.length && a[a.length-1]._id === rec._id) a.pop();
+      a.push(rec); if(a.length > 40) a.shift();
+      localStorage.setItem("tl_diag", JSON.stringify(a));
+    } catch(e) {}
+  }
+  rec._id = Date.now() + Math.random();
+  window.addEventListener("load", function(){ setTimeout(snap, 1500); setTimeout(snap, 6000); });
+  window.addEventListener("pagehide", snap);
+})();
+
+var tl = (function($){
+
+  var DEF = { theme:"auto", accent:"#3d8bfd", min:200, rowh:120,
+              gap:14, radius:16, cmds:true, layout:"groups", fhemIcons:true,
+              fit:"fit", mw:"", onhl:true,
+              lh:220, ll:75, dh:220, dl:35, charts:true, micons:true, hlh:-1, hlp:10, shh:-1, shp:-1, mwrap:"", glock:true, txl:"", txd:"", hinv:false, clock:false, wx:false, wxdev:"", wxtemp:"temperature", wxcond:"icon", cmdline:true };   // Kopfzeile: Uhr, Wetter (Geraet + Readings), Befehlszeile   // hinv = Umkehr: alle Kacheln ausgeblendet, einzeln einblenden   // txl/txd = Schriftfarbe Hell-/Dunkel-Design ("" = automatisch)   // glock = Gruppen nur im Bearbeitungsmodus ein-/ausklappen   // mwrap = Handy: Schalter ausblenden ("", popup, all)   // shh/shp = Schatten: Farbton (-1 neutral), Staerke (-1 = Standard)   // hlh = Farbton Hervorhebung (-1 = Akzentfarbe), hlp = Staerke %   // Farbton/Helligkeit fuer Hell- und Dunkel-Design   // mw = Breite auf dem Handy: "" (wie eingestellt), half, full
+  var MOBILE_MAX = 600;     // bis zu dieser Fensterbreite gilt die Handy-Einstellung   // breiter Inhalt: fit = einpassen, scroll, clip
+
+  // Bedien-Symbole aus FHEM: je Symbol eine Liste von FHEM-Iconnamen, der erste
+  // gefundene wird verwendet (Suche \u00fcber iconPath). Nichts gefunden \u2192 eingebautes SVG.
+  var FHEM_ICONS = {
+    // menu: immer die eigenen 3 Striche (FHEM-Icons wie rc_MENU sind schlecht lesbar)
+    pin:     ["control_pin", "pin"],
+    pencil:  ["edit_numeric", "edit_settings"],
+    sliders: ["edit_settings", "system_fhem"],
+    grid:    ["edit_sort", "control_all_on_off"],
+    check:   ["control_ok", "rc_OK", "rc_ok"],
+    x:       ["control_x", "rc_EXIT", "rc_STOP"],
+    chev:    ["control_arrow_down", "rc_DOWN"],
+    left:    ["control_arrow_left", "rc_LEFT"],
+    right:   ["control_arrow_right", "rc_RIGHT"],
+    move:    ["control_arrow_turn_around", "edit_sort"],
+    mic:     ["audio_mic"],
+    vol:     ["audio_volume_high", "audio_volume_mid"],
+    volx:    ["audio_volume_mute"],
+    term:    ["edit_paste", "edit_copy"]
+  };
+  var SWATCHES = ["#3d8bfd","#7950f2","#e64980","#f03e3e","#fd7e14",
+                  "#f59f00","#40c057","#12b886","#15aabf","#868e96"];
+
+  // Feinraster: 1 Kachel = SUB Teilspalten, Zeilenraster U px
+  var SUB = 4, U = 5, MINW = 0.5, MAXW = 12, MINH = 60, MAXH = 800;
+  var GRID = 48, MING = 6;   // Raster je Reihe: 48 Teile (Haelften, Drittel, Viertel, Sechstel, Achtel, Zwoelftel ...)
+  var sd = {}, cfg, webName, room, saveTimer, lastDrag = 0, layoutQueued;
+  var mqDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var root   = function(){ return typeof FW_root == "string" ? FW_root : "/fhem"; };
+
+  // ---------------------------------------------------------------- Debug-Aufzeichnung
+  // Nur aktiv, wenn eingeschaltet (Panel neben "Save config"). Ringpuffer der letzten 3 Minuten,
+  // bleibt ueber Raumwechsel/Neuladen erhalten (sessionStorage). Export als Datei.
+  var DBG = (function(){
+    var KEY = "tl_dbg", BUF = "tl_dbg_buf", MAXN = 8000, MAXAGE = 180e3;
+    var on = false, log = [], snaps = [], hooked = false, ro = null, mo = null, listeners = [];
+    var ss = function(k, v){
+      try {
+        if(v === undefined) return sessionStorage.getItem(k);
+        if(v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v);
+      } catch(e) { return null; }
+    };
+    var cut = function(x, n){ x = x == null ? "" : String(x); return x.length > n ? x.slice(0, n)+"\u2026["+x.length+"]" : x; };
+    var trim = function(){
+      var lim = Date.now() - MAXAGE, i = 0;
+      while(i < log.length && log[i].t < lim) i++;
+      if(i) log.splice(0, i);
+      if(log.length > MAXN) log.splice(0, log.length - MAXN);
+    };
+    var notify = function(){ listeners.forEach(function(f){ try { f(); } catch(e) {} }); };
+    var add = function(k, o){
+      if(!on) return;
+      o = o || {}; o.t = Date.now(); o.k = k; log.push(o);
+      if(log.length % 64 == 0) trim();
+      notify();
+    };
+    var desc = function(el){
+      if(!el || !el.tagName) return "";
+      var tr = el.closest ? el.closest("tr.tl-tile") : null, d = el.tagName.toLowerCase();
+      if(el.id) d += "#"+el.id;
+      else if(typeof el.className == "string" && el.className.trim()) d += "."+el.className.trim().split(/\s+/).slice(0, 3).join(".");
+      var inf = el.getAttribute && el.getAttribute("informId");
+      if(inf) d += "[informId="+inf+"]";
+      return (tr ? "["+tr.getAttribute("data-dev")+"] " : "")+d;
+    };
+    var persist = function(){
+      if(!on) return;
+      trim();
+      var j = JSON.stringify({ log:log, snaps:snaps });
+      while(j.length > 3e6 && log.length > 100) { log.splice(0, log.length >> 1); j = JSON.stringify({ log:log, snaps:snaps }); }
+      ss(BUF, j);
+    };
+    // FHEM-Events: fhemweb.js ruft FW_doUpdate fuer jede Longpoll-/Websocket-Nachricht
+    var hookPoll = function(){
+      if(typeof window.FW_doUpdate != "function" || window.FW_doUpdate._tl) return;
+      var orig = window.FW_doUpdate;
+      var w = function(evt){
+        if(on) try {
+          var txt = "";
+          if(evt && typeof evt.data == "string") txt = evt.data;                      // Websocket
+          else if(window.FW_pollConn && typeof FW_pollConn.responseText == "string")  // HTTP-Longpoll
+            txt = FW_pollConn.responseText.substring(window.FW_longpollOffset || 0);
+          txt.split("\n").forEach(function(l){
+            if(l.charAt(0) != "[") return;
+            try { var d = JSON.parse(l); add("ev", { id:d[0], v:cut(d[1], 160), n:(d[2] || "").length }); } catch(e) {}
+          });
+        } catch(e) {}
+        return orig.apply(this, arguments);
+      };
+      w._tl = 1;
+      window.FW_doUpdate = w;
+      var c = window.FW_pollConn;
+      if(c) { if(c.onmessage === orig) c.onmessage = w; if(c.onreadystatechange === orig) c.onreadystatechange = w; }
+    };
+    var hook = function(){
+      if(hooked) return;
+      hooked = true;
+      window.addEventListener("error", function(e){
+        var tg = e.target;
+        if(tg && tg !== window && tg.tagName) {                // Datei nicht geladen (Bild, Skript, CSS)
+          add("load", { el:tg.tagName.toLowerCase(), src:cut(tg.src || tg.href || "", 200) }); return;
+        }
+        add("err", { msg:cut(e.message, 400), src:(e.filename || "").replace(/^.*\//, "")+":"+e.lineno+":"+e.colno,
+                     st:cut(e.error && e.error.stack, 1200) });
+      }, true);
+      window.addEventListener("unhandledrejection", function(e){ add("err", { msg:"Promise: "+cut(e.reason && (e.reason.stack || e.reason), 800) }); });
+      ["error", "warn"].forEach(function(l){
+        var o = console[l];
+        console[l] = function(){
+          try { add("con", { l:l, msg:cut([].slice.call(arguments).map(function(a){
+            return typeof a == "string" ? a : (a && a.stack) || (function(){ try { return JSON.stringify(a); } catch(x) { return String(a); } })();
+          }).join(" "), 600) }); } catch(e) {}
+          return o.apply(console, arguments);
+        };
+      });
+      if(typeof window.FW_cmd == "function") {
+        var oc = window.FW_cmd;
+        window.FW_cmd = function(arg, cb){
+          var c0 = String(arg).replace(/^.*?cmd=/, ""), t0 = Date.now(), a = [].slice.call(arguments);
+          try { c0 = decodeURIComponent(c0.replace(/&XHR=1.*$/, "").replace(/\+/g, " ")); } catch(e) {}
+          add("cmd", { c:cut(c0, 240) });
+          if(typeof cb == "function") a[1] = function(r){ add("res", { c:cut(c0, 60), ms:Date.now() - t0, r:cut(r, 300) }); return cb.apply(this, arguments); };
+          return oc.apply(this, a);
+        };
+      }
+      if(typeof window.FW_queryValue == "function") {
+        var oq = window.FW_queryValue;
+        window.FW_queryValue = function(c){ add("qry", { c:cut(c, 240) }); return oq.apply(this, arguments); };
+      }
+      if(window.jQuery) jQuery(document).ajaxError(function(e, x, o){ add("httperr", { url:cut(o && o.url, 200), st:x && x.status, tx:cut(x && x.statusText, 80) }); });
+      ["click", "contextmenu"].forEach(function(t){
+        document.addEventListener(t, function(e){ add("ui", { a:t, el:desc(e.target), x:e.clientX, y:e.clientY }); }, true);
+      });
+      window.addEventListener("resize", function(){ add("win", { w:innerWidth, h:innerHeight }); });
+      document.addEventListener("visibilitychange", function(){ add("vis", { s:document.visibilityState }); if(document.hidden) persist(); });
+      window.addEventListener("pagehide", persist);
+      try {
+        new PerformanceObserver(function(l){
+          l.getEntries().forEach(function(en){ add("slow", { ms:Math.round(en.duration) }); });
+        }).observe({ entryTypes:["longtask"] });
+      } catch(e) {}
+      hookPoll();
+      setInterval(function(){ if(on) { hookPoll(); persist(); } }, 5000);
+    };
+    // Kacheln: Groessen- und Klassenwechsel (das "Zappeln")
+    var watchTiles = function(){
+      if(!on || typeof ResizeObserver != "function") return;
+      if(!ro) ro = new ResizeObserver(function(es){
+        es.forEach(function(en){
+          var t = en.target, r = t.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height), o = t._tlDbgS;
+          if(o && o[0] == w && o[1] == h) return;
+          t._tlDbgS = [w, h];
+          add("size", { dev:t.getAttribute("data-dev"), w:w, h:h, ow:o ? o[0] : null, oh:o ? o[1] : null });
+        });
+      });
+      if(!mo) {
+        mo = new MutationObserver(function(ms){
+          ms.forEach(function(m){
+            if(m.type == "attributes") {
+              var a = (m.oldValue || "").split(/\s+/), b = (m.target.getAttribute("class") || "").split(/\s+/);
+              var pl = b.filter(function(c){ return /^tl-/.test(c) && a.indexOf(c) < 0; }), mi = a.filter(function(c){ return /^tl-/.test(c) && b.indexOf(c) < 0; });
+              if(pl.length || mi.length) add("cls", { el:desc(m.target), "+":pl.join(" "), "-":mi.join(" ") });
+            } else if(m.addedNodes.length || m.removedNodes.length) {
+              var inf = m.target.closest && m.target.closest("[informId]");
+              if(inf && m.target === inf) add("dom", { el:desc(inf), add:m.addedNodes.length, rem:m.removedNodes.length, len:(inf.innerHTML || "").length });
+            }
+          });
+        });
+      }
+      var box = document.querySelector(".tl-groups");
+      if(box && !box._tlDbgMo) {
+        box._tlDbgMo = 1;
+        mo.observe(box, { subtree:true, attributes:true, attributeFilter:["class"], attributeOldValue:true, childList:true });
+      }
+      [].forEach.call(document.querySelectorAll(".tl-groups tr.tl-tile"), function(t){
+        if(t._tlDbgRo) return;
+        t._tlDbgRo = 1; ro.observe(t);
+      });
+    };
+    var start = function(){
+      hook();
+      add("page", { url:location.pathname+location.search+location.hash, w:innerWidth, h:innerHeight, dpr:window.devicePixelRatio,
+                    ver:(window.tl && tl.ver) || "" });
+      if(document.readyState != "loading") watchTiles();
+    };
+    // beim Laden: war die Aufzeichnung an, sofort weiter (auch Fehler beim Seitenaufbau)
+    if(ss(KEY) == "1") {
+      on = true;
+      try { var o = JSON.parse(ss(BUF) || "{}"); log = o.log || []; snaps = o.snaps || []; } catch(e) {}
+      start();
+    }
+    return {
+      on: function(){ return on; },
+      set: function(v){
+        if(v == on) return;
+        on = !!v; ss(KEY, on ? "1" : null);
+        if(on) { start(); add("dbg", { s:"an" }); } else { ss(BUF, null); }
+        notify();
+      },
+      add: add, cut: cut, desc: desc, watchTiles: watchTiles, persist: persist,
+      clear: function(){ log = []; snaps = []; ss(BUF, null); notify(); },
+      snap: function(o){ snaps.push(o); if(snaps.length > 20) snaps.shift(); add("snap", { dev:o.dev }); },
+      data: function(){ trim(); return { log:log, snaps:snaps }; },
+      listen: function(f){ listeners.push(f); return function(){ listeners = listeners.filter(function(x){ return x !== f; }); }; }
+    };
+  })();
+  var params = function(){ return typeof FW_urlParams == "object" ? FW_urlParams : {}; };
+
+  // ---------------------------------------------------------------- Icons
+  var P = {
+    pin:    '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+    pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    sliders:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+    grid:   '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>'+
+            '<rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    check:  '<path d="M20 6 9 17l-5-5"/>',
+    menu:   '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    x:      '<path d="M18 6 6 18M6 6l12 12"/>',
+    chev:   '<path d="m6 9 6 6 6-6"/>',
+    left:   '<path d="m15 18-6-6 6-6"/>',
+    right:  '<path d="m9 18 6-6-6-6"/>',
+    move:   '<path d="m5 9-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
+    mic:    '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>',
+    vol:    '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+    volx:   '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+    eye:    '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+    eyeoff: '<path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/>',
+    'm-flame': '<path d="M12 22c3.9 0 7-2.9 7-7 0-3.6-2.4-5.6-3.6-8.6-.9 1.9-1.9 2.8-3 3 0-3-1.3-5.4-3.4-7.4.2 4.2-4 6.3-4 12 0 4.6 3.1 8 7 8Z"/>',
+    'm-washer': '<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="13" r="5"/><path d="M8 6h.01M11 6h3"/>',
+    'm-sofa': '<path d="M4 11V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3"/><path d="M2 13a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v5H2Z"/><path d="M5 18v2M19 18v2"/>',
+    'm-utensils': '<path d="M4 2v7a3 3 0 0 0 6 0V2M7 2v20M18 22V2c-2.5 1-4 4-4 8h4"/>',
+    'm-monitor': '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    'm-pot': '<path d="M2 10h20M5 10v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8M9 6.5c0-1 1-1.5 1-3M14 6.5c0-1 1-1.5 1-3"/>',
+    'm-bath': '<path d="M2 12h20v3a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><path d="M6 12V5a2 2 0 0 1 4 0M7 20l-1 2M17 20l1 2"/>',
+    'm-leaf': '<path d="M11 20A7 7 0 0 1 4 13C4 7 9 4 20 4c0 11-3 16-9 16Z"/><path d="M4 20c4-6 8-9 12-11"/>',
+    'm-bed': '<path d="M2 20V6M2 16h20v4M22 16v-4a3 3 0 0 0-3-3h-9v7"/><circle cx="6" cy="11.5" r="2"/>',
+    'm-smile': '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
+    'm-door': '<path d="M5 22V3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v19M2 22h20M15 12h.01"/>',
+    'm-sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    'm-bolt': '<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>',
+    'm-cpu': '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
+    'm-battery': '<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
+    'm-radio': '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
+    'm-flow': '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5V12a3 3 0 0 0 3 3h6.5M8.5 6h7"/>',
+    'm-bell': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+    'm-chart': '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
+    'm-flask': '<path d="M9 2h6M10 2v6L4 19a2 2 0 0 0 1.8 3h12.4a2 2 0 0 0 1.8-3L14 8V2M7 15h10"/>',
+    'm-window': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 3v18"/>',
+    'm-palette': '<path d="M12 21a9 9 0 1 1 9-9c0 2.2-1.8 3-3.5 3H15a2 2 0 0 0-1.4 3.4c.6.6.4 2.6-1.6 2.6Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="8.5" r="1"/>',
+    'm-gauge': '<path d="m12 14 4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/>',
+    'm-code': '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+    'm-inbox': '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1Z"/>',
+    'm-chat': '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>',
+    'm-send': '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+    'm-plus': '<path d="M12 5v14M5 12h14"/>',
+    'm-gear': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+    'm-clip': '<path d="M12 5v14M5 12h14"/>',
+    'm-newchat': '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    'm-file': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
+    'm-max': '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    'm-min': '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
+    'm-layers': '<path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/>',
+    'm-save': '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+    'm-file': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
+    'm-book': '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+    'm-activity': '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    'm-bulb': '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z"/>',
+    'm-wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8Z"/>',
+    'm-home': '<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/>',
+    'w-sun':   '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    'w-moon':  '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
+    'w-cloud': '<path d="M17.5 19H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 19Z"/>',
+    'w-pcloud':'<path d="M12 2v2M4.9 4.9l1.4 1.4M20 12h2M17.7 6.3l1.4-1.4M15.9 12.7A4 4 0 0 0 9 8.5"/><path d="M13 22H7a5 5 0 1 1 4.6-7A3.5 3.5 0 1 1 13 22Z"/>',
+    'w-rain':  '<path d="M17.5 15H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 15Z"/><path d="M8 19l-1 3M12 19l-1 3M16 19l-1 3"/>',
+    'w-snow':  '<path d="M17.5 15H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 15Z"/><path d="M8 19h.01M12 19h.01M16 19h.01M10 22h.01M14 22h.01"/>',
+    'w-storm': '<path d="M17.5 15H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 15Z"/><path d="m13 15-3 4h4l-3 4"/>',
+    'w-fog':   '<path d="M17.5 13H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 13Z"/><path d="M4 17h16M6 21h12"/>',
+    reset:  '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+    fsin:   '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    fsout:  '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>',
+    term:   '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>'
+  };
+  function ic(n) {
+    return '<span class="tl-iw" data-ic="'+n+'" aria-hidden="true">'+
+           '<svg class="jssvg tl-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
+           'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+P[n]+'</svg></span>';
+  }
+
+  // FHEM-Icons per CSS-Maske einsetzen (f\u00e4rbbar), Ergebnis im Browser zwischenspeichern
+  function iconCss(map) {
+    var css = "";
+    for(var k in map) {
+      var u = 'url("'+map[k]+'") center / contain no-repeat';
+      css += '.tl-iw[data-ic="'+k+'"]>svg{display:none}'+
+             '.tl-iw[data-ic="'+k+'"]::after{content:"";position:absolute;inset:0;'+
+             'background:currentColor;-webkit-mask:'+u+';mask:'+u+'}\n';
+    }
+    $("#tl-iconcss").remove();
+    $("head").append('<style id="tl-iconcss">'+css+'</style>');
+  }
+  function loadFhemIcons() {
+    if(!cfg.s.fhemIcons) { iconCss({}); return; }
+    var cached = {};
+    try { cached = JSON.parse(localStorage.getItem("tl_icons") || "{}"); } catch(e) {}
+    iconCss(cached);                                   // sofort, ohne Flackern
+    // Ergebnis gilt 7 Tage: sonst fragt jede Seite FHEM erneut nach allen Icons (auch nach den
+    // nicht vorhandenen - die bremsen FHEM bei jedem Raumwechsel). Neu geprueft wird auch nach
+    // "Speichern" in den Einstellungen.
+    var t0 = 0, has = false;
+    try { t0 = +localStorage.getItem("tl_icons_t") || 0; has = localStorage.getItem("tl_icons") !== null; } catch(e) {}
+    if(has && Date.now() - t0 < 7*864e5) return;
+    var found = {}, keys = Object.keys(FHEM_ICONS), open = keys.length;
+    var done = function(){
+      if(--open) return;
+      iconCss(found);
+      ls("tl_icons", JSON.stringify(found));
+      ls("tl_icons_t", String(Date.now()));
+    };
+    keys.forEach(function(k){
+      var names = FHEM_ICONS[k], i = 0;
+      var next = function(){
+        if(i >= names.length) return done();
+        var url = root()+"/icons/"+encodeURIComponent(names[i++]);
+        var img = new Image();
+        img.onload  = function(){ found[k] = url; done(); };
+        img.onerror = next;
+        img.src = url;
+      };
+      next();
+    });
+  }
+  function esc(s) {
+    return String(s == undefined ? "" : s).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; });
+  }
+
+  // ---------------------------------------------------------------- Slider
+  // FHEMs Slider misst seine Breite nur einmal und rechnet Mausbewegungen in Pixel um.
+  // In Kacheln, die ihre Breite aendern (oder per Zoom eingepasst werden), stimmt das nicht
+  // mehr -> wir legen einen echten <input type=range> darueber. Er liest den Wert aus dem
+  // FHEM-Slider (auch bei Longpoll-Updates) und sendet ueber FHEMs eigenen Befehl.
+  function sliderArgs(a) {
+    if(!a || !a.length) return null;
+    var p = null;
+    if(a[0] == "slider" && a.length >= 4)
+      p = { min:+a[1], stp:+a[2], max:+a[3], flt:a[4] == "1", bri:false };
+    else if(a[0] == "colorpicker" && a[1] == "BRI" && a.length >= 5)
+      p = { min:+a[2], stp:+a[3], max:+a[4], flt:false, bri:true };
+    if(!p || isNaN(p.min) || isNaN(p.max) || p.max == p.min) return null;
+    if(!(p.stp > 0)) p.stp = 1;
+    return p;
+  }
+  function enhanceSlider(w, a, cmd) {
+    var p = sliderArgs(a);
+    if(!p || !w || w._tlRng) return;
+    var sh = $(w).find(".slider > .handle")[0];
+    if(!sh) return;
+    var dp = p.flt ? (String(p.stp).split(".")[1] || "").length : 0;
+    var box = $('<span class="tl-rng'+(p.bri ? ' tl-bri' : '')+'">'+
+                '<input type="range" aria-label="Wert"><output></output><span class="tl-bub"></span></span>');
+    var inp = box.children("input")[0], out = box.children("output")[0], bub = box.children(".tl-bub")[0];
+    inp.min = p.min; inp.max = p.max; inp.step = p.stp;
+    w._tlRng = inp;
+    $(w).addClass("tl-hasrng").append(box);
+    var fmt = function(v){ return p.flt ? (+v).toFixed(dp) : String(Math.round(+v)); };
+    var busy = false;
+    var show = function(v){
+      var f = Math.max(0, Math.min(1, (v - p.min)/(p.max - p.min)));
+      box[0].style.setProperty("--f", f.toFixed(4));
+      var t = fmt(v);
+      out.textContent = t; bub.textContent = t;
+      box.toggleClass("tl-long", t.length > 3);          // lange Werte im Knopf kleiner schreiben
+    };
+    var cur = function(){ var v = parseFloat(sh.textContent); return isNaN(v) ? p.min : v; };
+    var sync = function(){ if(busy) return; inp.value = cur(); show(+inp.value); };
+    sync();
+    if(window.MutationObserver)
+      new MutationObserver(sync).observe(sh, { childList:true, characterData:true, subtree:true });
+    var rt;
+    var release = function(){ clearTimeout(rt); rt = setTimeout(function(){ busy = false; sync(); }, 400); };
+    // Wert-Ballon ueber dem Knopf: beim Beruehren/Ziehen (Finger: hoeher, weil der Finger den Knopf
+    // verdeckt; bleibt kurz stehen), mit der Maus zusaetzlich beim Darueberfahren (per CSS)
+    var bt;
+    var act = function(on, touch){
+      clearTimeout(bt);
+      if(on) box.addClass("tl-act").toggleClass("tl-touch", !!touch);
+      else bt = setTimeout(function(){ box.removeClass("tl-act tl-touch"); }, touch ? 700 : 150);
+    };
+    $(inp).on("pointerdown", function(e){ act(true, e.originalEvent.pointerType == "touch"); })
+      .on("pointerup pointercancel", function(e){ act(false, e.originalEvent.pointerType == "touch"); })
+      .on("touchstart", function(){ act(true, true); })
+      .on("touchend touchcancel", function(){ act(false, true); })
+      .on("blur", function(){ act(false); });
+    $(inp).on("pointerdown mousedown touchstart", function(e){ busy = true; e.stopPropagation(); })
+      .on("pointerup touchend blur", release)
+      .on("input", function(){ busy = true; show(+inp.value); })
+      .on("change", function(){
+        var v = fmt(inp.value);
+        busy = false;
+        if(w.setValueFn) try { w.setValueFn(v); } catch(e) {}   // Original + verstecktes Feld
+        busy = true; release();
+        if(cmd) cmd(v);
+      })
+      .on("click", function(e){ e.stopPropagation(); });
+  }
+  // FHEM erzeugt Widgets ueber FW_replaceWidget: dort Argumente + Befehl abgreifen
+  var rwT = null;
+  if(typeof window.FW_replaceWidget == "function" && !window.FW_replaceWidget._tl) {
+    var origRW = window.FW_replaceWidget;
+    window.FW_replaceWidget = function(oldEl, devName, vArr, currVal, reading, set, params, cmd, readyFn) {
+      var a = $.isArray(vArr) ? vArr.slice() : [];
+      var r = origRW.call(this, oldEl, devName, vArr, currVal, reading, set, params, cmd, function(newEl){
+        try { if(sliderArgs(a)) enhanceSlider($(newEl)[0], a, cmd); } catch(e) {}
+        clearTimeout(rwT);                               // nachgeladenes Widget fertig -> neu einpassen
+        rwT = setTimeout(function(){ if($(".tl-groups").length) relayout(true, true); }, 60);
+        if(readyFn) return readyFn.apply(this, arguments);
+      });
+      // nachgeladene Widgets (z.B. popup) veraendern die Kachel -> kurz danach neu einpassen
+      clearTimeout(rwT);
+      rwT = setTimeout(function(){ if(typeof relayout == "function" && $(".tl-groups").length) relayout(true, true); }, 80);
+      return r;
+    };
+    window.FW_replaceWidget._tl = true;
+  }
+
+  // ---------------------------------------------------------------- Config
+  function parseSd() {
+    var s = $("body").attr("data-styleData");
+    if(!s) return {};
+    try { return JSON.parse(s) || {}; } catch(e) {}
+    try { return (new Function("return ("+s+")"))() || {}; } catch(e) { return {}; }
+  }
+  function initCfg() {
+    cfg = sd.tiles = (sd.tiles && typeof sd.tiles == "object") ? sd.tiles : {};
+    cfg.s = $.extend({}, DEF, cfg.s);
+    cfg.t = cfg.t || {};   // pro Ger\u00e4t
+    cfg.o = cfg.o || {};   // Reihenfolge pro Raum|Gruppe
+    cfg.c = cfg.c || {};   // eingeklappte Gruppen
+    cfg.g = cfg.g || {};   // Reihenfolge der Gruppen pro Raum
+    cfg.gn = cfg.gn || {}; // umbenannte Gruppen pro Raum: { grp: "Name" }
+    cfg.cg = cfg.cg || {}; // eigene Gruppen pro Raum: [{k, n}]
+    cfg.dg = cfg.dg || {}; // Geraete in anderer Gruppe pro Raum: { dev: grp }
+    cfg.st = cfg.st || {}; // Gruppen, die unter die vorige gestapelt werden (pro Raum)
+    cfg.su = cfg.su || {}; // Kacheln, die unter die vorige gestapelt werden (pro Raum)
+    cfg.sb = cfg.sb || {}; // Kacheln in einer Spalte neben der vorigen (pro Raum)
+    cfg.th = cfg.th || {}; // ausgeblendete Kacheln pro Raum: { dev: 1/0 }
+    cfg.gt = cfg.gt || {}; // Gruppen ohne Namenszeile pro Raum: { grp: 1 }
+    cfg.gh = cfg.gh || {}; // ausgeblendete Gruppen pro Raum: { grp: 1 } (nur im Bearbeiten sichtbar)
+    cfg.rs = cfg.rs || {}; // feste Reihen pro Raum: { dev: 1 } = Kachel beginnt eine Reihe
+    cfg.ds = cfg.ds || {}; // eigene Groessen je Dashboard: { "@key": { dev: {w,h,g ...} } }
+    cfg.db = $.isArray(cfg.db) ? cfg.db : [];   // Dashboards: [{k, n, d:[dev...], m:Menue, l:Layout}]
+    cfg.s.layout = { vertical:"stack", horizontal:"groups", masonry:"groups", auto:"groups" }[cfg.s.layout] || cfg.s.layout;
+    if(["groups","stack","flat"].indexOf(cfg.s.layout) < 0) cfg.s.layout = "groups";
+    if(!cfg.v || cfg.v < 2) {   // Umstellung auf Reihen-Layout: Handy-Breite wieder automatisch
+      if(cfg.s.mw == "full") cfg.s.mw = "";
+      cfg.v = 2;
+    }
+    if(cfg.v < 3) {   // Raster 24 -> 48 Teile: gespeicherte Rasterbreiten verdoppeln
+      for(var d3 in cfg.t) { if(cfg.t[d3].g) cfg.t[d3].g *= 2; if(cfg.t[d3].cg) cfg.t[d3].cg *= 2; }
+      for(var r3 in cfg.ds) for(var e3 in cfg.ds[r3]) {
+        var o3 = cfg.ds[r3][e3]; if(o3 && o3.g) o3.g *= 2; if(o3 && o3.cg) o3.cg *= 2;
+      }
+      cfg.v = 3;
+    }
+    for(var d in cfg.t)    // alte Stufen-H\u00f6he (1..4) \u2192 Pixel
+      if(cfg.t[d].h && cfg.t[d].h <= 10)
+        cfg.t[d].h = cfg.t[d].h*cfg.s.rowh + (cfg.t[d].h-1)*cfg.s.gap;
+  }
+  // Zwei Profile je FHEMWEB: Desktop und Handy (Fensterbreite <= MOBILE_MAX beim Laden).
+  // Getrennt: alles zur Anordnung (Groessen, Reihenfolge, Gruppen-Zuordnung, Ausblenden, Stapel,
+  // Reihen). Gemeinsam: Design/Farben/Einstellungen, Dashboards, Gruppennamen und das Aussehen
+  // einzelner Kacheln (Titel, Icon, Farbe, Hervorhebung ...). Das Handy-Profil startet als Kopie.
+  var SPLIT = ["t","o","c","g","dg","st","su","sb","th","gt","gh","rs","ds"];
+  var COSM  = ["title","icon","color","tbl","cmds","big","hl","act"];   // "fit" je Profil (Handy skaliert, Desktop fest)
+  var prof = "d", profOther = null;
+  function applyProfile() {
+    prof = isMobile() ? "m" : "d";
+    profOther = null;
+    if(prof != "m") return;
+    if(!cfg.m || typeof cfg.m != "object") {
+      var cp = {}; SPLIT.forEach(function(k){ cp[k] = JSON.parse(JSON.stringify(cfg[k] || {})); });
+      cfg.m = cp;
+    }
+    profOther = {};
+    SPLIT.forEach(function(k){ profOther[k] = cfg[k]; cfg[k] = cfg.m[k] || {}; });
+    delete cfg.m;
+  }
+  function syncCosm(src, dst) {
+    if(!src || !dst) return;
+    for(var d in src) {
+      var a = src[d] || {}, b = dst[d] || {}, ch = false;
+      COSM.forEach(function(k){
+        if(k in a) { if(JSON.stringify(b[k]) !== JSON.stringify(a[k])) { b[k] = a[k]; ch = true; } }
+        else if(k in b) { delete b[k]; ch = true; }
+      });
+      if(ch) { if($.isEmptyObject(b)) delete dst[d]; else dst[d] = b; }
+    }
+  }
+  // Dashboards: eigene Groessen je Dashboard. Auf einem Dashboard zeigt cfg.t eine Ansicht:
+  // Aussehen (Titel, Icon ...) wie ueberall, Groessen aus cfg.ds[dashboard] (beim ersten Mal die
+  // Groessen aus dem Raum). Beim Speichern wird die Ansicht wieder aufgeteilt.
+  var SIZEK = ["w","wa","h","g","cg","mw"], dashBase = null;
+  function pickSize(c) { var o = {}; SIZEK.forEach(function(k){ if(c && k in c) o[k] = c[k]; }); return o; }
+  function applyDashSizes() {
+    if(!dash) return;
+    dashBase = cfg.t;
+    var ds = cfg.ds[room] || {}, v = {};
+    for(var d in dashBase) v[d] = $.extend({}, dashBase[d]);
+    for(var e in ds) {
+      var c = v[e] = v[e] || {};
+      SIZEK.forEach(function(k){ delete c[k]; });
+      $.extend(c, ds[e]);
+    }
+    cfg.t = v;
+  }
+  function foldDash() {
+    if(!dashBase) return;
+    var ds = cfg.ds[room] = cfg.ds[room] || {}, v = cfg.t, d;
+    for(d in v) {
+      var a = v[d] || {}, b = $.extend({}, dashBase[d]), sa = pickSize(a);
+      if(ds[d] || JSON.stringify(sa) !== JSON.stringify(pickSize(b))) ds[d] = sa;
+      for(var k in b) if(SIZEK.indexOf(k) < 0 && !(k in a)) delete b[k];
+      for(var k2 in a) if(SIZEK.indexOf(k2) < 0) b[k2] = a[k2];
+      if($.isEmptyObject(b)) delete dashBase[d]; else dashBase[d] = b;
+    }
+    for(d in dashBase) if(!(d in v)) {                  // Kachel zurueckgesetzt
+      var r = pickSize(dashBase[d]);
+      if($.isEmptyObject(r)) delete dashBase[d]; else dashBase[d] = r;
+      delete ds[d];
+    }
+    if($.isEmptyObject(ds)) delete cfg.ds[room];
+  }
+  // was gespeichert wird: Desktop-Teile oben, Handy-Teile unter "m" (immer als Kopie)
+  function persistObj() {
+    var vt = cfg.t;
+    if(dashBase) { foldDash(); cfg.t = dashBase; }
+    try {
+      if(prof != "m") { if(cfg.m) syncCosm(cfg.t, cfg.m.t); return JSON.parse(JSON.stringify(cfg)); }
+      syncCosm(cfg.t, profOther.t);
+      var o = $.extend({}, cfg), m = {};
+      SPLIT.forEach(function(k){ m[k] = cfg[k]; o[k] = profOther[k]; });
+      o.m = m;
+      return JSON.parse(JSON.stringify(o));
+    } finally { cfg.t = vt; }
+  }
+
+  // Speicherort: eigene Datei <modpath>/.tiles/<FHEMWEB-Name>.json (versteckter Ordner im
+  // FHEM-Verzeichnis). Wird sofort geschrieben, aendert die Konfiguration nicht -> kein rotes "?".
+  // Altbestand: Reading .tilesData (Zwischenversion) bzw. Attribut styleData, bis zum ersten Speichern.
+  var store = "attr";
+  function tlFile() {
+    return 'AttrVal("global","modpath",".")."/.tiles/'+webName.replace(/[^\w.-]/g, "_")+'.json"';
+  }
+  // FHEM-Befehl als POST-Body (kein Laengenlimit der URL), Rueckgabe = Text
+  function fhemPost(cmd, cb, sync) {
+    var d = { cmd: cmd, XHR: 1 }, cs = $("body").attr("fwcsrf");
+    if(cs) d.fwcsrf = cs;
+    $.ajax({ url: root(), method: "POST", data: d, dataType: "text", async: !sync,
+             success: function(r){ if(cb) cb(r); }, error: function(){ if(cb) cb(null); } });
+  }
+  function hexOf(str) {
+    var u = unescape(encodeURIComponent(str)), h = "";        // UTF-8 Bytes
+    for(var i = 0; i < u.length; i++) h += ("0"+u.charCodeAt(i).toString(16)).slice(-2);
+    return h;
+  }
+  // Laden: sofort aus dem Zwischenspeicher dieses Browsers (kein Warten auf FHEM beim Raumwechsel),
+  // die Datei wird danach im Hintergrund gelesen. Ist sie anders (z.B. an einem anderen Geraet
+  // geaendert), wird der neue Stand uebernommen. Nur beim allerersten Mal wird synchron gelesen.
+  var CK = function(){ return "tl_store_"+webName; };
+  function cacheGet() { try { return localStorage.getItem(CK()); } catch(e) { return null; } }
+  function cacheSet(v) { try { if(v == null) localStorage.removeItem(CK()); else localStorage.setItem(CK(), v); } catch(e) {} }
+  var READCMD = function(){
+    // Inhalt als Hex zurueck: kommt unabhaengig von FHEMs Zeichensatz-Einstellung unversehrt an
+    return '{ my $f = '+tlFile()+';; my ($e, @l) = FileRead($f);; '+
+           '$e ? "R".ReadingsVal("'+webName+'",".tilesData","") : "H".unpack("H*", join("", @l)) }';
+  };
+  function unhex(h) {
+    var b = "";
+    for(var i = 0; i + 1 < h.length; i += 2) b += String.fromCharCode(parseInt(h.substr(i, 2), 16));
+    try { return decodeURIComponent(escape(b)); } catch(e) { return b; }
+  }
+  // doppelt kodierte Umlaute (z.B. "K\u00c3\u00bcche") aus frueheren Versionen reparieren
+  function fixEnc(o) {
+    // mehrfach hintereinander kodiert (jedes Speichern eine Stufe mehr): so oft zurueck, wie es geht
+    var fx = function(t){
+      for(var n = 0; n < 12 && typeof t == "string" && /[\u00c2\u00c3][\u0080-\u00bf]/.test(t); n++) {
+        try { var u = decodeURIComponent(escape(t)); if(u === t) break; t = u; } catch(e) { break; }
+      }
+      return t;
+    };
+    if($.isArray(o)) return o.map(fixEnc);
+    if(o && typeof o == "object") { var n = {}; for(var k in o) n[fx(k)] = fixEnc(o[k]); return n; }
+    return fx(o);
+  }
+  // Antwort -> [modus, json-text|null]
+  function parseRead(data) {
+    if(data === null) return ["attr", null];
+    data = $.trim(data);
+    var k = data.charAt(0), v = data.substr(1);
+    if(k == "H") { k = "F"; v = unhex(v); }
+    if(k != "F" && k != "R") return ["attr", null];           // Perl gesperrt o.ae. -> wie bisher
+    if(!v) return ["file", ""];                               // noch nichts gespeichert
+    try {
+      var o = JSON.parse(v), fixed = JSON.stringify(fixEnc(o));
+      if(fixed !== JSON.stringify(o)) repaired = true;          // Datei danach bereinigt neu schreiben
+      return ["file", fixed];
+    } catch(e) { return ["attr", null]; }
+  }
+  var repaired = false;
+  function loadStore(done) {
+    var fin = false, go = function(v, mode){ if(fin) return; fin = true; store = mode; done(v); };
+    if(!webName) return go(null, "attr");
+    var c = cacheGet();
+    if(c) {
+      var cv = null;
+      try { var co = JSON.parse(c); cv = fixEnc(co); var cs = JSON.stringify(cv); if(cs !== JSON.stringify(co)) repaired = true; c = cs; } catch(e) {}
+      if(cv) {
+        go(cv, "file");
+        setTimeout(function(){
+          fhemPost(READCMD(), function(data){
+            var r = parseRead(data);
+            if(r[0] != "file") return;
+            if(r[1] === "") { cacheSet(null); return; }      // Datei weg: naechstes Mal neu
+            if(repaired) { lastSaved = null; save(); }
+            if(r[1] === c) return;                            // unveraendert
+            cacheSet(r[1]);
+            // anderswo geaendert: neuen Stand uebernehmen (nicht mitten im Bearbeiten)
+            // hoechstens einmal pro Minute automatisch neu laden (nie in einer Schleife)
+            var rl = 0; try { rl = +sessionStorage.getItem("tl_rl") || 0; } catch(e) {}
+            if(Date.now() - rl < 60000) return;
+            try { sessionStorage.setItem("tl_rl", Date.now()); } catch(e) {}
+            if(!$("body").hasClass("tl-editing") && savedRaw() === lastSaved) location.reload();
+          });
+        }, 300);
+        return;
+      }
+    }
+    // erstes Mal auf diesem Geraet: synchron lesen (Aufbau muss vor den nachgeladenen Widgets laufen)
+    fhemPost(READCMD(), function(data){
+      var r = parseRead(data);
+      if(r[0] == "file" && r[1]) { cacheSet(r[1]); go(JSON.parse(r[1]), "file"); }
+      else go(null, r[0]);
+    }, true);
+    go(null, "attr");                                        // keine Antwort -> wie bisher
+  }
+  var lastSaved = null;
+  function savedRaw() {
+    var p = persistObj();
+    return JSON.stringify(store == "file" ? p : $.extend({}, sd, { tiles: p }));
+  }
+  function save(now) {
+    lyDirty++;                                          // Einstellungen geaendert -> naechstes Layout nicht ueberspringen
+    clearTimeout(saveTimer);
+    var doSave = function(){
+      if(!webName || typeof FW_cmd != "function") return;
+      var raw = savedRaw();
+      if(raw === lastSaved) return;                     // nichts geaendert
+      lastSaved = raw;
+      if(store == "file") {
+        cacheSet(raw);
+        // als Hex uebertragen: keine Probleme mit ; { } " im JSON
+        fhemPost('{ my $f = '+tlFile()+';; (my $d = $f) =~ s,/[^/]+$,,;; mkdir($d) if(!-d $d);; '+
+                 'FileWrite($f, pack("H*","'+hexOf(raw)+'")) }',
+          function(r){
+            r = $.trim(r || "");
+            if(r) { console.log("tiles: Speichern fehlgeschlagen: "+r); lastSaved = null; }
+          });
+      } else
+        FW_cmd(root()+"?cmd=attr "+webName+" styleData "+encodeURIComponent(raw.replace(/;/g, ";;"))+"&XHR=1");
+    };
+    if(now) doSave(); else saveTimer = setTimeout(doSave, 500);
+  }
+
+  // ---------------------------------------------------------------- Dashboards
+  // Ein Dashboard = eigene Seite mit Kacheln aus beliebigen Raeumen. FHEM zeigt sie als
+  // temporaeren Raum "?room=#devspec=A,B,C"; Name, Reihenfolge, Gruppen etc. liegen im Skin.
+  var dash = null;                               // aktuelles Dashboard (falls die Seite eins ist)
+  function dbByKey(k) { return cfg.db.filter(function(d){ return d.k == k; })[0]; }
+  function dbUrl(d) {
+    var spec = d.d.length ? d.d.join(",") : "tl_empty_dashboard";
+    return root()+"?room="+encodeURIComponent("#devspec="+spec)+"#tl-db="+encodeURIComponent(d.k);
+  }
+  // Dashboard = eine einzige Gruppe (wie eine Raumgruppe, nur ohne Ueberschrift).
+  // Die Kacheln aller Raumgruppen wandern in eine Tabelle, damit Ziehen/Groesse/Snap identisch laufen.
+  function curLayout() { return dash ? "groups" : cfg.s.layout; }
+  function mergeDashGroups() {
+    var grps = $(".tl-groups .tl-grp");
+    if(!grps.length) return;
+    var first = grps.first(), tb = first.find("table.tl-grid > tbody").first();
+    grps.slice(1).each(function(){
+      $(this).find("tr.tl-tile").each(function(){ tb.append(this); });
+      $(this).remove();
+    });
+    first.addClass("tl-gnohdr");                       // keine Gruppenueberschrift auf dem Dashboard
+  }
+  // scrollHeight einer Kachel, unabhaengig vom Modus: im Bearbeitungsmodus ist die Kachel overflow:visible,
+  // dann zaehlt der untere Innenabstand (padding) nicht mit - die Kachel waere dort ~14 px niedriger als
+  // in der normalen Ansicht (overflow:hidden). Gemessen wird deshalb immer mit overflow:hidden.
+  function scrollH(el) {
+    if(!document.body.classList.contains("tl-editing")) return el.scrollHeight;   // normale Ansicht: schon overflow:hidden, kein Umschalten (spart Layout)
+    var o = el.style.overflow;
+    if(o !== "hidden") el.style.overflow = "hidden";
+    var v = el.scrollHeight;
+    el.style.overflow = o;
+    return v;
+  }
+  // Kleinste Hoehe einer Kachel = ihr Inhalt (bei "mit Kachel skalieren" frei bis MINH)
+  function minContentH(el) {
+    if($(el).hasClass("tl-scale")) return MINH;
+    var ph = el.style.height, pm = el.style.minHeight, pa = el.style.alignSelf;
+    el.style.minHeight = "0px"; el.style.height = "1px"; el.style.alignSelf = "flex-start";
+    var v = scrollH(el);
+    el.style.height = ph; el.style.minHeight = pm; el.style.alignSelf = pa;
+    return Math.max(MINH, v);
+  }
+  function detectDash(r) {
+    if(!r || r.indexOf("#devspec=") != 0) return null;
+    var m = location.hash.match(/tl-db=([^&]+)/), d = m && dbByKey(decodeURIComponent(m[1]));
+    if(d) return d;
+    var devs = r.substr(9).split(","), best = null, bs = 0;  // ohne Hash: beste Uebereinstimmung
+    cfg.db.forEach(function(x){
+      var n = devs.filter(function(v){ return x.d.indexOf(v) >= 0; }).length;
+      if(n && n == devs.length && n > bs) { best = x; bs = n; }
+    });
+    return best;
+  }
+  // Icons im Seitenmenue: eigene FHEM-Icons (Attribut roomIcons) bleiben, sonst passendes Symbol
+  // nach dem Raumnamen. FHEMs alte Standard-Bildchen (images/default/ico*.png) werden ersetzt.
+  var MICONS = [
+    [/^(save|speicher)/, "save"], [/logfile|^log$/, "file"], [/commandref|remote doc|doku/, "book"],
+    [/edit files/, "pencil"], [/select style/, "palette"], [/event ?monitor/, "activity"],
+    [/everything|^all$/, "layers"],
+    [/heiz|heating|therm|kessel/, "flame"], [/wasch|laundry/, "washer"], [/wohn|living/, "sofa"],
+    [/^ess|dining|speise/, "utensils"], [/arbeit|b(\u00fc|ue)ro|office/, "monitor"],
+    [/k(\u00fc|ue)che|kitchen/, "pot"], [/^bad|bath|wc|dusche/, "bath"],
+    [/balkon|terrass|garten|garden|au(\u00df|ss)en|outdoor/, "leaf"], [/schlaf|bed/, "bed"],
+    [/kind|child|baby/, "smile"], [/flur|diele|treppe|hall|eingang/, "door"],
+    [/^pv|solar|photovolt/, "sun"], [/energ|strom|power|z(\u00e4|ae)hler/, "bolt"],
+    [/batter/, "battery"], [/klingel|bell/, "bell"], [/colou?r|farb/, "palette"],
+    [/plot|chart|grafik|diagramm/, "chart"], [/velux|fenster|window|rollo|jalousie|shutter/, "window"],
+    [/gauge/, "gauge"], [/^js$|script|code/, "code"], [/test/, "flask"],
+    [/doif|logik|logic|automat|notify/, "flow"],
+    [/cul|homematic|hmip|mqtt|zigbee|funk|radio|z-?wave|knx|sonoff/, "radio"],
+    [/system|server|^it$|netz|network/, "cpu"], [/unsorted|sonstig/, "inbox"],
+    [/licht|light|lampe/, "bulb"], [/hobby|werk|keller/, "wrench"]
+  ];
+  function menuIcon(name) {
+    var n = name.toLowerCase().replace(/^\d+[.\s_-]*/, "").replace(/_/g, " ").trim();
+    for(var i = 0; i < MICONS.length; i++) if(MICONS[i][0].test(n)) return "m-"+MICONS[i][1].replace(/^m-/, "");
+    return "m-home";
+  }
+  function menuIcons() {
+    $("body").toggleClass("tl-nomicons", cfg.s.micons === false);
+    $("#menu table.room td > div").each(function(){
+      var a = $(this).children("a").not("#saveCheck").first();
+      if(!a.length || a.data("tlMi")) return;
+      a.data("tlMi", 1);
+      var own = a.children("img.icon, svg.icon").filter(function(){
+        return !/\/images\/default\/ico/.test(this.getAttribute("src") || "");   // FHEM-Standardbildchen
+      });
+      if(own.length) { a.addClass("tl-mi-own"); return; }
+      a.children("img.icon").remove();
+      a.contents().filter(function(){ return this.nodeType == 3 && !$.trim(this.nodeValue.replace(/\u00a0/g, "")); }).remove();
+      var key = menuIcon($.trim(a.text()));
+      if(key == "m-pencil") key = "pencil";
+      a.prepend('<span class="tl-mi">'+ic(key)+'</span>');
+    });
+  }
+  function dashMenu() {
+    $(".tl-dbmenu").remove();
+    var list = cfg.db.filter(function(d){ return d.m !== false; });
+    if(!list.length) return;
+    var box = $('<div class="tl-dbmenu"></div>');
+    box.append('<div class="tl-dbh">Dashboards</div>');
+    list.forEach(function(d){
+      $('<a class="tl-dblink"></a>').attr("href", dbUrl(d)).text(d.n)
+        .toggleClass("sel", !!(dash && dash.k == d.k)).appendTo(box);
+    });
+    var m = $("#menu");
+    m.length ? box.prependTo(m) : box.appendTo("#menuScrollArea");
+    if(dash) $("#menu table.room tr.sel").removeClass("sel");
+  }
+  function saveDash(d) {                         // aktuelle Seite = dieses Dashboard -> URL nachziehen
+    dashMenu(); save();
+    if(dash && d && dash.k == d.k && window.history && history.replaceState)
+      history.replaceState(null, "", dbUrl(d));
+  }
+  function newDashDlg(then) {
+    var d = openDlg(
+      '<form method="dialog" class="tl-form tl-small">'+
+        '<header><div><h3>Neues Dashboard</h3><div class="tl-sub">eigene Seite mit Kacheln aus beliebigen R\u00e4umen</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        '<label>Name<input name="n" required placeholder="z.B. Wandpanel"></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="m" checked> im Men\u00fc anzeigen</label>'+
+        '<footer><span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">Anlegen</button></footer>'+
+      '</form>',
+      function(rv){
+        var n = $.trim(f.n.value);
+        if(rv != "ok" || !n) { if(then) then(null); return; }
+        var db = { k:"d"+Date.now().toString(36), n:n, d:[], l:"flat" };   // Wandpanel: ohne Gruppen
+        if(!f.m.checked) db.m = false;
+        cfg.db.push(db);
+        dashMenu(); save();
+        if(then) then(db);
+      });
+    var f = d.querySelector("form");
+    setTimeout(function(){ f.n.focus(); }, 30);
+  }
+  // Kachel-Editor: in welchen Dashboards ist das Geraet?
+  function dashFields(dev) {
+    var rows = cfg.db.map(function(d){
+      return '<label class="tl-chk"><input type="checkbox" name="db" value="'+esc(d.k)+'"'+
+             (d.d.indexOf(dev) >= 0 ? " checked" : "")+'> '+esc(d.n)+'</label>';
+    }).join("");
+    return '<div class="tl-field tl-dbf"><span class="tl-lh">Dashboards<small>Kachel zus\u00e4tzlich dort anzeigen</small></span>'+
+           '<div class="tl-dbl">'+rows+'</div>'+
+           '<button type="button" class="tl-btn" data-newdb>+ neues Dashboard</button></div>';
+  }
+  function bindDashFields(f, dev, tr) {
+    var toggle = function(k, on){
+      var d = dbByKey(k);
+      if(!d) return;
+      var i = d.d.indexOf(dev);
+      if(on && i < 0) d.d.push(dev);
+      if(!on && i >= 0) d.d.splice(i, 1);
+      if(!on && dash && dash.k == k) {           // auf diesem Dashboard: Kachel entfernen
+        var p = tr.closest("tbody");
+        tr.remove(); saveOrder(p, true); updCounts(); relayout();
+      }
+      saveDash(d);
+    };
+    $(f).on("change", "input[name=db]", function(e){ e.stopPropagation(); toggle(this.value, this.checked); });
+    $(f).on("click", "[data-newdb]", function(){
+      newDashDlg(function(d){
+        if(!d) return;
+        $(f).find(".tl-dbl").append('<label class="tl-chk"><input type="checkbox" name="db" value="'+
+          esc(d.k)+'" checked> '+esc(d.n)+'</label>');
+        toggle(d.k, true);
+      });
+    });
+  }
+  // Einstellungen: Dashboards verwalten
+  function dashSettings() {
+    return '<div class="tl-sec">Dashboards</div>'+
+      '<div class="tl-dbset">'+cfg.db.map(function(d){
+        return '<div class="tl-dbrow" data-k="'+esc(d.k)+'">'+
+          '<input class="tl-ls" name="dbn" value="'+esc(d.n)+'" aria-label="Name">'+
+          '<select class="tl-ls" name="dbl" aria-label="Gruppen">'+
+            '<option value="">Gruppen wie Standard</option>'+
+            '<option value="flat"'+(d.l == "flat" ? " selected" : "")+'>ohne Gruppen</option>'+
+            '<option value="groups"'+(d.l == "groups" ? " selected" : "")+'>mit Gruppen</option></select>'+
+          '<label class="tl-chk"><input type="checkbox" class="tl-ls" name="dbm"'+(d.m !== false ? " checked" : "")+'> Men\u00fc</label>'+
+          '<label class="tl-chk" title="Kopfzeile und Men\u00fc ausblenden, nur ein kleiner Knopf"><input type="checkbox" class="tl-ls" name="dbfs"'+(d.fs !== false ? " checked" : "")+'> Vollbild</label>'+
+          '<a class="tl-btn" href="'+esc(dbUrl(d))+'">\u00d6ffnen</a>'+
+          '<button type="button" class="tl-btn tl-danger" data-deldb title="Dashboard l\u00f6schen">'+ic("x")+'</button>'+
+          '<div class="tl-sub">'+d.d.length+' Kachel'+(d.d.length == 1 ? "" : "n")+'</div></div>';
+      }).join("")+'</div>'+
+      '<button type="button" class="tl-btn" data-newdb>+ neues Dashboard</button>'+
+      '<div class="tl-sub">Kacheln f\u00fcgst du im Bearbeiten-Modus \u00fcber die Kachel hinzu (Abschnitt \u201eDashboards\u201c).</div>';
+  }
+  function bindDashSettings(f, d) {
+    var row = function(el){ return dbByKey($(el).closest(".tl-dbrow").attr("data-k")); };
+    $(f).on("change", "input[name=dbn]", function(e){
+      e.stopPropagation(); var x = row(this), n = $.trim(this.value);
+      if(x && n) { x.n = n; saveDash(x); if(dash && dash.k == x.k) $(".tl-dbtitle").text(n); }
+    });
+    $(f).on("change", "select[name=dbl]", function(e){
+      e.stopPropagation(); var x = row(this);
+      if(!x) return;
+      if(this.value) x.l = this.value; else delete x.l;
+      saveDash(x);
+      if(dash && dash.k == x.k) applyTheme();
+    });
+    $(f).on("change", "input[name=dbfs]", function(e){
+      e.stopPropagation(); var x = row(this);
+      if(!x) return;
+      if(this.checked) delete x.fs; else x.fs = false;
+      saveDash(x);
+      if(dash && dash.k == x.k) { $("body").toggleClass("tl-kiosk", x.fs !== false); updateMenu(); relayout(true); }
+    });
+    $(f).on("change", "input[name=dbm]", function(e){
+      e.stopPropagation(); var x = row(this);
+      if(!x) return;
+      if(this.checked) delete x.m; else x.m = false;
+      saveDash(x);
+    });
+    var armed = null;
+    $(f).on("click", "[data-deldb]", function(){
+      var x = row(this);
+      if(!x) return;
+      if(armed !== x.k) { armed = x.k; $(this).text("Wirklich?"); return; }
+      cfg.db = cfg.db.filter(function(y){ return y !== x; });
+      ["o","gn","cg","dg","g","c"].forEach(function(k){
+        for(var key in cfg[k]) if(key == "@"+x.k || key.indexOf("@"+x.k+"|") == 0) delete cfg[k][key];
+      });
+      $(this).closest(".tl-dbrow").remove();
+      dashMenu(); save();
+      if(dash && dash.k == x.k) setTimeout(function(){ location.href = root(); }, 400);
+    });
+    $(f).on("click", "[data-newdb]", function(){
+      newDashDlg(function(x){
+        if(!x) return;
+        d.close("ok");
+        setTimeout(editSettings, 50);
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- Theme
+  function applyTheme() {
+    var s = cfg.s, t = s.theme, r = document.documentElement;
+    if(t == "auto")     t = mqDark && mqDark.matches ? "dark" : "light";
+    if(t == "daynight") t = $("body").attr("data-isDay") == "1" ? "light" : "dark";
+    r.setAttribute("data-tl-theme", t);
+    // Grundfarben aus Farbton + Helligkeit (je Design), Schrift bleibt gut lesbar
+    var hsl = function(h, sa, l){ return "hsl("+h+" "+sa+"% "+Math.max(0, Math.min(100, l)).toFixed(1)+"%)"; };
+    var pal;
+    if(t == "dark") {
+      var dl = 2 + (+s.dl)*0.16, dh = +s.dh;               // 0..175 -> 2..30 %
+      pal = { bg:hsl(dh, 20, dl), surface:hsl(dh, 18, dl+5), surface2:hsl(dh, 18, dl+10),
+              // helles Dunkel-Design: Nebenschrift und Rahmen mit aufhellen, damit sie lesbar bleiben
+              muted: dl > 16 ? hsl(dh, 12, Math.min(82, 66 + (dl-16)*1.1)) : "",
+              border: dl > 16 ? "rgba(255,255,255,"+Math.min(.16, .08 + (dl-16)*.006).toFixed(3)+")" : "" };
+    } else {
+      var ll = 86 + (+s.ll)*0.135, lh = +s.lh;             // 0..100 -> 86..99.5 %
+      pal = { bg:hsl(lh, 22, ll), surface:hsl(lh, 30, Math.min(100, ll+4.5)), surface2:hsl(lh, 20, ll-2.5) };
+    }
+    r.style.setProperty("--tl-bg",       pal.bg);
+    r.style.setProperty("--tl-surface",  pal.surface);
+    r.style.setProperty("--tl-surface2", pal.surface2);
+    // Kachel-Schatten: Farbe (Farbton oder neutral) und Staerke; -1 = Standard aus dem CSS
+    var shh = s.shh == null ? -1 : +s.shh, shp = s.shp == null ? -1 : +s.shp;
+    if(shp >= 0 || shh >= 0) {
+      if(shp < 0) shp = 25;
+      var k = shp/100, y = (1 + k*8).toFixed(1), bl = (4 + k*34).toFixed(0);
+      var col = function(a){
+        a = Math.min(.9, a).toFixed(3);
+        if(shh >= 0) return "hsl("+shh+" 85% "+(t == "dark" ? 55 : 50)+"% / "+a+")";
+        return t == "dark" ? "rgb(0 0 0 / "+a+")" : "rgb(16 24 40 / "+a+")";
+      };
+      var am = (t == "dark" ? .9 : .45)*k + (shh >= 0 ? .1*k : 0);
+      r.style.setProperty("--tl-shadow", "0 1px 2px "+col(am*.5)+", 0 "+y+"px "+bl+"px "+col(am));
+      r.style.setProperty("--tl-shadow-hi", "0 "+(y*2).toFixed(1)+"px "+(bl*1.5).toFixed(0)+"px "+col(am*1.6+.05));
+    } else { r.style.removeProperty("--tl-shadow"); r.style.removeProperty("--tl-shadow-hi"); }
+    var hlh = s.hlh == null ? -1 : +s.hlh;               // Hervorhebung eingeschalteter Kacheln
+    if(hlh >= 0) r.style.setProperty("--tl-hl", hsl(hlh, 85, t == "dark" ? 60 : 52));
+    else         r.style.removeProperty("--tl-hl");
+    r.style.setProperty("--tl-hlp", (s.hlp == null ? 10 : +s.hlp)+"%");
+    // Schriftfarbe je Design (leer = automatisch); Nebenschrift = gleiche Farbe wie die Schrift
+    var tx = t == "dark" ? s.txd : s.txl;
+    if(tx && /^#[0-9a-f]{6}$/i.test(tx)) {
+      r.style.setProperty("--tl-fg", tx);
+      pal.muted = tx;
+    } else r.style.removeProperty("--tl-fg");
+    if(pal.muted)  r.style.setProperty("--tl-muted", pal.muted);   else r.style.removeProperty("--tl-muted");
+    if(pal.border) r.style.setProperty("--tl-border", pal.border); else r.style.removeProperty("--tl-border");
+    if(window.echarts && echarts.getInstanceByDom)
+      setTimeout(function(){ $(".tl-groups [_echarts_instance_]").each(function(){
+        var i = echarts.getInstanceByDom(this); if(i && cfg.s.charts !== false) chartStyle(i); }); }, 0);
+    r.style.setProperty("--tl-accent", s.accent);
+    r.style.setProperty("--tl-rowh",   s.rowh+"px");
+    r.style.setProperty("--tl-gap",    s.gap+"px");
+    r.style.setProperty("--tl-radius", s.radius+"px");
+    $("body").toggleClass("tl-flat", curLayout() == "flat");
+    $("body").toggleClass("tl-glock", cfg.s.glock !== false);
+    try {                                              // fuer den naechsten Seitenaufbau merken
+      var vs = {};
+      ["--tl-bg","--tl-surface","--tl-surface2","--tl-fg","--tl-muted","--tl-border","--tl-shadow","--tl-shadow-hi",
+       "--tl-hl","--tl-hlp","--tl-accent","--tl-rowh","--tl-gap","--tl-radius"].forEach(function(k){
+        var v = r.style.getPropertyValue(k); if(v) vs[k] = v;
+      });
+      localStorage.setItem("tl_themecache", JSON.stringify({ t:t, v:vs }));
+    } catch(e) {}
+    var bg = getComputedStyle(r).getPropertyValue("--tl-bg").trim();
+    $("head meta[name=theme-color]").remove();
+    $("head").append('<meta name="theme-color" content="'+bg+'">');
+    $("tr.tl-tile").each(function(){ applyTile($(this)); });
+    relayout();
+  }
+
+  // ---------------------------------------------------------------- SVG-Plots
+  // Plots, die FHEM ausserhalb einer Gruppe in den Raum setzt (z.B. Raum nur mit Plots), bekommen
+  // eigene Karten. Alle Plots werden skalierbar gemacht (viewBox), damit sie in Karte/Kachel passen.
+  // Plots, die FHEM ohne Gruppe in den Raum setzt (z.B. Raum nur mit Plots), werden zu echten
+  // Kacheln: eine Gruppe "Plots" im FHEM-Format, die der normale Aufbau dann wie alle anderen
+  // behandelt (bearbeiten, Groesse, Reihenfolge, ausblenden ...). Die Zoom-/Blaetter-Knoepfe
+  // kommen in jede Plot-Kachel.
+  function plotRows() {
+    var c = $("#content"), plots = c.children("div.SVGplot");
+    if(!plots.length) return;
+    var zoom = c.children("div.SVGlabel[data-name=svgZoomControl]");
+    var tb = $('<table class="block wide" id="TYPE_Plots"><tbody></tbody></table>').insertBefore(plots.first()).children("tbody");
+    plots.each(function(i){
+      var lbl = $(this).nextAll("div.SVGlabel").not("[data-name=svgZoomControl]").first();
+      var a = lbl.find("a[href*='detail=']").first();
+      var name = lbl.attr("data-name") || (a.length ? a.text() : "Plot "+(i+1));
+      var tr = $('<tr class="tl-plotsrc '+(i % 2 ? "even" : "odd")+'"><td><div class="col1"></div></td><td class="tl-plotcell" colspan="3"></td></tr>').appendTo(tb);
+      tr.find(".col1").append(a.length ? a : $('<a></a>').attr("href", root()+"?detail="+encodeURIComponent(name)).text(name));
+      var cell = tr.children(".tl-plotcell");
+      if(zoom.length) cell.append(zoom.clone().removeAttr("data-name").addClass("tl-plotzoom"));
+      cell.append(this);
+      lbl.remove();
+    });
+    zoom.remove();
+    c.children("br").remove();
+  }
+  function plotCards() {
+    fitPlots();
+    // FHEM laedt die Plots nach (und ersetzt sie beim Aktualisieren): jedes neue SVG anpassen
+    if(window.MutationObserver && $("#content").length && !plotMO) {
+      plotMO = new MutationObserver(function(recs){
+        for(var i = 0; i < recs.length; i++) for(var j = 0; j < recs[i].addedNodes.length; j++) {
+          var n = recs[i].addedNodes[j];
+          if(n.nodeType == 1 && (n.matches("svg[id^='SVGPLOT']") || n.querySelector && n.querySelector("svg[id^='SVGPLOT']"))) { fitPlots(); return; }
+        }
+      });
+      plotMO.observe($("#content")[0], { childList: true, subtree: true });
+    }
+  }
+  var plotMO = null;
+  function fitPlots() {
+    $("svg[id^='SVGPLOT']").each(function(){
+      if(this.getAttribute("viewBox")) return;
+      var w = parseFloat(this.style.width) || parseFloat(this.getAttribute("width"));
+      var h = parseFloat(this.style.height) || parseFloat(this.getAttribute("height"));
+      if(!w || !h) return;
+      this.setAttribute("viewBox", "0 0 "+w+" "+h);
+      this.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      $(this).addClass("tl-svgfit").css("max-width", Math.round(w*1.6)+"px");
+    });
+  }
+
+  // ---------------------------------------------------------------- Einstellungsseite (wie f18)
+  // FHEMWEB-Menue "Select style" (?cmd=style select): dort stehen die Skin-Einstellungen
+  // direkt auf der Seite unter der Stil-Liste, nicht als Panel.
+  var setBox = null;
+  function styleLink() {
+    return $("#menu a").filter(function(){
+      var h = (this.getAttribute("href") || "").replace(/%20|\+/g, " ");
+      return /cmd=style select/.test(h);
+    });
+  }
+  function settingsPage() {
+    if(params().cmd != "style select") return;
+    setBox = $('<div class="tl-setpage"></div>').prependTo("#content");
+    // FHEMs Stil-Liste: eingeklappte Karte unter unseren Einstellungen
+    var rest = setBox.nextAll().not("script,style,link");
+    if(rest.length) {
+      var dt = $('<details class="tl-stylecard"><summary>'+ic("m-palette")+
+                 '<span>Andere Stile (FHEM)</span>'+ic("chev")+'</summary><div class="tl-stylebody"></div></details>')
+                 .insertAfter(setBox);
+      dt.children(".tl-stylebody").append(rest);
+    }
+    editSettings();
+  }
+
+  // ---------------------------------------------------------------- Kopfzeile: Uhr, Wetter, Befehlszeile
+  // Alles in #hdr nebeneinander: Befehlszeile nimmt den Rest und wird schmaler, je mehr daneben steht.
+  // Antippen der Befehlszeile: breiter (Tablet/PC: Uhr/Wetter weichen), Handy: ganze Kopfzeile, deckt alles ab.
+  var clkT = null, wxT = null, wxKey = "";
+  function hdrInfo() {
+    var hdr = $("#hdr");
+    if(!hdr.length) return;
+    var inp = hdr.find("input.maininput").first();
+    if(inp.length && !inp.data("tlCmd")) {
+      inp.data("tlCmd", 1).attr("autocomplete", "off");
+      inp.parentsUntil("#hdr").last().addClass("tl-cmdwrap");
+      var ft = null;
+      inp.on("focus", function(){ clearTimeout(ft); $("body").addClass("tl-cmdfocus"); })
+         .on("blur", function(){ ft = setTimeout(function(){ $("body").removeClass("tl-cmdfocus"); }, 120); })
+         .on("keydown", function(e){ if(e.key == "Escape") this.blur(); });
+    }
+    $("body").toggleClass("tl-nocmd", cfg.s.cmdline === false);
+    var box = $("#tl-hinfo");
+    if(!box.length) box = $('<div id="tl-hinfo"><span id="tl-wx" hidden></span><span id="tl-clock" hidden></span></div>').appendTo(hdr);
+    var ck = $("#tl-clock");
+    clearTimeout(clkT);
+    if(cfg.s.clock) {
+      var tick = function(){
+        var n = new Date(), p = function(x){ return ("0"+x).slice(-2); };
+        ck.html('<b>'+p(n.getHours())+':'+p(n.getMinutes())+'</b><small>'+
+          ["So","Mo","Di","Mi","Do","Fr","Sa"][n.getDay()]+' '+n.getDate()+'.'+(n.getMonth()+1)+'.</small>');
+        clkT = setTimeout(tick, (60 - n.getSeconds())*1000 + 50);
+      };
+      ck.prop("hidden", false); tick();
+    } else ck.prop("hidden", true).empty();
+    var wx = $("#tl-wx"), key = cfg.s.wx ? [cfg.s.wxdev, cfg.s.wxtemp, cfg.s.wxcond].join("|") : "";
+    if(!cfg.s.wx || !cfg.s.wxdev) { clearTimeout(wxT); wxKey = ""; wx.prop("hidden", true).empty(); }
+    else if(key != wxKey) { wxKey = key; clearTimeout(wxT); wxLoad(); }
+    box.prop("hidden", ck.prop("hidden") && wx.prop("hidden"));
+  }
+  function wxKind(t) {
+    t = String(t || "").toLowerCase();
+    var night = /night|nacht|_n\b|moon|mond/.test(t);
+    if(/thunder|gewitter|tstorm|storm/.test(t)) return "storm";
+    if(/snow|schnee|sleet|flurr|hagel|hail|graupel/.test(t)) return "snow";
+    if(/rain|regen|shower|schauer|drizzle|niesel/.test(t)) return "rain";
+    if(/fog|nebel|mist|haze|dunst/.test(t)) return "fog";
+    if(/partly|mostlysunny|teilw|few|scattered|aufgelockert|heiter|chance/.test(t)) return night ? "moon" : "pcloud";
+    if(/cloud|bew(\u00f6|oe)lk|wolk|overcast|bedeckt/.test(t)) return "cloud";
+    if(/clear|sun|sonn|klar/.test(t) || night) return night ? "moon" : "sun";
+    return "cloud";
+  }
+  // DWD: ww = Wetterschluessel (WMO), Neff = Bewoelkung %, SunUp 0 = Nacht
+  function wxDwd(ww, neff, night) {
+    if(ww >= 95) return "storm";
+    if((ww >= 70 && ww <= 79) || ww == 85 || ww == 86 || ww == 68 || ww == 69 || ww == 83 || ww == 84) return "snow";
+    if((ww >= 50 && ww <= 67) || (ww >= 80 && ww <= 82)) return "rain";
+    if(ww == 45 || ww == 48 || ww == 49) return "fog";
+    if(isNaN(neff)) return "cloud";
+    if(neff < 25) return night ? "moon" : "sun";
+    if(neff < 75) return night ? "moon" : "pcloud";
+    return "cloud";
+  }
+  function wxLoad() {
+    var s = cfg.s, wx = $("#tl-wx"), my = wxKey;
+    if(typeof FW_cmd != "function" || !s.wxdev) return;
+    var tr = s.wxtemp || "temperature", cr = s.wxcond || "icon";
+    // DWD_OpenData: Vorhersage je Stunde (fc0_<Stunde>_TTT ...) -> aktuelle Stunde nehmen
+    var H = "fc0_"+new Date().getHours()+"_", dw = ["TTT","ww","wwd","Neff","SunUp"].map(function(x){ return H+x; }).join(" ");
+    FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 "+s.wxdev+" "+tr+" "+cr+" condition "+dw)+"&XHR=1", function(data){
+      if(my != wxKey) return;
+      var R = null;
+      try { R = JSON.parse(data).Results[0].Readings; } catch(e) {}
+      if(!R) wx.prop("hidden", false).html('<span class="tl-wxerr" title="Ger\u00e4t \u201e'+esc(s.wxdev)+'\u201c nicht gefunden">?</span>');
+      else {
+        var v = function(r){ return R[r] ? R[r].Value : undefined; };
+        var t = parseFloat(v(tr)), c = v(cr) !== undefined ? v(cr) : v("condition"), k;
+        if(v(H+"TTT") !== undefined && (v(tr) === undefined || tr == "temperature")) {   // DWD_OpenData
+          t = parseFloat(v(H+"TTT")); c = v(H+"wwd") || "";
+          k = wxDwd(+v(H+"ww"), +v(H+"Neff"), v(H+"SunUp") == "0");
+        } else k = wxKind(c);
+        wx.prop("hidden", false).attr("title", (c || "")+(isNaN(t) ? "" : ", "+t+" \u00b0C"))
+          .html(ic("w-"+k)+(isNaN(t) ? "" : '<b>'+Math.round(t)+'\u00b0</b>'));
+      }
+      $("#tl-hinfo").prop("hidden", $("#tl-clock").prop("hidden") && wx.prop("hidden"));
+      wxT = setTimeout(wxLoad, 5*60000);
+    });
+  }
+
+  // ---------------------------------------------------------------- Chrome
+  function buildChrome() {
+    $("head").append(
+      '<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,viewport-fit=cover">'+
+      '<meta name="mobile-web-app-capable" content="yes">'+
+      '<meta name="apple-mobile-web-app-capable" content="yes">'+
+      '<link rel="apple-touch-icon" href="'+root()+'/images/default/fhemicon_ios.png">');
+
+    $('<button type="button" id="tl-burger" class="tl-btn" aria-label="Men\u00fc ein/aus">'+ic("menu")+'</button>')
+      .appendTo("body").on("click", function(){
+        if($("body").hasClass("tl-pinned")) { ls("tl_menuHidden", !lsb("tl_menuHidden")); updateMenu(); }
+        else $("body").toggleClass("tl-menu-open");
+      });
+    $('<div id="tl-backdrop"></div>').appendTo("body")
+      .on("click", function(){ $("body").removeClass("tl-menu-open"); });
+
+    // Pin-Knopf oben in der Seitenleiste (neben dem Logo)
+    var top = $('<div class="tl-sidetop"></div>').prependTo("#menuScrollArea");
+    var logo = $("#menuScrollArea > div").has("#logo").first();
+    if(logo.length) top.append(logo);
+    $('<button type="button" id="tl-pin" class="tl-btn" title="Men\u00fc anpinnen / l\u00f6sen" aria-label="Men\u00fc anpinnen">'+
+        ic("pin")+'</button>').appendTo(top).on("click", function(){
+      var p = !pinPref();
+      ls("tl_pin", p);
+      if(p) ls("tl_menuHidden", false);
+      $("body").removeClass("tl-menu-open");
+      updateMenu();
+    });
+
+    // Klick irgendwo au\u00dferhalb schlie\u00dft das nicht angepinnte Men\u00fc
+    $(document).on("pointerdown", function(e){
+      if(!$("body").hasClass("tl-menu-open")) return;
+      if($(e.target).closest("#menuScrollArea,#tl-burger,#tl-actions,dialog").length) return;
+      $("body").removeClass("tl-menu-open");
+    });
+    updateMenu();
+
+    var act = $('<div id="tl-actions"></div>').appendTo("body");
+    $('<button type="button" id="tl-mic" class="tl-btn" title="Spracheingabe" aria-label="Spracheingabe">'+
+        ic("mic")+'</button>').appendTo(act).on("click", startStt);
+    $('<button type="button" id="tl-speaker" class="tl-btn" title="Audio-Ausgabe ein/aus" aria-label="Audio-Ausgabe">'+
+        ic("volx")+'</button>').appendTo(act).on("click", function(){
+          ls("f18_audioEnabled", !lsb("f18_audioEnabled", false)); applySpeaker(true);
+        });
+    $('<button type="button" id="tl-fs" class="tl-btn" title="Vollbild ein/aus" aria-label="Vollbild">'+
+        ic("fsin")+'</button>').appendTo(act).on("click", function(){
+          if(FullScr.isFs()) FullScr.leave(); else FullScr.go();
+        });
+    $('<button type="button" id="tl-raw" class="tl-btn" title="Befehle / Rohdefinition" aria-label="Rohdefinitions-Editor">'+
+        ic("term")+'</button>').appendTo(act).on("click", rawEditor);
+    if($("tr.tl-tile").length)
+      $('<button type="button" id="tl-editmode" class="tl-btn" title="Kacheln anordnen & bearbeiten">'+
+          ic("grid")+'<span class="tl-lbl">Bearbeiten</span></button>')
+        .appendTo(act).on("click", function(){
+          setEditMode(!$("body").hasClass("tl-editing"));
+          $("body").removeClass("tl-menu-open");             // Vollbild: Menue danach zu
+        });
+    // Design-Einstellungen liegen wie bei f18 unter "Select style" im Menue. Knopf nur als Rueckfall,
+    // falls der Menuepunkt ausgeblendet ist (z.B. hiddenroom style).
+    if(!styleLink().length)
+      $('<button type="button" class="tl-btn" title="Design-Einstellungen" aria-label="Design-Einstellungen">'+
+          ic("sliders")+'</button>')
+        .appendTo(act).on("click", function(){ editSettings(); });
+
+    $(document).on("keydown", function(e){
+      if(e.key == "Escape") $("body").removeClass("tl-menu-open tl-acts-open");
+    });
+    edgeSwipe();
+    hdrInfo();
+    updateActions();
+  }
+
+  // Vollbild-Dashboard: keine Knoepfe im Bild. Wischen vom linken Rand holt das Menue,
+  // vom rechten Rand die Aktionen (Bearbeiten, Einstellungen ...). Mit der Maus: Rand anklicken
+  // oder kurz mit dem Zeiger am Rand verweilen.
+  function edgeSwipe() {
+    var EDGE = 24, DIST = 40, st = null;
+    var openL = function(){ $("body").removeClass("tl-acts-open").addClass("tl-menu-open"); };
+    var openR = function(){ $("body").removeClass("tl-menu-open").addClass("tl-acts-open"); };
+    var kiosk = function(){ return $("body").is(".tl-kiosk,.tl-dash"); };
+    document.addEventListener("touchstart", function(e){
+      st = null;
+      if(!kiosk() || e.touches.length != 1) return;
+      var x = e.touches[0].clientX, w = window.innerWidth;
+      if(x <= EDGE) st = { side:"l", x:x, y:e.touches[0].clientY };
+      else if(x >= w - EDGE) st = { side:"r", x:x, y:e.touches[0].clientY };
+    }, { passive:true });
+    document.addEventListener("touchmove", function(e){
+      if(!st) return;
+      var t = e.touches[0], dx = t.clientX - st.x, dy = Math.abs(t.clientY - st.y);
+      if(dy > 60) { st = null; return; }                    // eher Scrollen
+      if(st.side == "l" && dx > DIST) { st = null; openL(); }
+      else if(st.side == "r" && dx < -DIST) { st = null; openR(); }
+    }, { passive:true });
+    document.addEventListener("touchend", function(){ st = null; }, { passive:true });
+    // Maus: unsichtbare Randstreifen
+    var mk = function(side, fn){
+      var hv = null;
+      $('<div class="tl-edge tl-edge-'+side+'" aria-hidden="true"></div>').appendTo("body")
+        .on("click", fn)
+        .on("mouseenter", function(){ hv = setTimeout(fn, 350); })
+        .on("mouseleave", function(){ clearTimeout(hv); });
+    };
+    mk("l", openL); mk("r", openR);
+    // ausserhalb tippen schliesst die Aktionen wieder
+    $(document).on("pointerdown", function(e){
+      if(!$("body").hasClass("tl-acts-open")) return;
+      if($(e.target).closest("#tl-actions,.tl-edge,dialog").length) return;
+      $("body").removeClass("tl-acts-open");
+    });
+    $("#tl-actions").on("click", "button", function(){ setTimeout(function(){ $("body").removeClass("tl-acts-open"); }, 200); });
+  }
+
+  function updateActions() {
+    $("#tl-mic").toggle(lsb("showMicro", false));
+    $("#tl-speaker").toggle(lsb("showSpeaker", false));
+    $("#tl-fs").toggle(lsb("tl_fs", false) && FullScr.supported());
+    $("#tl-raw").toggle(lsb("tl_rawEdit", true));
+    var w = $("#tl-actions").outerWidth() || 0;
+    $("#hdr").css("padding-right", (w + 24)+"px");
+  }
+
+  // ================================================================ Extras aus f18
+  function lsg(k) { try { return localStorage.getItem(k); } catch(e) { return null; } }
+
+  // --- Spracheingabe (STT) \u2192 Reading STT am FHEMWEB (und FULLY, falls vorhanden)
+  function startStt() {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if(!SR) return alertMsg("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt.");
+    var stt = new SR(), txt = "";
+    stt.continuous = true; stt.interimResults = true;
+    stt.lang = $("body").attr("data-language") == "EN" ? "en-US" : "de-DE";
+    var d = openDlg(
+      '<form method="dialog" class="tl-form">'+
+        '<header><div><h3>Spracheingabe</h3><div class="tl-sub" data-st>Starte Mikrofon \u2026</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        '<div class="tl-stt" data-txt aria-live="polite"></div>'+
+        '<footer><span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">Senden</button></footer>'+
+      '</form>',
+      function(rv){
+        try { stt.stop(); } catch(e) {}
+        if(rv == "ok" && txt) sendStt(txt);
+      });
+    var st = $(d).find("[data-st]"), out = $(d).find("[data-txt]");
+    stt.onresult = function(e){
+      var fin = "", tmp = "";
+      for(var i = 0; i < e.results.length; i++)
+        e.results[i].isFinal ? fin += e.results[i][0].transcript : tmp += e.results[i][0].transcript;
+      txt = $.trim(fin || tmp);
+      out.text($.trim(fin+" "+tmp));
+    };
+    stt.onaudiostart  = function(){ st.text("Mikrofon aktiv \u2013 bitte sprechen"); $(d).addClass("tl-rec"); };
+    stt.onaudioend    = function(){ st.text("Mikrofon aus"); $(d).removeClass("tl-rec"); };
+    stt.onspeechstart = function(){ st.text("Sprache erkannt \u2026"); };
+    stt.onspeechend   = function(){ st.text("Sprache beendet"); };
+    stt.onnomatch     = function(){ st.text("Nicht verstanden"); };
+    stt.onerror       = function(e){
+      st.text(e.error == "not-allowed" ? "Kein Mikrofon-Zugriff (Berechtigung erteilen, ggf. https n\u00f6tig)"
+                                       : "Fehler: "+(e.error || e.message));
+    };
+    try { stt.start(); } catch(e) { st.text("Fehler: "+e); }
+  }
+  function sendStt(txt) {
+    if(typeof FW_cmd != "function") return;
+    var fw_id = $("body").attr("fw_id");
+    if(typeof fully == "object" && typeof fully.getDeviceId !== "undefined")
+      FW_cmd(root()+"?cmd=set TYPE=FULLY:FILTER=deviceid="+fully.getDeviceId()+
+             " STTinput "+encodeURIComponent(txt)+" ["+fw_id+"]&XHR=1");
+    FW_cmd(root()+"?cmd=setreading TYPE=FHEMWEB:FILTER=FW_ID="+fw_id+":FILTER=inform=.%2B "+
+           "STT "+encodeURIComponent(txt)+"&XHR=1");
+  }
+
+  // --- Lautsprecher: spielt Dateien, sobald ein Reading "...-lastFilename" kommt
+  var audio;
+  function applySpeaker(userClick) {
+    var on = lsb("showSpeaker", false) && lsb("f18_audioEnabled", false);
+    $("#tl-speaker").toggleClass("active", on).attr("aria-pressed", on).html(ic(on ? "vol" : "volx"));
+    if(typeof FW_widgets != "object") return;
+    if(on) {
+      if(userClick) try { new Audio().play().catch(function(){}); } catch(e) {}  // Audio freischalten
+      FW_widgets.speaker = { updateLine: function(e){
+        if(e && e.length == 3 && typeof e[0] == "string" && /-lastFilename$/.test(e[0])) {
+          audio = new Audio(root()+"/"+e[1]);
+          audio.play().catch(function(err){ alertMsg("Audio: "+err); });
+        }
+      }};
+    } else {
+      delete FW_widgets.speaker;
+      if(audio) audio.pause();
+    }
+  }
+  function speak(txt) {
+    var syn = window.speechSynthesis;
+    if(!syn) return alertMsg("Keine Sprachausgabe verf\u00fcgbar");
+    var u = new SpeechSynthesisUtterance(txt);
+    var v = syn.getVoices().filter(function(v){ return v.name == lsg("f18_voice"); })[0];
+    if(v) { u.voice = v; u.lang = v.lang; }
+    u.rate  = +(lsg("f18_rate")  || 1);
+    u.pitch = +(lsg("f18_pitch") || 1);
+    syn.speak(u);
+  }
+
+
+  // --- Rohdefinitions-Editor (wie f18 Text-Input, mit CodeMirror falls vorhanden)
+  function rawEditor() {
+    var d = openDlg(
+      '<form method="dialog" class="tl-form">'+
+        '<header><div><h3>Befehle / Rohdefinition</h3><div class="tl-sub">mehrzeilig, wie in fhem.cfg</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        '<textarea name="raw" rows="18" spellcheck="false"></textarea>'+
+        '<footer><span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="cancel">Schlie\u00dfen</button>'+
+          '<button type="button" class="tl-btn tl-primary" data-exec>Ausf\u00fchren</button></footer>'+
+      '</form>');
+    $(d).addClass("tl-dlg-wide");
+    var ta = $(d).find("textarea");
+    if(typeof AddCodeMirror == "function")
+      AddCodeMirror(ta, function(cm){ cm.on("change", function(){ ta.val(cm.getValue()); }); });
+    $(d).on("click", "[data-exec]", function(){
+      if(typeof FW_execRawDef == "function") FW_execRawDef(ta.val());
+      else alertMsg("FW_execRawDef nicht verf\u00fcgbar");
+    });
+    ta.focus();
+  }
+
+  window.f18_speak = window.f18_speak || speak;   // Kompatibilit\u00e4t
+
+  // Men\u00fc-Zustand pro Browser (localStorage), damit Handy/PC unabh\u00e4ngig sind
+  function ls(k, v) { try { localStorage.setItem(k, v); } catch(e) {} }
+  function lsb(k, d) {
+    try { var v = localStorage.getItem(k); return v == null ? d : v == "true"; } catch(e) { return d; }
+  }
+  function pinPref() { return lsb("tl_pin", true); }
+  function updateMenu() {
+    var pinned = pinPref() && window.innerWidth > 900 &&   // Handy: immer Overlay
+                 !$("body").hasClass("tl-kiosk");          // Dashboard-Vollbild: nie angepinnt
+    $("body").toggleClass("tl-pinned", pinned)
+             .toggleClass("tl-menu-hidden", pinned && lsb("tl_menuHidden", false));
+    if(pinned) $("body").removeClass("tl-menu-open");
+    $("#tl-pin").attr("aria-pressed", pinned);
+    setTimeout(relayout, 280);                          // nach der Animation
+  }
+
+  function setEditMode(on) {
+    $("body").toggleClass("tl-editing", on);
+    updCounts();                                  // Zaehler/leere Gruppen sicher neu bestimmen
+    colSig = null; resetTileCols();               // Spalten frisch aufbauen
+    $("#tl-editmode").toggleClass("active", on)
+      .html(ic(on ? "check" : "grid")+'<span class="tl-lbl">'+(on ? "Fertig" : "Bearbeiten")+'</span>');
+    setTimeout(function(){ relayout(true, true); }, 0);   // gemessene Groessen bleiben: kein Zurueckspringen beim Umschalten
+    if($.fn.sortable) {
+      refreshSortables();
+      $(".tl-groups table.tl-grid > tbody, .tl-groups.ui-sortable").each(function(){
+        if($(this).data("ui-sortable")) $(this).sortable(on ? "enable" : "disable");
+      });
+    }
+    relayout();
+  }
+
+  // ---------------------------------------------------------------- Tiles
+  function devOf(tr) {
+    var a = $(tr).children("td").first().find("a[href*='detail=']").first();
+    if(!a.length) return undefined;
+    var m = a.attr("href").match(/detail=([^&]+)/);
+    return m ? decodeURIComponent(m[1]) : undefined;
+  }
+
+  // Kacheln neu einpassen, sobald sich ihr Inhalt aendert (Icons/Bilder/Widgets laden nach)
+  // lyEnd: Ende des letzten Layoutlaufs; lyDirty: zaehlt Aenderungen, die ein neues Layout brauchen
+  var lyEnd = 0, lyDirty = 0, lySig = null, lyT0 = 0, lyForce = false;
+  // Groessenaenderungen, die unser eigenes Layout (oder eine Animation) ausgeloest hat, stossen kein
+  // weiteres Layout an - nur echte Aenderungen des Inhalts (Bild/Widget laedt nach, Text wird laenger)
+  var tileRO = window.ResizeObserver ? new ResizeObserver(function(es){
+    var need = false, now = Date.now();
+    es.forEach(function(e){
+      var t = e.target, b = e.borderBoxSize && e.borderBoxSize[0];
+      var w = Math.round(b ? b.inlineSize : t.offsetWidth), h = Math.round(b ? b.blockSize : t.offsetHeight);
+      var pw = t._tlRW, ph = t._tlRH;
+      t._tlRW = w; t._tlRH = h;
+      if(pw == null) return;                                  // erste Messung
+      if(Math.abs(w - pw) < 2 && Math.abs(h - ph) < 2) return;   // Rundung
+      if(now - lyEnd < 50) return;                            // Folge des gerade beendeten Layouts
+      var c = t.classList;
+      if(c.contains("tl-resizing") || c.contains("tl-flip") || c.contains("tl-shrink")) return;   // Ziehen/Animation
+      need = true;
+    });
+    if(need) { lyDirty++; relayout(); }
+  }) : null;
+  var hRO = window.ResizeObserver ? new ResizeObserver(function(es){
+    es.forEach(function(e){
+      var b = e.borderBoxSize && e.borderBoxSize[0];
+      e.target._tlH = Math.round(b ? b.blockSize : e.target.offsetHeight);
+    });
+  }) : null;
+
+  // Zelle mit "grossem" Inhalt (Chart, Karte, Tabelle, Energyflow ...) -> volle Kachelbreite.
+  // FHEM-Widgets (Schalter, Slider, Auswahl) und Icons in Links zaehlen NICHT dazu.
+  function isRich(td) {
+    if($(td).find("canvas,iframe,embed,object,table,.SVGplot,svg[id^='SVGPLOT']").length) return true;
+    var rich = false;
+    $(td).find("svg,img,div").each(function(){
+      if($(this).closest(".tl-rng,[class*='_widget'],.fhemWidget").length) return;
+      if(this.tagName.toLowerCase() == "div" && /(^|\s)col[123](\s|_|$)/.test(this.className)) return;
+      var r = this.getBoundingClientRect();
+      if(r.height > 64 || r.width > 240) { rich = true; return false; }
+    });
+    return rich;
+  }
+  function markRich(tr) {
+    tr.children("td.tl-state,td.tl-cmds").each(function(){
+      if(!$(this).hasClass("tl-full") && isRich(this)) $(this).addClass("tl-full");
+    });
+  }
+
+  // Schalter/Widgets nebeneinander in einer eigenen Zeile. Die Zellen bleiben getrennt
+  // (manche Widgets blenden ihre eigene Zelle aus, z.B. iconAnimated) - eine unsichtbare
+  // Umbruch-Zelle sorgt dafuer, dass die Schalter unter Titel/Status beginnen.
+  function mergeCmds(tr) {
+    tr.children("td.tl-br").remove();
+    var first = tr.children("td.tl-cmds").not(".tl-full").first();
+    if(first.length) first.before('<td class="tl-br" aria-hidden="true"></td>');
+  }
+
+  // Gruppen: Name (umbenennbar), eigene Gruppen, Geraete-Zuordnung - nur im Skin gespeichert
+  function rmap(k) { return (cfg[k][room] = cfg[k][room] || (k == "cg" ? [] : {})); }
+  function tidy(k) {
+    var v = cfg[k][room];
+    if(v && ($.isArray(v) ? !v.length : $.isEmptyObject(v))) delete cfg[k][room];
+  }
+  function grpName(key) {
+    var n = (cfg.gn[room] || {})[key];
+    if(n) return n;
+    var cg = (cfg.cg[room] || []).filter(function(g){ return g.k == key; })[0];
+    if(cg) return cg.n;
+    return $(".tl-grp[data-grp='"+cssq(key)+"']").attr("data-oname") || key;
+  }
+  function cssq(s) { return String(s).replace(/['\\]/g, "\\$&"); }
+  function allGroups() {
+    return $(".tl-groups .tl-grp").map(function(){
+      return { k:this.getAttribute("data-grp"), n:grpName(this.getAttribute("data-grp")) };
+    }).get();
+  }
+
+  function groupHeader(div, key) {
+    var hdr = div.children(".tl-group");
+    hdr.empty().attr({ role:"button", tabindex:0 })
+       .append(ic("chev"))
+       .append('<span class="tl-gname"></span>')
+       .append('<span class="tl-count"></span>')
+       .append('<button type="button" class="tl-gedit" title="Gruppe umbenennen" aria-label="Gruppe umbenennen">'+
+               ic("pencil")+'</button>')
+       .append('<button type="button" class="tl-gstack" title="Unter die vorige Gruppe stapeln (Spalte)" '+
+               'aria-label="Unter die vorige Gruppe stapeln">'+ic("chev")+'</button>')
+       .append('<button type="button" class="tl-ghide"></button>');
+    setGHid(div, key, isGHid(key));
+    div.toggleClass("tl-gnohdr", isGNoHdr(key) || !!dash);   // Dashboard: keine Gruppenueberschrift
+    hdr.find(".tl-gstack").toggleClass("active", !!(cfg.st[room] || {})[key])
+       .attr("aria-pressed", !!(cfg.st[room] || {})[key]);
+    hdr.find(".tl-gname").text(grpName(key));
+    hdr.on("click keydown", function(e){
+      if($(e.target).closest(".tl-gedit,.tl-gstack,.tl-ghide").length) return;
+      if(e.type == "keydown" && e.key != "Enter" && e.key != " ") return;
+      if($("body").hasClass("tl-editing") && e.type == "click" && Date.now()-lastDrag < 400) return;
+      if(cfg.s.glock !== false && !$("body").hasClass("tl-editing")) return;   // gegen versehentliches Antippen
+      e.preventDefault();
+      var ck = room+"|"+key;
+      cfg.c[ck] = !cfg.c[ck];
+      if(!cfg.c[ck]) delete cfg.c[ck];
+      setCollapsed(div, !!cfg.c[ck]);
+      save();
+    });
+    setCollapsed(div, !!cfg.c[room+"|"+key]);
+  }
+
+  function makeGroup(key, oname, box) {
+    var div = $('<div class="tl-grp"></div>').attr({ "data-grp":key, "data-oname":oname });
+    div.append('<div class="devType tl-group"></div>');
+    var tbl = $('<table class="block wide tl-grid"><tbody></tbody></table>').appendTo(div);
+    tbl.children("tbody").attr("data-grp", key);
+    div.appendTo(box);
+    return div;
+  }
+
+  // Gruppe ausblenden: nur im Bearbeitungsmodus sichtbar (halb transparent)
+  function isGNoHdr(key) { return !!(cfg.gt[room] || {})[key]; }
+  function isGHid(key) { return !!(cfg.gh[room] || {})[key]; }
+  function setGHid(div, key, on) {
+    div.toggleClass("tl-ghid", !!on);
+    div.children(".tl-group").find(".tl-ghide").toggleClass("active", !!on).attr({
+      title: on ? "Gruppe ist ausgeblendet \u2013 wieder einblenden" : "Gruppe ausblenden (nur beim Bearbeiten sichtbar)",
+      "aria-pressed": !!on }).html(ic(on ? "eyeoff" : "eye"));
+  }
+  function toggleGHid(key) {
+    var m = cfg.gh[room] = cfg.gh[room] || {};
+    if(m[key]) delete m[key]; else m[key] = 1;
+    if($.isEmptyObject(m)) delete cfg.gh[room];
+    setGHid($(".tl-grp[data-grp='"+cssq(key)+"']"), key, !!m[key]);
+    save(); relayout(true);
+  }
+
+  function updCounts() {
+    $(".tl-groups .tl-grp").each(function(){
+      var n = $(this).find("tr.tl-tile").length;          // auch gestapelte (in .tl-tcol)
+      var v = $(this).find("tr.tl-tile").not(".tl-hidden").length;   // alle ausgeblendet -> Gruppe weg
+      $(this).toggleClass("tl-empty", !v).find(".tl-count").first().text(n);
+      $(this).find(".tl-gname").first().text(grpName(this.getAttribute("data-grp")));
+    });
+    var all = $(".tl-groups tr.tl-tile");
+    $("body").toggleClass("tl-allhid", all.length > 0 && !all.not(".tl-hidden").length);
+  }
+
+  function buildTiles() {
+    var groups = [];
+    $("#content table.block").each(function(idx){
+      var tbl = this;
+      if($(tbl).parents("table.tl-grid").length) return;     // verschachtelt
+      var rows = $(tbl).children("tbody").children("tr"), n = 0;
+      rows.each(function(){ if(devOf(this)) n++; });
+      if(!n || n < rows.length/2) return;
+
+      var hdr = $(tbl).closest("tr").prev("tr").find(".devType").first();
+      var oname = $.trim(hdr.text()) || String(tbl.id || ("Gruppe "+(idx+1))).replace(/^TYPE_/, "");
+      var key = $.trim(hdr.text()) || tbl.id || ("g"+idx);
+      groups.push({ hdr:hdr, tbl:tbl, key:key, oname:oname });
+      var tb = $(tbl).addClass("tl-grid").children("tbody").first();
+      tb.attr("data-grp", key);
+
+      var last = null;                                  // zuletzt gebaute Kachel
+      rows.each(function(){
+        // SVG-Plots/eingebettete Inhalte: keine Kachel, sondern volle Breite
+        if(!$(this).hasClass("tl-plotsrc") && $(this).find(".SVGplot, .SVGlabel, svg[id^='SVGPLOT'], embed, iframe").length) {
+          $(this).addClass("tl-plot");
+          return;
+        }
+        var dev = devOf(this);
+        if(!dev) {
+          // Folgezeile ohne eigenes Geraet (z.B. DOIF-uiTable, readingsGroup-Zusatz):
+          // gehoert zur Kachel darueber -> Inhalt dort als eigene Zelle anhaengen
+          var hasContent = $.trim($(this).text()) ||
+                           $(this).find("table,svg,img,canvas,input,select,iframe").length;
+          if(last && hasContent) {
+            var cell = $('<td class="tl-extra tl-full"></td>');
+            $(this).children("td").each(function(){ cell.append($(this).contents()); });
+            last.children("td.tl-tools").before(cell);
+            $(this).remove();
+          } else {
+            $(this).addClass("tl-hidden tl-nodev");
+          }
+          return;
+        }
+        var tr = $(this).addClass("tl-tile").attr({ "data-dev":dev, "data-ogrp":key });
+        last = tr;
+        var tds = tr.children("td");
+        tds.eq(0).addClass("tl-head")
+           .prepend('<span class="tl-icon" aria-hidden="true"></span>')
+           .append('<button type="button" class="tl-edit" title="Kachel bearbeiten" '+
+                   'aria-label="Kachel '+esc(dev)+' bearbeiten">'+ic("pencil")+'</button>');
+        // Griff in eigener Zelle: bleibt nutzbar, auch wenn ein Widget die Namenszelle ausblendet
+        tr.append('<td class="tl-tools"><span class="tl-grip" title="Verschieben">'+ic("move")+'</span>'+
+                  '<span class="tl-resize" title="Breite/H\u00f6he ziehen"></span>'+
+                  '<span class="tl-resize tl-resize-l" title="Nach links breiter/schmaler ziehen"></span>'+
+                  '<button type="button" class="tl-thide"></button></td>');
+        if(tds.eq(1).attr("informid") !== undefined) {
+          tds.eq(1).addClass("tl-state");
+          tds.slice(2).addClass("tl-cmds");
+        } else {
+          tds.slice(1).addClass("tl-cmds");   // hideState: keine State-Zelle
+        }
+        processLink(tr);
+        markRich(tr);
+        mergeCmds(tr);
+        applyTile(tr);
+        watchState(tr);
+        if(tileRO) tileRO.observe(this);
+      });
+    });
+
+    // Gruppen in eigene Container umhaengen
+    if(!groups.length) return;
+    var ro  = $(groups[0].tbl).closest("table.roomoverview");
+    var box = $('<div class="tl-groups"></div>');
+    ro.length ? box.insertBefore(ro) : box.prependTo("#content");
+    groups.forEach(function(g){
+      var trs = $(g.tbl).closest("tr").add(g.hdr.closest("tr"));
+      var div = $('<div class="tl-grp"></div>').attr({ "data-grp":g.key, "data-oname":g.oname }).appendTo(box);
+      (g.hdr.length ? g.hdr : $('<div class="devType"></div>')).addClass("tl-group").appendTo(div);
+      div.append(g.tbl);
+      trs.each(function(){ if(!$.trim($(this).text()) && !$(this).find("table,svg,img,input").length) $(this).remove(); });
+    });
+    $("table.roomoverview").each(function(){
+      if(!$(this).find("td").filter(function(){ return $(this).children().length || $.trim($(this).text()); }).length)
+        $(this).hide();
+    });
+    // eigene (im Skin angelegte) Gruppen
+    (cfg.cg[room] || []).forEach(function(g){ makeGroup(g.k, g.n, box); });
+    box.children(".tl-grp").each(function(){ groupHeader($(this), this.getAttribute("data-grp")); });
+
+    // Geraete in andere Gruppen verschieben (nur Skin)
+    var dg = cfg.dg[room] || {};
+    for(var dev in dg) {
+      var tr = box.find("tr.tl-tile[data-dev='"+cssq(dev)+"']");
+      var to = box.find("tbody[data-grp='"+cssq(dg[dev])+"']");
+      if(tr.length && to.length) to.append(tr); else delete dg[dev];
+    }
+    tidy("dg");
+    box.find("table.tl-grid > tbody").each(function(){ applyOrder($(this), room+"|"+this.getAttribute("data-grp")); });
+
+    // Gruppen-Reihenfolge
+    var gord = cfg.g[room] || [];
+    box.children(".tl-grp").get()
+       .map(function(d, i){ var p = gord.indexOf(d.getAttribute("data-grp")); return { d:d, p:p < 0 ? 1e6 : p, i:i }; })
+       .sort(function(a, b){ return a.p-b.p || a.i-b.i; })
+       .forEach(function(o){ box[0].appendChild(o.d); });
+    // "+ Neue Gruppe" (nur im Bearbeitungsmodus sichtbar)
+    $('<button type="button" class="tl-addgrp">+ Neue Gruppe</button>').appendTo(box)
+      .on("click", function(){ groupDlg(null); });
+    // Anordnung dieses Raums zuruecksetzen - nur fuer das aktuelle Profil (Desktop bzw. Handy/Tablet)
+    var pn = prof == "m" ? "Handy/Tablet" : "Desktop", rArm = 0;
+    $('<button type="button" class="tl-roomreset">'+ic("reset")+
+      '<span class="tl-rrl">Anordnung dieses Raums zur\u00fccksetzen ('+pn+')</span></button>').appendTo(box)
+      .on("click", function(){
+        var b = $(this);
+        if(Date.now() - rArm > 4000) {
+          rArm = Date.now();
+          b.addClass("tl-armed").children(".tl-rrl").text("Wirklich? Gr\u00f6\u00dfen, Reihenfolge, Stapel und Reihen ("+pn+") \u2013 nochmal klicken");
+          setTimeout(function(){ if(Date.now() - rArm >= 4000) b.removeClass("tl-armed").children(".tl-rrl").text("Anordnung dieses Raums zur\u00fccksetzen ("+pn+")"); }, 4100);
+          return;
+        }
+        resetRoom();
+      });
+    updCounts();
+    box.find("table.tl-grid > tbody").each(function(){ makeSortable($(this)); });
+
+    // Auto-Scroll beim Verschieben von Gruppen (Maus und Finger): im oberen/unteren Viertel des
+    // Bildschirms scrollt die Seite, je naeher am Rand, desto schneller. jQuery-UI-Scroll ist aus
+    // (scroll:false), weil es nur Scroll-Container kennt, nicht die Seite.
+    var gsc = { on:false, raf:0, x:0, y:0 };
+    var gscPos = function(e){
+      var oe = e.originalEvent || e, t = oe.touches && oe.touches[0] || oe.changedTouches && oe.changedTouches[0] || oe;
+      if(t && t.clientY != null) { gsc.x = t.clientX; gsc.y = t.clientY; }
+    };
+    var gscLoop = function(){
+      gsc.raf = 0;
+      if(!gsc.on) return;
+      var h = window.innerHeight, z = h/4, v = 0;
+      if(gsc.y < z) v = -Math.max(2, Math.round(Math.pow((z - gsc.y)/z, 1.5) * 34));
+      else if(gsc.y > h - z) v = Math.max(2, Math.round(Math.pow((gsc.y - (h - z))/z, 1.5) * 34));
+      if(v) {
+        var before = window.pageYOffset;
+        window.scrollBy(0, v);
+        if(window.pageYOffset !== before) {                  // Seite hat sich bewegt: Ziehen mit gleicher Fingerposition neu berechnen
+          var inst = box.data("ui-sortable") || box.data("sortable");
+          if(inst && inst._mouseDrag) {
+            var ev = $.Event("mousemove", { clientX:gsc.x, clientY:gsc.y, pageX:gsc.x + window.pageXOffset,
+                                            pageY:gsc.y + window.pageYOffset, target:document, which:1 });
+            ev.originalEvent = {};
+            try { inst._mouseDrag(ev); } catch(x) {}
+          }
+        }
+      }
+      gsc.raf = requestAnimationFrame(gscLoop);
+    };
+    var gscMove = function(e){ gscPos(e); };
+    var gscStart = function(e){
+      gscPos(e); gsc.on = true;
+      document.addEventListener("mousemove", gscMove, true);
+      document.addEventListener("touchmove", gscMove, { capture:true, passive:true });
+      if(!gsc.raf) gsc.raf = requestAnimationFrame(gscLoop);
+    };
+    var gscStop = function(){
+      gsc.on = false;
+      if(gsc.raf) { cancelAnimationFrame(gsc.raf); gsc.raf = 0; }
+      document.removeEventListener("mousemove", gscMove, true);
+      document.removeEventListener("touchmove", gscMove, true);
+    };
+
+    if($.fn.sortable)
+      box.sortable({
+        items: ".tl-grp", handle: ".tl-group", tolerance: "pointer", placeholder: "tl-grp-ph",
+        forcePlaceholderSize: true, disabled: true, distance: 6, cancel: ".tl-gedit,.tl-gstack",
+        scroll: false,
+        start: function(e, ui){
+          ui.placeholder.css({ flex: ui.item[0].style.flex, height: ui.item.outerHeight() });
+          gscStart(e);
+        },
+        stop: function(){
+          gscStop();
+          lastDrag = Date.now();
+          cfg.g[room] = box.find(".tl-grp").map(function(){ return this.getAttribute("data-grp"); }).get();
+          // Spalten neu bilden (Reihenfolge zaehlt)
+          box.children(".tl-col").each(function(){ $(this).before($(this).children(".tl-grp")).remove(); });
+          colSig = null;
+          save(); relayout();
+        }
+      });
+  }
+
+  // Gruppe anlegen / umbenennen / loeschen
+  function groupDlg(key, then) {
+    var isNew = !key;
+    var cg = (cfg.cg[room] || []).filter(function(g){ return g.k == key; })[0];
+    var div = key ? $(".tl-grp[data-grp='"+cssq(key)+"']") : $();
+    var oname = div.attr("data-oname") || "";
+    var d = openDlg(
+      '<form method="dialog" class="tl-form tl-small">'+
+        '<header><div><h3>'+(isNew ? "Neue Gruppe" : "Gruppe")+'</h3>'+
+          '<div class="tl-sub">'+(isNew ? "nur im Skin, FHEM-Attribute bleiben unver\u00e4ndert" :
+            (cg ? "eigene Gruppe" : "FHEM-Gruppe \u201e"+esc(oname)+"\u201c"))+'</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        '<label>Name<input name="n" required value="'+esc(isNew ? "" : grpName(key))+'" placeholder="'+esc(oname || "z.B. Licht")+'"></label>'+
+        (isNew ? '' : '<label class="tl-chk"><input type="checkbox" name="gh"'+(isGHid(key) ? " checked" : "")+
+          '> Gruppe ausblenden <small>(nur im Bearbeitungsmodus sichtbar)</small></label>'+
+          '<label class="tl-chk"><input type="checkbox" name="gt"'+(isGNoHdr(key) ? " checked" : "")+
+          '> Gruppennamen ausblenden <small>(Kacheln bleiben, die Zeile mit dem Namen f\u00e4llt weg)</small></label>')+
+        (isNew ? '' : '<div class="tl-hint">Ger\u00e4te verschiebst du im Bearbeitungsmodus per Ziehen oder in der Kachel unter \u201eGruppe\u201c.</div>')+
+        '<footer>'+
+          (cg ? '<button type="button" class="tl-btn tl-danger" data-delgrp>L\u00f6schen</button>' :
+           (!isNew && (cfg.gn[room] || {})[key] ? '<button type="button" class="tl-btn" data-origname>Originalname</button>' : ''))+
+          '<span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">'+(isNew ? "Anlegen" : "Speichern")+'</button>'+
+        '</footer>'+
+      '</form>',
+      function(rv){
+        var n = $.trim(f.n.value);
+        if(rv == "ok" && n) {
+          if(isNew) {
+            key = "+"+Date.now().toString(36);
+            rmap("cg").push({ k:key, n:n });
+            var nd = makeGroup(key, n, $(".tl-groups"));
+            nd.insertBefore(".tl-groups > .tl-addgrp");
+            groupHeader(nd, key);
+            makeSortable(nd.find("tbody"));
+            refreshSortables();
+            cfg.g[room] = $(".tl-groups .tl-grp").map(function(){ return this.getAttribute("data-grp"); }).get();
+          } else if(cg) {
+            cg.n = n;
+          } else if(n != oname) {
+            rmap("gn")[key] = n;
+          } else {
+            delete rmap("gn")[key]; tidy("gn");
+          }
+        }
+        if(rv == "ok" && !isNew && f.gh && f.gh.checked != isGHid(key)) toggleGHid(key);
+        if(rv == "ok" && !isNew && f.gt && f.gt.checked != isGNoHdr(key)) {
+          var gt = cfg.gt[room] = cfg.gt[room] || {};
+          if(f.gt.checked) {
+            gt[key] = 1;
+            if(cfg.c[room+"|"+key]) { delete cfg.c[room+"|"+key]; setCollapsed(div, false); }  // sonst nicht mehr aufklappbar
+          } else delete gt[key];
+          if($.isEmptyObject(gt)) delete cfg.gt[room];
+          div.toggleClass("tl-gnohdr", !!gt[key]);
+        }
+        if(rv == "orig") { delete rmap("gn")[key]; tidy("gn"); }
+        if(rv == "del") {
+          // Geraete zurueck in ihre Ursprungsgruppe
+          div.find("tr.tl-tile").each(function(){ moveToGroup($(this), this.getAttribute("data-ogrp"), true); });
+          cfg.cg[room] = (cfg.cg[room] || []).filter(function(g){ return g.k != key; });
+          tidy("cg");
+          div.remove();
+          if(cfg.g[room]) cfg.g[room] = cfg.g[room].filter(function(k){ return k != key; });
+          delete cfg.o[room+"|"+key];
+        }
+        if(rv == "ok" || rv == "orig" || rv == "del") { updCounts(); save(); relayout(); }
+        if(then) then(rv == "ok" ? key : null);
+      });
+    var f = d.querySelector("form");
+    $(f).on("click", "[data-delgrp]", function(){ d.close("del"); });
+    $(f).on("click", "[data-origname]", function(){ d.close("orig"); });
+    setTimeout(function(){ f.n.focus(); f.n.select(); }, 30);
+  }
+
+  // Kachel in eine andere Gruppe (nur Skin)
+  function moveToGroup(tr, key, quiet) {
+    var to = $(".tl-groups tbody[data-grp='"+cssq(key)+"']");
+    if(!to.length) return;
+    var from = tr.closest("tbody");
+    setSu(tr.attr("data-dev"), false);
+    to.append(tr);
+    resetTileCols();
+    var dg = rmap("dg"), dev = tr.attr("data-dev");
+    if(key == tr.attr("data-ogrp")) delete dg[dev]; else dg[dev] = key;
+    tidy("dg");
+    saveOrder(from, true); saveOrder(to, true);
+    if(!quiet) { updCounts(); save(); relayout(); }
+  }
+
+  // Namens-Link wird NICHT umgebaut: FHEM und Widgets duerfen ihn frei veraendern.
+  // Per CSS: Originaltext unsichtbar (font-size:0), unser Titel sichtbar, ein Icon im
+  // Link wird optisch auf den Icon-Kasten gelegt. Aenderungen werden beobachtet.
+  var ICSEL = "img, svg, .animatedIconWrap";
+  function linkIcons(a) { return a.children(ICSEL); }
+  function processLink(tr) {
+    var a = tr.find("td.tl-head a[href*='detail=']").first();
+    if(!a.length) return;
+    a.addClass("tl-link");
+    var mo = a.data("tlMO");
+    if(mo) mo.disconnect();
+
+    var tt = a.children(".tl-title");
+    if(!tt.length) tt = $('<span class="tl-title"></span>').appendTo(a);
+    // Originaltitel = Text des Links ohne unseren Titel und ohne Icons
+    var c = a.clone();
+    c.children(".tl-title").remove();
+    c.find(ICSEL).remove();
+    var raw = $.trim(c.text()), title = $.trim(raw.replace(/\s+/g, " "));
+    var hasIc = linkIcons(a).length > 0;
+    tr.toggleClass("tl-hasdev", hasIc);
+    tr.removeAttr("data-missing-icon");
+    // FHEM findet das icon-Attribut nicht -> Iconname steht als Text davor
+    var mi = !hasIc && raw.match(/^([\w.\-@]+)\u00a0+([\s\S]+)$/);
+    if(mi) { title = $.trim(mi[2]); tr.attr("data-missing-icon", mi[1]); }
+    a.data("tlOrig", title || tr.attr("data-dev"));
+
+    if(!mo && window.MutationObserver) {
+      mo = new MutationObserver(function(recs){
+        var foreign = recs.some(function(r){ return !$(r.target).closest(".tl-title").length; });
+        if(!foreign) return;                               // nur unser eigener Titel
+        processLink(tr); applyTile(tr); relayout();
+      });
+      a.data("tlMO", mo);
+    }
+    if(mo) mo.observe(a[0], { childList:true, subtree:true, characterData:true });
+  }
+
+  function setCollapsed(div, c) {
+    div.toggleClass("tl-collapsed", c)
+       .children(".tl-group").toggleClass("tl-collapsed", c).attr("aria-expanded", !c);
+    div.children("table").toggle(!c);
+    relayout();
+  }
+
+  function applyTile(tr) {
+    lyDirty++;
+    var dev = tr.attr("data-dev"), c = cfg.t[dev] || {};
+    var a = tr.find("td.tl-head a[href*='detail=']").first();
+    var orig = a.data("tlOrig") || dev;
+    var tt = a.children(".tl-title");
+    if(tt.length) tt.text(c.title || orig);
+
+    // Icon-Kasten: eigenes Icon > Icon im Link (FHEM/Widget, per CSS darueber) > Buchstabe
+    var mo = a.data("tlMO");
+    if(mo) mo.disconnect();
+    var i = tr.find(".tl-icon").first();
+    i.empty().removeClass("tl-icon-img tl-icon-dev tl-icon-own").removeAttr("title");
+    i[0].style.removeProperty("--tl-ico");
+    var hasDev = tr.hasClass("tl-hasdev");
+    tr.toggleClass("tl-ownicon", !!c.icon);
+    var letter = (c.title || orig).charAt(0).toUpperCase();
+    if(c.icon && /^[\w.\-]+(@.*)?$/.test(c.icon)) {
+      var name = c.icon.replace(/@.*/, ""), url = root()+"/icons/"+encodeURIComponent(name);
+      i.addClass("tl-icon-img")[0].style.setProperty("--tl-ico", 'url("'+url+'")');
+      var probe = new Image();                         // nicht gefunden -> Buchstabe + Hinweis
+      probe.onerror = function(){
+        if(i[0].style.getPropertyValue("--tl-ico") != 'url("'+url+'")') return;  // veraltet
+        i.removeClass("tl-icon-img").empty()[0].style.removeProperty("--tl-ico");
+        i.text(letter).attr("title", "FHEM-Icon \u201e"+name+"\u201c nicht gefunden");
+      };
+      probe.src = url;
+    } else if(c.icon) {
+      i.text(c.icon).addClass("tl-icon-own");
+    } else if(hasDev) {
+      i.addClass("tl-icon-dev");
+    } else {
+      i.text(letter);
+      if(tr.attr("data-missing-icon"))
+        i.attr("title", "FHEM-Icon \u201e"+tr.attr("data-missing-icon")+"\u201c nicht gefunden (Attribut icon)");
+    }
+    if(mo) { mo.takeRecords(); mo.observe(a[0], { childList:true, subtree:true, characterData:true }); }
+
+    if(c.h) tr.attr("data-h", c.h); else tr.removeAttr("data-h");
+    if(c.mw) tr.attr("data-mw", c.mw); else tr.removeAttr("data-mw");
+    tr.toggleClass("tl-tblgrid", c.tbl == "grid");            // Tabellenzeilen als Raster
+    if(tr.data("tlUpd")) tr.data("tlUpd")();                  // Hervorhebung neu bewerten
+    if(c.g) tr.attr("data-g", c.g); else tr.removeAttr("data-g");   // Rasterbreite (x/24 der Reihe)
+    tr.attr("data-w", (c.wa || !c.w) ? "auto" : c.w)
+      .toggleClass("tl-hidden", isHid(tr.attr("data-dev")))
+      .toggleClass("tl-big",    !!c.big)
+      .toggleClass("tl-scale",  c.fit == "scale")
+      .toggleClass("tl-hidecmds", c.cmds === undefined ? !cfg.s.cmds : !c.cmds);
+    var hb = tr.find(".tl-thide"), hid = tr.hasClass("tl-hidden");
+    if(hb.attr("data-on") !== String(hid))
+      hb.attr({ "data-on":String(hid), "aria-pressed":hid,
+                title: hid ? "Ausgeblendet \u2013 wieder einblenden" : "In diesem Raum ausblenden" })
+        .toggleClass("active", hid).html(ic(hid ? "eyeoff" : "eye"));
+    if(c.color) { tr[0].style.setProperty("--tl-accent", c.color); tr[0].style.setProperty("--tl-hl", c.color); }
+    else        { tr[0].style.removeProperty("--tl-accent"); tr[0].style.removeProperty("--tl-hl"); }
+  }
+
+  // Zustand "an" erkennen \u2192 Kachel hervorheben (wird bei Longpoll aktualisiert)
+  var ONRE = /^(on|an|ein|open|opened|offen|auf|active|aktiv|playing|play|present|anwesend|home|true)$/i;
+  var TRANSRE = /^(set_\S+|dim\s?\d+\s?%?|\d+\s?%|(bri|brightness|pct|level)[\s:=]+\d+)(\s.*)?$/i;
+  function isOn(td) {
+    var t = $.trim(td.textContent || "");
+    if(ONRE.test(t)) return true;
+    if(/^(set_on|on-for-timer|on-till|on-till-overnight)\b/i.test(t)) return true;
+    var dm = /^dim\s?(\d+)/i.exec(t);
+    if(dm) return +dm[1] > 0;
+    var ok = false;
+    $(td).find("svg,img,a,div").each(function(){
+      var cl = (this.getAttribute("class") || "")+" ";
+      var ti = this.getAttribute("title") || this.getAttribute("alt") || "";
+      if(/(^|[\s_])on\s/i.test(cl) || ONRE.test(ti)) { ok = true; return false; }
+    });
+    return ok;
+  }
+  // ---------------------------------------------------------------- Aktiv-Erkennung
+  // Readings live mitlesen (FHEM longpoll ruft FW_widgets.*.updateLine fuer jede Aenderung)
+  var RV = {};                                         // RV[dev][reading] = Wert
+  var OPS = { ">":"gr\u00f6\u00dfer", ">=":"gr\u00f6\u00dfer/gleich", "<":"kleiner", "<=":"kleiner/gleich",
+              "=":"gleich", "!=":"ungleich", "~":"enth\u00e4lt" };
+  function rv(dev, r) { return (RV[dev] || {})[r]; }
+  function setRv(dev, r, v) { (RV[dev] = RV[dev] || {})[r] = v; }
+  // Readings, die FHEM/Widgets in der Kachel als informid fuehren (z.B. Trockner-power)
+  function tileReadings(tr) {
+    var dev = tr.attr("data-dev"), out = {};
+    tr.find("[informid^='"+dev+"-']").each(function(){
+      out[this.getAttribute("informid").substr(dev.length+1)] = 1;
+    });
+    return Object.keys(out).sort();
+  }
+  // Regel der Kachel: eigene Regel > automatisch "power > 1", wenn das Geraet power hat
+  function ruleOf(tr) {
+    var c = cfg.t[tr.attr("data-dev")] || {};
+    if(c.act && c.act.r) return c.act;
+    if(c.act && c.act.off) return null;
+    if(tileReadings(tr).indexOf("power") >= 0 || rv(tr.attr("data-dev"), "power") !== undefined)
+      return { r:"power", op:">", v:"1", auto:true };
+    return null;
+  }
+  function testRule(val, op, ref) {
+    if(val === undefined || val === null) return undefined;
+    var a = parseFloat(val), b = parseFloat(ref), num = !isNaN(a) && !isNaN(b);
+    var sa = String(val).toLowerCase(), sb = String(ref).toLowerCase();
+    switch(op) {
+      case ">":  return num && a >  b;
+      case ">=": return num && a >= b;
+      case "<":  return num && a <  b;
+      case "<=": return num && a <= b;
+      case "!=": return num ? a != b : sa != sb;
+      case "~":  return sa.indexOf(sb) >= 0;
+      default:   return num ? a == b : sa == sb;
+    }
+  }
+  function activeOf(tr, td) {
+    var rule = ruleOf(tr);
+    if(rule) {
+      var r = testRule(rv(tr.attr("data-dev"), rule.r), rule.op, rule.v);
+      if(r !== undefined) return r;                    // Wert noch unbekannt -> Status-Text
+    }
+    return isOn(td);
+  }
+  // Startwerte der benoetigten Readings in einem Rutsch holen
+  function loadRuleReadings() {
+    if(typeof FW_cmd != "function") return;
+    var need = {};
+    $("tr.tl-tile").each(function(){
+      var rule = ruleOf($(this));
+      if(rule) (need[$(this).attr("data-dev")] = need[$(this).attr("data-dev")] || {})[rule.r] = 1;
+    });
+    var devs = Object.keys(need);
+    if(!devs.length) return;
+    var rds = {};
+    devs.forEach(function(d){ for(var r in need[d]) rds[r] = 1; });
+    FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 "+devs.join(",")+" "+Object.keys(rds).join(" "))+"&XHR=1",
+      function(data){
+        try {
+          JSON.parse(data).Results.forEach(function(res){
+            for(var r in res.Readings || {}) setRv(res.Name, r, res.Readings[r].Value);
+          });
+        } catch(e) { return; }
+        $("tr.tl-tile").each(function(){ var u = $(this).data("tlUpd"); if(u) u(); });
+      });
+  }
+  if(typeof FW_widgets == "object")
+    FW_widgets.tilesActive = { updateLine: function(d){
+      if(!d || typeof d[0] != "string") return;
+      var i = d[0].indexOf("-");
+      if(i < 1) return;
+      var dev = d[0].substr(0, i), r = d[0].substr(i+1);
+      setRv(dev, r, d[1]);
+      var tr = $("tr.tl-tile[data-dev='"+dev.replace(/'/g, "")+"']");
+      if(tr.length && tr.data("tlUpd")) tr.data("tlUpd")();
+    }};
+
+  function watchState(tr) {
+    var td = tr.children("td.tl-state")[0];
+    if(!td) td = document.createElement("td");           // keine Statuszelle: nur Regeln
+    // Zwischenzustaende beim Dimmen/Schalten (z.B. "set_brightness 120", "set_pct 40", "dim50%"):
+    // Symbol und Hervorhebung bleiben stehen, bis der echte Status kommt -> Kachel springt nicht
+    var lastIco = null, pendT = 0, busy = false, own = false, lastTx = null;
+    var upd = function(){
+      if(busy) return;
+      if(own) { own = false; return; }                     // Echo der eigenen Aenderung
+      // Zelle mit eigenem Widget (EventCollector, eCharts ...): ist ohnehin volle Breite, ihr Text (Beschriftungen,
+      // Werte, Achsen) sagt nichts ueber den Status. Nicht klonen, nicht nach Textlaenge neu ordnen -
+      // sonst loest jeder Ansichtswechsel im Diagramm 800 ms spaeter ein Layout aus (Seite springt).
+      if(td.classList.contains("tl-full") && td.querySelector(".eventCollectorWidget,[_echarts_instance_]")) return;
+      var c = cfg.t[tr.attr("data-dev")] || {};
+      var hl = c.hl === undefined ? cfg.s.onhl !== false : !!c.hl;  // Hervorhebung erlaubt?
+      var tx = $(td).clone().find("svg,img").remove().end().text();
+      var tt = $.trim(tx.replace(/\u00a0/g, " "));
+      var ico = !tt && $(td).find("svg,img").length > 0;
+      // jeder Text, der ein Symbol ersetzt, wird kurz zurueckgehalten (FHEM schickt beim Dimmen oft
+      // fuer Sekundenbruchteile Text wie "undefined" oder "35%") - Zwischenstatus laenger
+      if(!ico && lastIco !== null) {
+        var real = td.innerHTML;
+        busy = true; td.innerHTML = lastIco; $(td).addClass("tl-pend"); busy = false; own = true;
+        clearTimeout(pendT);
+        pendT = setTimeout(function(){                     // bleibt es dabei: echten Text zeigen
+          if(!$(td).hasClass("tl-pend")) return;
+          busy = true; td.innerHTML = real; $(td).removeClass("tl-pend"); busy = false;
+          lastIco = null; upd(); own = true;
+        }, TRANSRE.test(tt) ? 6000 : 1500);
+        return;
+      }
+      if($(td).hasClass("tl-pend")) { clearTimeout(pendT); $(td).removeClass("tl-pend"); }
+      tr.toggleClass("tl-on", hl && activeOf(tr, td));
+      // Status ist nur ein Symbol (z.B. Lampe) -> kann im Kompakt-Modus oben rechts sitzen
+      $(td).toggleClass("tl-stico", ico);
+      lastIco = ico ? td.innerHTML : null;
+      // Text geaendert: neu anordnen (kuerzerer Text aendert die Kachelgroesse nicht -> der
+      // ResizeObserver merkt das nicht, die Reihe bliebe sonst breit verteilt)
+      var key = ico ? "\u0001" : tt;
+      if(!tileRO) relayout();
+      else if(key !== lastTx && (lastTx === null || key.length != lastTx.length)) txRelayout();
+      lastTx = key;
+    };
+    tr.data("tlUpd", upd);
+    upd();
+    if(window.MutationObserver && td.parentNode)
+      new MutationObserver(upd).observe(td, { subtree:true, childList:true, characterData:true,
+                                              attributes:true, attributeFilter:["class","title"] });
+  }
+
+  // ---------------------------------------------------------------- Layout
+  // Prinzip: jede Kachel hat eine Wunschbreite (Inhalt oder eingestellte Breite).
+  // Die Kacheln werden in Reihen verteilt (optimale Umbrueche) und jede Reihe wird
+  // auf die volle Breite gestreckt -> keine Luecken, gleiche Hoehe pro Reihe.
+  // Kleine Gruppen teilen sich eine Reihe, grosse bekommen die volle Breite.
+  var MWTXT = { "":"automatisch (halb/ganz)", half:"halbe Breite", full:"ganze Breite" };
+  var FITTXT = { fit:"einpassen (Best Fit)", scroll:"seitlich scrollen", clip:"abschneiden",
+                 scale:"mit Kachel skalieren (Gr\u00f6\u00dfe frei)" };
+  // Tabelle quetscht Text in eine Spalte von wenigen Zeichen? (Zelle viel schmaler als ihr Wort)
+  function squeezed(tb) {
+    var bad = false;
+    $(tb).find("td").each(function(){
+      if(bad || !this.textContent || this.clientWidth > 60) return;
+      if(this.scrollHeight > 4*Math.max(18, parseFloat(getComputedStyle(this).lineHeight) || 18) &&
+         $.trim(this.textContent).length > 12) bad = true;
+    });
+    return bad;
+  }
+  // "mit Kachel skalieren": Inhalt (Widget, Tabelle ...) wird auf die Kachelbreite gezoomt, kleiner
+  // UND groesser. Die Kachel selbst ist in der Groesse frei, der Inhalt bremst sie nicht mehr.
+  // EventCollector bei "mit Kachel skalieren": Schrift bleibt, nur die Diagrammhoehe folgt der Kachel
+  function ecFill(t) {
+    if(!t.getAttribute("data-h")) return;
+    $(t).find(".eventCollectorWidget").each(function(){
+      var ch = this.querySelectorAll("[_echarts_instance_]");
+      if(ch.length != 1) return;                          // noch nicht geladen bzw. mehrere Gauges
+      var cs = getComputedStyle(t), bottom = 0;
+      $(t).children("td").not(".tl-tools").children(":visible").not("style,script").each(function(){
+        bottom = Math.max(bottom, this.getBoundingClientRect().bottom);
+      });
+      var free = t.getBoundingClientRect().bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth) - bottom;
+      var h = Math.max(60, Math.floor(ch[0].offsetHeight + free));
+      if(Math.abs(h - ch[0].offsetHeight) > 1) ch[0].style.height = h + "px";   // das Modul zeichnet selbst neu
+    });
+  }
+  function scaleTile(t) {
+    ecFill(t);
+    // nur grosse Inhalte (Widget, Tabelle, Chart ...) skalieren - normale Schalter bleiben normal
+    var cells = $(t).children("td").not(".tl-head,.tl-tools,.tl-br").filter(function(){
+      if(this._tlSc) return true;                       // einmal als gross erkannt: bleibt (kein Pendeln)
+      var big = $(this).hasClass("tl-full") || $(this).find("canvas,iframe,table,[class*='controlminidash'],[class*='energyflow'],.SVGplot").length > 0;
+      if(!big) $(this).find("svg,img").each(function(){
+        if($(this).closest(".tl-rng,a").length) return;
+        var r = this.getBoundingClientRect();
+        if(r.width > 120 || r.height > 80) { big = true; return false; }
+      });
+      if(big) this._tlSc = true;
+      return big;
+    }).get();
+    $(t).children("td").removeClass("tl-sccell");
+    $(cells).addClass("tl-sccell");
+    cells.forEach(function(td){
+      var kids = $(td).children().not("style,script").get();
+      if(!kids.length || !td.clientWidth) return;
+      setZ(td, 0);
+      // natuerliche Breite des Inhalts messen (Zelle kurz auf Inhaltsbreite)
+      var o = td.style.cssText;
+      td.style.setProperty("width", "max-content", "important");
+      td.style.setProperty("flex", "none", "important");
+      td.style.setProperty("max-width", "none", "important");
+      var nat = td.scrollWidth, cs = getComputedStyle(td);
+      nat -= (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      td.style.cssText = o;
+      cs = getComputedStyle(td);
+      var have = td.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      if(nat < 8 || have < 8) return;
+      var z = Math.max(0.2, Math.min(4, have / nat));
+      setZ(td, z);
+      // feste Hoehe: passt es in der Hoehe nicht, weiter verkleinern
+      if(t.getAttribute("data-h") && scrollH(t) > t.clientHeight + 1) {
+        var over = scrollH(t) - t.clientHeight, ch = td.offsetHeight;
+        if(ch > over) {
+          var z2 = Math.max(0.2, z * (ch - over) / ch);
+          setZ(td, z2);
+        }
+      }
+    });
+  }
+  // Zoom gehoert der Zelle (CSS-Variable), nicht den Kind-Elementen: tauscht FHEM den Inhalt aus
+  // (z.B. SolarForecast schickt bei jedem Event die ganze Grafik), ist der neue Inhalt sofort
+  // eingepasst - kein kurzes Aufblitzen in Originalgroesse bis zum naechsten Layout
+  function setZ(td, z) {
+    if(z && td.querySelector(".eventCollectorWidget")) z = 0;   // nie zoomen: ECharts wird unscharf, Klicks treffen nicht
+    if(z && Math.abs(z - 1) > 0.001) {
+      var v = (+z).toFixed(4);
+      if(td.style.getPropertyValue("--tl-z") != v) td.style.setProperty("--tl-z", v);
+      td.classList.add("tl-zm");
+    } else if(td.classList.contains("tl-zm") || td.style.getPropertyValue("--tl-z")) {
+      td.classList.remove("tl-zm"); td.style.removeProperty("--tl-z");
+    }
+  }
+  function fitTile(t) {
+    var c = cfg.t[t.getAttribute("data-dev")] || {}, mode = c.fit || cfg.s.fit;
+    if(c.fit == "scale") { t.classList.remove("tl-wrapall"); return scaleTile(t); }
+    // Schalter-Zeile nicht zoomen (sie bricht um), nur grosse Inhalte einpassen
+    $(t).children("td").not(".tl-head,.tl-tools").filter(function(){
+      return !$(this).hasClass("tl-cmds") || $(this).hasClass("tl-full");
+    }).each(function(){
+      var td = this, kids = $(td).children().not("style,script,[_echarts_instance_]").get();
+      kids.forEach(function(k){ if(k.style.zoom) k.style.zoom = ""; });   // Altbestand
+      setZ(td, 0);
+      td.classList.toggle("tl-scroll", mode == "scroll");
+      // eingebettete Tabellen (Modul-HTML wie MPD, Kalender ...): passen sie nicht, duerfen ihre
+      // Zellen umbrechen statt winzig gezoomt oder Buchstabe fuer Buchstabe gequetscht zu werden
+      var tbls = $(td).find("table").not(".tl-grid").filter(function(){ return !$(this).closest(".tl-tblgrid,.tl-tbcells").length; });
+      // Merker an der Kachel (nicht an der Tabelle): ersetzt FHEM den Inhalt, gilt er sofort fuer die
+      // neue Tabelle - kein kurzes Aufblitzen der breiten Original-Tabelle
+      t.classList.remove("tl-wrapall");
+      if(mode == "clip" || !td.clientWidth) return;
+      var need = td.scrollWidth, have = td.clientWidth;
+      // nur Tabellen mit Text (Fernbedienungen/Symbolraster bleiben Raster und werden eingepasst)
+      var txtT = tbls.filter(function(){
+        return $(this).find("td").toArray().some(function(c){ return $.trim($(c).clone().children("table").remove().end().text()).length > 15; });
+      });
+      tbls = txtT;
+      // ausdruecklich "einpassen" an der Kachel gewaehlt: Tabelle bleibt wie sie ist und wird gezoomt
+      if(c.fit == "fit") tbls = $();
+      if(tbls.length && (need > have + 1 || tbls.toArray().some(squeezed))) {
+        t.classList.add("tl-wrapall");
+        need = td.scrollWidth;
+      }
+      if(mode != "fit") return;
+      if(need > have + 1) {
+        setZ(td, Math.max(0.2, have / need));
+      }
+    });
+  }
+
+  // Breite, die der Inhalt einer Kachel braucht. base = Breite, bis zu der Text/Schalter
+  // umbrechen duerfen. Zeile 1: Icon + Titel + Status, Zeile 2: Schalter nebeneinander.
+  // Mess-Cache: min-/max-Breite jeder Zelle haengt nur vom Inhalt ab (nicht von der Kachelbreite).
+  // Ein MutationObserver verwirft den Eintrag, sobald sich in der Kachel etwas aendert
+  // (Status, Widget ...); Benutzeraktionen (resetNeeds) leeren alles.
+  var mCache = (typeof WeakMap == "function") ? new WeakMap() : null, needMO = null;
+  function needWatch() {
+    if(needMO || !mCache || typeof MutationObserver != "function") return;
+    var box = $(".tl-groups")[0]; if(!box) return;
+    needMO = new MutationObserver(function(recs){
+      for(var i = 0; i < recs.length; i++) {
+        var n = recs[i].target;
+        // eigene Mess-/Layout-Schreibzugriffe auf Kachel und Zellen ignorieren
+        if(recs[i].type == "attributes" && (n.tagName == "TR" || n.tagName == "TD" || n.tagName == "TBODY" ||
+           (n.classList && (n.classList.contains("tl-edit") || n.classList.contains("tl-rng"))))) continue;
+        var el = n.nodeType == 1 ? n : n.parentNode, tr = el && el.closest ? el.closest("tr.tl-tile") : null;
+        if(tr && mCache) { mCache["delete"](tr); lyDirty++; }
+        if(tr && recs[i].type != "attributes") holdH(tr);
+      }
+    });
+    needMO.observe(box, { childList:true, subtree:true, characterData:true,
+                          attributes:true, attributeFilter:["class","style","src","width","height"] });
+  }
+  function needClear() { lyDirty++; if(mCache) mCache = new WeakMap(); }
+  // Gegen Zappeln: aendert FHEM den Inhalt einer Kachel, darf sie sofort wachsen, aber erst nach
+  // einer Weile wieder schrumpfen (kurze Zwischenstaende wie Stream-URL, Bild laedt noch ...).
+  function holdH(tr) {
+    if(!tr._tlH || tr.getAttribute("data-h")) return;
+    var h = tr._tlH;
+    if(!tr._tlHold || h > tr._tlHoldH) {
+      tr._tlHoldH = Math.max(h, tr._tlHoldH || 0);
+      tr.style.setProperty("--tl-holdh", tr._tlHoldH+"px");
+      tr.classList.add("tl-hold");
+    }
+    tr.classList.remove("tl-shrink");
+    clearTimeout(tr._tlHold);
+    tr._tlHold = setTimeout(function(){
+      // sanft auf die natuerliche Hoehe zuruecklaufen: Ziel messen, dann dorthin animieren
+      keepScroll();
+      tr.classList.remove("tl-hold");
+      var nat = tr.offsetHeight, from = tr._tlHoldH;
+      tr.classList.add("tl-hold");
+      tr._tlHold = null; tr._tlHoldH = 0;
+      if(nat >= from - 1) { tr.classList.remove("tl-hold"); return; }
+      requestAnimationFrame(function(){
+        if(tr._tlHold) return;                          // inzwischen neuer Inhalt: weiter halten
+        tr.classList.add("tl-shrink");
+        tr.style.setProperty("--tl-holdh", nat+"px");
+        setTimeout(function(){
+          if(tr._tlHold) return;
+          tr.classList.remove("tl-hold", "tl-shrink");
+        }, 520);
+      });
+    }, 2500);
+  }
+  function mSig(t) {
+    var c = t.classList;
+    return [c.contains("tl-big"), c.contains("tl-hidecmds"), c.contains("tl-tblgrid"),
+            $("body").hasClass("tl-mwrap-all"), $("body").hasClass("tl-mwrap-popup")].join("");
+  }
+  function mCells(t) {
+    var hide = t.classList.contains("tl-hidecmds");
+    return $(t).children("td").not(".tl-tools,.tl-br").filter(function(){
+      if(hide && this.classList.contains("tl-cmds")) return false;
+      return getComputedStyle(this).display != "none";
+    }).get();
+  }
+  // mehrere Kacheln auf einmal messen: alle Zellen schreiben, einmal lesen (min), schreiben, lesen (max)
+  // -> 2 Layout-Durchlaeufe fuer die ganze Seite statt 2 pro Zelle
+  function measureAll(ts) {
+    var todo = [];
+    ts.forEach(function(t){
+      var ce = mCache && mCache.get(t), sg = mSig(t);
+      if(ce && ce.sg == sg) return;
+      $(t).children("td").children().each(function(){ if(this.style.zoom) this.style.zoom = ""; });
+      todo.push({ t:t, sg:sg, tds:mCells(t), zm:$(t).children("td.tl-zm").removeClass("tl-zm").get() });
+    });
+    if(!todo.length) return;
+    var all = [];
+    todo.forEach(function(o){ o.tds.forEach(function(td){ all.push(td); }); });
+    var olds = all.map(function(td){ return td.style.cssText; });
+    var eb = $(todo.map(function(o){ return o.t; })).find(".tl-edit").css("display", "none");
+    // neutral messen: Status-unter-Name (tl-stack) und Popup-oben (tl-poptop) sind Folgen der
+    // Breite - mitgemessen wuerden sie sich selbst festhalten (Kachel bleibt breiter/umgebrochen)
+    var neu = todo.map(function(o){
+      var c = o.t.classList, r = [c.contains("tl-stack"), c.contains("tl-poptop")];
+      c.remove("tl-stack"); c.remove("tl-poptop"); return r;
+    });
+    var setM = function(mode){
+      all.forEach(function(td){
+        var st = td.style;
+        st.setProperty("flex", "none", "important");
+        st.setProperty("width", mode, "important");
+        st.setProperty("max-width", "none", "important");
+        if(td.classList.contains("tl-head")) st.setProperty("padding-right", "0", "important");
+      });
+    };
+    // Inhalte mit Mobile-/Desktop-Variante (id...-mobile / ...-desktop): gebraucht wird nur die kleine
+    // Variante - die grosse wird bei Platz einfach eingeblendet (variantByWidth). Sonst haelt die breite
+    // Desktop-Variante die Kachel gross und sie springt beim Loslassen wieder auf Desktopbreite.
+    var vp = [];
+    all.forEach(function(td){
+      $(td).find("[id$='-mobile']").each(function(){
+        var d = document.getElementById(this.id.slice(0, -7)+"-desktop");
+        if(d && d.parentNode === this.parentNode) vp.push({ m:this, d:d, mc:this.style.cssText, dc:d.style.cssText });
+      });
+    });
+    vp.forEach(function(v){ v.m.style.setProperty("display", "block", "important"); v.d.style.setProperty("display", "none", "important"); });
+    setM("min-content"); var mns = all.map(function(td){ return td.offsetWidth; });
+    setM("max-content"); var mxs = all.map(function(td){ return td.offsetWidth; });
+    vp.forEach(function(v){ v.m.style.cssText = v.mc; v.d.style.cssText = v.dc; });
+    all.forEach(function(td, i){ td.style.cssText = olds[i]; });
+    todo.forEach(function(o, i){ o.t.classList.toggle("tl-stack", neu[i][0]); o.t.classList.toggle("tl-poptop", neu[i][1]); });
+    eb.css("display", "");
+    todo.forEach(function(o){ o.zm.forEach(function(td){ td.classList.add("tl-zm"); }); });   // Zoom wieder an
+    var k = 0;
+    todo.forEach(function(o){
+      var cs = getComputedStyle(o.t);
+      var pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) +
+                parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+      var e = { sg:o.sg, pad:pad, tds:o.tds, mn:[], mx:[] };
+      o.tds.forEach(function(){ e.mn.push(mns[k]); e.mx.push(mxs[k]); k++; });
+      if(o.t.classList.contains("tl-tblgrid")) e.grid = gridNeed(o.t);
+      if(mCache) mCache.set(o.t, e); else o.t._tlM = e;
+    });
+  }
+  function measured(t) {
+    var e = mCache ? mCache.get(t) : t._tlM;
+    if(!e || e.sg != mSig(t)) { measureAll([t]); e = mCache ? mCache.get(t) : t._tlM; }
+    return e;
+  }
+
+  // Breite, die der Inhalt einer Kachel braucht. base = Breite, bis zu der Text/Schalter
+  // umbrechen duerfen. Zeile 1: Icon + Titel + Status, Zeile 2: Schalter nebeneinander.
+  function needPx(t, base, out) {
+    var m = measured(t), pad = m.pad;
+    base = Math.max(60, (base || 200) - pad);
+    var line1 = 0, other = 0, rich = 0, head = 0, state = 0, cMin = 0, cSum = 0, nc = 0;
+    var tds = m.tds, mns = m.mn, mxs = m.mx;
+    $(tds).each(function(i){
+      var td = $(this), mn = mns[i], mx = mxs[i];
+      if(!mx) return;
+      if(td.hasClass("tl-full"))       rich  = Math.max(rich, mx);              // Chart, Karte ...
+      else if(td.hasClass("tl-head"))  { line1 += mx; head = mx; }
+      else if(td.hasClass("tl-state") && !$(t).hasClass("tl-big")) { line1 += mx + 10; state = mx; }
+      else if(td.hasClass("tl-cmds")) {
+        // grosses Widget (z.B. controlminidash, Thermostat-Ring): eigene Zeile, zentriert
+        var wide = td.hasClass("tl-cmdwide");
+        if(wide) other = Math.max(other, mx);
+        else { cMin = Math.max(cMin, mn); cSum += mx; nc++; }   // nebeneinander
+      }
+      else other = Math.max(other, Math.min(mx, Math.max(mn, base)));     // darf umbrechen
+    });
+    if(nc) other = Math.max(other, Math.min(cSum + 8*(nc-1), Math.max(cMin, base)));
+    if(m.grid) rich = Math.max(rich, m.grid);           // Raster: mehrere Spalten
+    line1 = Math.min(line1, base*1.6);            // langer Status bricht um statt Kachel zu sprengen
+    if(out) $.extend(out, { pad:pad+1, head:head, state:state, other:other, rich:rich });
+    return Math.max(line1, other, rich) + pad + 1;
+  }
+
+  // Handy: Fensterbreite, auf Touch-Geraeten hoechstens die Bildschirmbreite. Breiter Inhalt kann
+  // die gemeldete Fensterbreite kurz vergroessern (Browser zoomt heraus) - das darf das Layout
+  // nicht zwischen Handy und Desktop umschalten lassen.
+  function isMobile() {
+    var w = window.innerWidth;
+    if(isTouch && window.screen && screen.width) w = Math.min(w, screen.width);
+    return w <= MOBILE_MAX;
+  }
+  function mobileWidth(t) { return t.getAttribute("data-mw") || cfg.s.mw || ""; }
+
+  // Optimale Reihen-Umbrueche (wie Blocksatz): moeglichst wenig Strecken in allen Reihen.
+  // fx[i] = feste Breite (vom Benutzer eingestellt) -> wird nie gestreckt.
+  function breakLines(bs, W, gap, fx) {
+    var n = bs.length, best = [0], prev = [];
+    for(var j = 1; j <= n; j++) {
+      best[j] = Infinity;
+      var sum = 0, flex = 0;
+      for(var i = j-1; i >= 0; i--) {
+        sum += bs[i] + (i < j-1 ? gap : 0);
+        if(!(fx && fx[i])) flex += bs[i];
+        if(sum > W + 0.5 && i < j-1) break;
+        var k = j-i, slack = Math.max(0, W - sum), cost;
+        if(flex > 0) { var s = slack/flex; cost = s*s*k; }     // Streckung der Auto-Kacheln
+        else cost = 4*(slack/W)*(slack/W);                     // nur feste: Luecke bleibt
+        cost += best[i] + 0.02;
+        if(cost < best[j]) { best[j] = cost; prev[j] = i; }
+      }
+    }
+    var lines = [];
+    for(var e = n; e > 0; e = prev[e]) lines.unshift([prev[e], e]);
+    return lines;
+  }
+  // Elemente in Reihen auf volle Breite W setzen: feste exakt, Auto-Elemente fuellen auf
+  // Umbruch-Gedaechtnis gegen Kipppunkte: liegt eine Reihe genau an der Grenze, wuerde jede
+  // Kleinigkeit (Status-Update, Wert im Slider) Kacheln zwischen zwei Reihen hin- und herschieben.
+  // Live-Updates behalten deshalb die zuletzt bewusst berechnete Aufteilung, solange sie mit
+  // wenigen Pixeln Stauchung noch passt. Neu verteilt wird bei Benutzeraktionen/Breitenwechsel.
+  var lineAnchor = {};
+  function lineKey(els, W) {
+    return Math.round(W)+"@"+els.map(function(e, i){
+      return e.getAttribute("data-dev") || e.getAttribute("data-grp") ||
+             $(e).find("tr.tl-tile").first().attr("data-dev") || ("#"+i);
+    }).join("|");
+  }
+  function linesFit(ls, bs, W, gap) {
+    var tol = Math.max(16, W*0.03);
+    return ls.every(function(l){
+      if(l[1]-l[0] < 2) return true;
+      var sum = 0; for(var i = l[0]; i < l[1]; i++) sum += bs[i] + (i > l[0] ? gap : 0);
+      return sum <= W + tol;
+    });
+  }
+  // Feste Reihen: hat der Benutzer eine Kachel breiter gezogen oder in eine Reihe geschoben,
+  // bleiben die Reihen so, wie er sie gebaut hat. Die anderen Kacheln der Reihe werden dafuer
+  // schmaler (bis SQ ihres Bedarfs) - erst wenn selbst das nicht reicht, wird die Reihe geteilt.
+  var SQ = 0.55;
+  function rsMap() { return cfg.rs[room] || {}; }
+  function uidOf(el) {
+    return el.getAttribute("data-dev") || $(el).find("tr.tl-tile").first().attr("data-dev") || "";
+  }
+  // Rasterbreite einer Einheit: Kachel -> cfg.t[dev].g, Stapel (Spalte) -> cfg.t[erste Kachel].cg
+  function unitG(u) {
+    if($(u).hasClass("tl-tcol")) return +((cfg.t[uidOf(u)] || {}).cg) || 0;
+    return +((cfg.t[u.getAttribute("data-dev")] || {}).g) || 0;
+  }
+  function setUnitG(u, g) {
+    var d = uidOf(u); if(!d) return;
+    var c = $.extend({}, cfg.t[d]);
+    if($(u).hasClass("tl-tcol")) c.cg = g; else { c.g = g; delete c.w; delete c.wa; }
+    cfg.t[d] = c;
+    if(!$(u).hasClass("tl-tcol")) applyTile($(u));
+  }
+  // kleinste Rasterbreite, bei der der Inhalt (umgebrochen) noch passt; "skalieren" darf frei
+  function gMinOf(u, tb) {
+    var W = ($(".tl-groups")[0] || tb).clientWidth;
+    var gap = +cfg.s.gap, step = (Math.max(50, W) + gap)/GRID, need = 0;
+    ($(u).is("tr.tl-tile") ? $(u) : $(u).find("tr.tl-tile")).each(function(){
+      if((cfg.t[this.getAttribute("data-dev")] || {}).fit == "scale") return;
+      try { need = Math.max(need, needPx(this, 1)); } catch(x) {}
+    });
+    return Math.max(MING, Math.min(GRID, Math.ceil((need + gap)/step - 0.15)));
+  }
+  // beginnt diese Kachel (bzw. ihr Stapel) eine Reihe? Nach dem Umbruch an der Oberkante gemessen
+  function rowStartOf(tr) {
+    var u = unitOf(tr)[0] || tr, p = $(u).prevAll(":visible").first()[0];
+    if(!p) return true;
+    return Math.abs(p.getBoundingClientRect().top - u.getBoundingClientRect().top) > 2;
+  }
+  function gridUnit(u) { return $(u).is("tr.tl-tile, .tl-tcol"); }
+  function rowsOfEls(els, bs, W, gap, fx) {
+    var m = rsMap();
+    if(!els.length || !m[uidOf(els[0])]) return null;
+    var ls = [], st = 0;
+    for(var i = 1; i <= els.length; i++)
+      if(i == els.length || m[uidOf(els[i])]) { ls.push([st, i]); st = i; }
+    var out = [];
+    ls.forEach(function(l){
+      var need = 0;
+      for(var i = l[0]; i < l[1]; i++) need += bs[i]*SQ + (i > l[0] ? gap : 0);
+      if(need <= W + 0.5) out.push(l);
+      else breakLines(bs.slice(l[0], l[1]), W, gap, fx ? fx.slice(l[0], l[1]) : null)
+             .forEach(function(x){ out.push([x[0]+l[0], x[1]+l[0]]); });
+    });
+    return out;
+  }
+  // aktuelle Reihen einer Gruppe (so wie sie gerade auf dem Schirm stehen) als feste Reihen merken
+  function snapRows(tb) {
+    if(!tb || isMobile()) return null;
+    var m = cfg.rs[room] = cfg.rs[room] || {}, top = null, rows = {}, ri = -1;
+    $(tb).children(":visible").each(function(){
+      var u = uidOf(this); if(!u) return;
+      var t = Math.round(this.getBoundingClientRect().top);
+      if(top === null || Math.abs(t - top) > 2) { ri++; top = t; m[u] = 1; } else delete m[u];
+      rows[u] = ri;
+    });
+    return rows;
+  }
+  // Reihen mit Rasterbreiten nach dem Verschieben wieder auf genau 24 Teile bringen:
+  // Neue Kachel bekommt einen fairen Anteil, die anderen geben anteilig ab (bzw. fuellen auf)
+  function normRows(tb) {
+    if(!tb) return;
+    var m = rsMap(), rows = [], cur = null;
+    $(tb).children(":visible").each(function(){
+      var u = uidOf(this);
+      if(!cur || m[u]) { cur = []; rows.push(cur); }
+      cur.push(this);
+    });
+    rows.forEach(function(row){
+      if(row.some(function(u){ return !gridUnit(u); })) return;
+      var gOf = unitG;
+      var known = row.filter(gOf), unk = row.filter(function(u){ return !gOf(u); });
+      if(!known.length) return;                               // Reihe ohne Raster: automatisch
+      var share = Math.max(MING, Math.round(GRID/row.length));
+      var rest = Math.max(known.length*MING, GRID - share*unk.length);
+      var ksum = known.reduce(function(a, u){ return a + gOf(u); }, 0);
+      var mn = row.map(function(u){ return gMinOf(u, tb); });
+      if(mn.reduce(function(a, b){ return a+b; }, 0) > GRID) mn = row.map(function(){ return MING; });  // passt nie: wie bisher
+      var sc = dash ? rest/ksum : 1;                           // Gruppen: Kacheln behalten ihre Breite (Gruppe waechst mit)
+      var gs = row.map(function(u, i){ return Math.max(mn[i], gOf(u) ? Math.round(gOf(u)*sc) : share); });
+      var tot = gs.reduce(function(a, b){ return a+b; }, 0), k;
+      // zu viel: bei der Kachel mit dem meisten Spielraum ueber ihrem Inhalts-Minimum abziehen
+      var room_ = function(){ var b = -1, bv = 0; gs.forEach(function(g, i){ if(g - mn[i] > bv) { bv = g - mn[i]; b = i; } }); return b; };
+      while(tot > GRID) { k = room_(); if(k < 0) break; gs[k]--; tot--; }
+      while(dash && tot < GRID) { k = gs.indexOf(Math.max.apply(null, gs)); gs[k]++; tot++; }
+      row.forEach(function(u, i){ setUnitG(u, gs[i]); });
+    });
+  }
+  // Status-Text hat sich in der Laenge geaendert: gesammelt hoechstens alle 800 ms neu ordnen
+  // (laufende Messwerte wie Leistung/Temperatur sollen nicht jede Sekunde alles neu rechnen)
+  var txT = null;
+  function txRelayout() {
+    if(txT) return;
+    txT = setTimeout(function(){ txT = null; relayout(); }, 800);
+  }
+  function justify(els, bs, W, gap, fx, useRows, gs, gref) {
+    if(gs) {                                   // Rasterbreite: exakt x/24 der tatsaechlichen Reihe
+      bs = bs.slice();
+      gs.forEach(function(g, i){ if(g) { bs[i] = Math.max(0, g/GRID*((gref || W)+gap) - gap); els[i]._tlB = bs[i]; } });
+    }
+    var key = lineKey(els, W), an = lineAnchor[key], ls = useRows ? rowsOfEls(els, bs, W, gap, fx) : null;
+    if(ls) {}
+    else if(an && an.n == els.length && linesFit(an.ls, bs, W, gap)) ls = an.ls;
+    else { ls = breakLines(bs, W, gap, fx); if(!an || an.n != els.length) lineAnchor[key] = { n:els.length, ls:ls }; }
+    ls.forEach(function(l){
+      var k = l[1]-l[0], sum = 0, flex = 0, fsum = 0, i;
+      for(i = l[0]; i < l[1]; i++) { sum += bs[i]; if(!(fx && fx[i])) flex += bs[i]; else fsum += bs[i]; }
+      var avail = W - gap*(k-1), extra = avail - sum;
+      // zu eng: zuerst geben die Auto-Kacheln nach (bis SQ), danach auch die festen
+      var sq = (extra < 0 && flex > 0) ? (avail - fsum)/flex : 0;
+      var fq = (extra < 0 && fsum > 0) ? (avail - flex*SQ)/fsum : 0;
+      for(i = l[0]; i < l[1]; i++) {
+        var f = fx && fx[i], w;
+        if(extra < 0 && flex > 0 && sq >= SQ - 0.001) w = f ? bs[i] : bs[i]*sq;
+        else if(extra < 0 && fsum > 0 && fq >= SQ - 0.001) w = f ? bs[i]*fq : bs[i]*SQ;
+        else if(extra < 0)  w = bs[i]*avail/sum;                // zu breit (Einzelelement)
+        else if(f)     w = bs[i];
+        else           w = bs[i] + (flex ? extra*bs[i]/flex : 0);
+        w = Math.max(0, Math.min(W, w) - (gs && gs[i] ? 0.15 : 0.6));   // etwas Luft gegen Rundung
+        els[i].style.flex = (f ? "0 0 " : "1 1 ")+w.toFixed(2)+"px";
+        els[i]._tlW = w;
+      }
+    });
+  }
+
+  // Gruppen, die "unter die vorige gestapelt" sind, in eine Spalte (div.tl-col) packen
+  var colSig = null;
+  function buildCols(box, editing) {
+    var st = cfg.st[room] || {};
+    var vis = function(g){ return editing || !$(g).is(".tl-empty,.tl-ghid"); };
+    var sig = $(box).find(".tl-grp").map(function(){
+      var k = this.getAttribute("data-grp");
+      return k+(st[k] ? "^" : "")+(vis(this) ? "" : "-");
+    }).get().join("|");
+    if(sig === colSig) return;
+    colSig = sig;
+    $(box).children(".tl-col").each(function(){ $(this).before($(this).children(".tl-grp")).remove(); });
+    var prev = null;
+    $(box).children(".tl-grp").each(function(){
+      if(!vis(this)) return;
+      if(st[this.getAttribute("data-grp")] && prev) {
+        if(!$(prev).hasClass("tl-col")) prev = $('<div class="tl-col"></div>').insertBefore(prev).append(prev)[0];
+        $(prev).append(this);
+        this.style.flex = "";
+      } else prev = this;
+    });
+  }
+
+  // Widgets mit Handy-/Desktop-Variante (z.B. minichart): Variante nach KACHELbreite waehlen,
+  // nicht nach Bildschirm. Inline-!important schlaegt das !important des Widgets.
+  // Der Kachelrahmen ist die Vorgabe: Variante nach Kachelbreite, unabhaengig vom Fenster. Zusaetzlich zum
+  // Layout-Durchlauf beobachtet jede Kachel mit solchem Paar ihre Breite selbst (Ziehen, Fensterwechsel,
+  // vom Widget neu aufgebauter Inhalt) - sonst bliebe die vom Widget per Fensterbreite gewaehlte Variante.
+  var vbwRO = window.ResizeObserver ? new ResizeObserver(function(es){
+    es.forEach(function(e){
+      var t = e.target, w = Math.round(t.clientWidth);
+      if(t._tlVW === w || t.classList.contains("tl-resizing")) return;
+      t._tlVW = w; variantByWidth(t, true);
+    });
+  }) : null;
+  function variantByWidth(t, noObs) {
+    if(!noObs && vbwRO && !t._tlVO && $(t).find("[id$='-mobile']").length) { t._tlVO = 1; vbwRO.observe(t); }
+    $(t).find("[id$='-mobile']").each(function(){
+      var id = this.id.slice(0, -7), mob = this;
+      var desk = document.getElementById(id+"-desktop");
+      if(!desk || desk.parentNode !== mob.parentNode) return;
+      var td = $(mob).closest("td")[0];
+      if(!td || !td.offsetParent) return;
+      var w = $(t).width();                                   // Inhaltsbreite der Kachel
+      // Umschaltpunkt = Mitte zwischen den beiden Varianten (Breite je aus dem Element selbst): knapp ueber
+      // der Mobile-Breite waere die Desktop-Variante winzig eingepasst, deshalb erst, wenn sie gut lesbar ist
+      var mw = parseFloat(mob.style.width) || mob.offsetWidth || 365;
+      var dw = parseFloat(desk.style.width) || mw*2;
+      var useDesk = w >= (mw + dw)/2;
+      mob.style.setProperty("display", useDesk ? "none" : "block", "important");
+      desk.style.setProperty("display", useDesk ? "block" : "none", "important");
+      desk.style.zoom = "";                                   // breite Variante einpassen
+      if(useDesk && desk.offsetWidth > w) desk.style.zoom = (w / desk.offsetWidth).toFixed(3);
+    });
+  }
+
+  // eCharts in Kacheln: Hintergrund durchsichtig (Kachelfarbe), Schrift in Design-Farben,
+  // Breite = Kachelbreite. Auch nach jedem setOption des Moduls (Longpoll) erneut.
+  function chartColors() {
+    var cs = getComputedStyle(document.documentElement);
+    var v = function(n){ return cs.getPropertyValue(n).trim(); };
+    return { fg:v("--tl-fg"), mu:v("--tl-muted"), bd:v("--tl-border") };
+  }
+  function chartStyle(inst) {
+    if(inst._tlBusy) return;
+    inst._tlBusy = true;
+    try {
+      var o = inst.getOption() || {}, c = chartColors();
+      var ax = function(a){ return (a || []).map(function(){
+        return { axisLabel:{ color:c.mu }, nameTextStyle:{ color:c.mu }, axisLine:{ lineStyle:{ color:c.bd } } }; }); };
+      inst.setOption({
+        backgroundColor: "transparent", textStyle: { color:c.fg },
+        legend: (o.legend || []).map(function(){ return { textStyle:{ color:c.fg }, pageTextStyle:{ color:c.fg } }; }),
+        title:  (o.title  || []).map(function(){ return { textStyle:{ color:c.fg } }; }),
+        xAxis: ax(o.xAxis), yAxis: ax(o.yAxis)
+      });
+    } catch(e) {}
+    inst._tlBusy = false;
+  }
+  function themeCharts(t) {
+    var E = window.echarts;
+    if(!E || !E.getInstanceByDom || cfg.s.charts === false) return;
+    $(t).find("[_echarts_instance_]").each(function(){
+      var el = this, inst = E.getInstanceByDom(el);
+      if(!inst) return;
+      if(!inst._tlWrap) {                                    // spaetere setOption-Aufrufe des Moduls
+        var orig = inst.setOption;
+        inst.setOption = function(){
+          var r = orig.apply(this, arguments);
+          if(!inst._tlBusy && cfg.s.charts !== false) chartStyle(inst);
+          return r;
+        };
+        inst._tlWrap = true;
+      }
+      // nur neu einfaerben, wenn sich das Design geaendert hat (sonst zeichnet jede Neuanordnung alle Charts neu)
+      var sig = document.documentElement.getAttribute("data-tl-theme")+"|"+cfg.s.accent+"|"+
+                getComputedStyle(document.documentElement).getPropertyValue("--tl-surface");
+      if(inst._tlSig !== sig) { inst._tlSig = sig; chartStyle(inst); }
+      // auf Kachelbreite statt fester Pixel (Modul setzt z.B. 420px / 1150px)
+      if(el.style.width != "100%") { el.style.width = "100%"; el.style.marginLeft = "0px"; }
+      el.style.zoom = "";
+      if(!el._tlRz) {                                         // nach dem Layout neu zeichnen
+        el._tlRz = requestAnimationFrame(function(){
+          el._tlRz = 0;
+          if(Math.abs((el._tlW || 0) - el.clientWidth) > 2) { el._tlW = el.clientWidth; try { inst.resize(); } catch(e) {} }
+        });
+      }
+    });
+  }
+
+  // Schalter-Zellen einordnen: grosse Widgets (min. Breite > 180px) bekommen eine eigene Zeile
+  var lyId = 0;
+  function classifyCmds(t) { if(t._tlCl !== lyId) classifyAll([t]); }
+  function classifyAll(ts) {
+    // immer im neutralen Zustand messen (Inline-!important ueberstimmt tl-cmdwide und Mindestbreiten),
+    // sonst veraendert die Einstufung selbst das Messergebnis und es pendelt hin und her.
+    // Alle Kacheln auf einmal: schreiben, einmal lesen, zuruecksetzen.
+    var tds = [];
+    ts.forEach(function(t){
+      t._tlCl = lyId;
+      var ce = mCache && mCache.get(t);
+      if(ce && ce.sg == mSig(t)) return;                 // Inhalt unveraendert -> Einstufung bleibt
+      $(t).children("td.tl-cmds").not(".tl-full").each(function(){
+        if(getComputedStyle(this).display != "none") tds.push(this);
+      });
+    });
+    if(!tds.length) return;
+    var olds = tds.map(function(td){ return td.style.cssText; });
+    tds.forEach(function(td){
+      var st = td.style;
+      st.setProperty("flex", "none", "important");
+      st.setProperty("min-width", "0", "important");
+      st.setProperty("width", "min-content", "important");
+    });
+    var mns = tds.map(function(td){ return td.offsetWidth; });
+    tds.forEach(function(td, i){
+      td.style.cssText = olds[i];
+      var w = mns[i] > 180;
+      if(td.classList.contains("tl-cmdwide") != w) td.classList.toggle("tl-cmdwide", w);   // nur echte Aenderungen
+    });
+  }
+
+
+  // Tabellen-Raster (z.B. DOIF uiTable): alle Felder gleich breit = breitestes Feld.
+  // Auf schmalen Kacheln hoechstens halbe Breite (2 Spalten), Namen werden dann getrennt.
+  // Zeilen, in denen JEDE Zelle ein Widget ist (z.B. DOIF uiTable mit zwei Thermostaten je Zeile):
+  // dann sind die Zellen selbst die Felder des Rasters, nicht die Zeilen
+  var WSEL = ".fhemWidget,[class*='_widget'],svg,canvas,img";
+  function gridItems(tb) {
+    var rows = $(tb).children("tr"), cells = rows.length > 0;
+    rows.each(function(){
+      var tds = $(this).children("td");
+      if(tds.length < 2 || tds.filter(function(){ return $(this).find(WSEL).length > 0; }).length < tds.length) cells = false;
+    });
+    $(tb).toggleClass("tl-tbcells", cells);
+    return cells ? rows.children("td") : rows;
+  }
+  function gridRowMax(tb) {
+    var mx = 0;
+    gridItems(tb).each(function(){
+      var st = this.style, old = st.cssText;
+      st.setProperty("width", "max-content", "important");
+      st.setProperty("max-width", "none", "important");
+      mx = Math.max(mx, this.offsetWidth);
+      st.cssText = old;
+    });
+    return mx;
+  }
+  // Wunschbreite eines Tabellen-Rasters: bis zu 4 gleich breite Spalten nebeneinander
+  function gridNeed(t) {
+    var need = 0, wasN = t.classList.contains("tl-tbnarrow");
+    if(wasN) t.classList.remove("tl-tbnarrow");         // Normalzustand messen (siehe gridCells)
+    $(t).find("td:not(.tl-head) table > tbody").each(function(){
+      var n = gridItems(this).length, cols = Math.min(n, 4);
+      if(n) need = Math.max(need, cols*gridRowMax(this) + (cols-1)*8);
+    });
+    if(wasN) t.classList.add("tl-tbnarrow");
+    return need;
+  }
+  function gridCells(t) {
+    if(!$(t).hasClass("tl-tblgrid")) return;
+    $(t).find("td:not(.tl-head) table > tbody").each(function(){
+      var tb = this, rows = $(tb).children("tr").get();
+      if(!rows.length) return;
+      $(tb).closest("table").attr("lang", "de");          // fuer Silbentrennung
+      // immer im Normalzustand messen: die schmale Schrift (tl-tbnarrow) wuerde sonst die
+      // Messung veraendern und bei jedem Werte-Update zwischen schmal/normal pendeln lassen
+      var wasN = $(t).hasClass("tl-tbnarrow");
+      if(wasN) t.classList.remove("tl-tbnarrow");
+      var mx = gridRowMax(tb);
+      var w = tb.clientWidth || $(t).width(), half = Math.floor((w - 8) / 2);
+      var narrow = mx > half && w < 700 && !$(tb).hasClass("tl-tbcells");   // Widgets nicht umbrechen
+      t.classList.toggle("tl-tbnarrow", narrow);
+      var cell = narrow ? Math.max(110, half) : Math.ceil(mx);
+      if(tb.style.getPropertyValue("--tl-cell") != cell+"px") tb.style.setProperty("--tl-cell", cell+"px");
+      // Widget-Zellen schmaler als das Widget (Handy): Widget passend verkleinern statt abschneiden
+      if($(tb).hasClass("tl-tbcells")) $(tb).children("tr").children("td").each(function(){
+        var td = this, kids = $(td).children().get();
+        kids.forEach(function(k){ k.style.zoom = ""; });
+        var avail = td.clientWidth - 16, need = 0;
+        kids.forEach(function(k){ need = Math.max(need, k.scrollWidth || k.offsetWidth); });
+        if(need > avail && avail > 50) {
+          var z = (avail / need).toFixed(3);
+          kids.forEach(function(k){ k.style.zoom = z; });
+        }
+      });
+    });
+  }
+
+  // Passt der Status nicht neben den Titel -> als Untertitel unter den Titel
+  // Handy: Kachel nur halb breit (neben einer zweiten) -> Status immer in Zeile 2, nie rechts daneben
+  function stackStates(ts) {
+    ts = ts.filter(function(t){ return $(t).hasClass("tl-tile"); });
+    ts.forEach(function(t){ t.classList.remove("tl-stack"); });
+    var box = $(".tl-groups")[0], W = box ? box.clientWidth : 0, mob = isMobile();
+    var st = ts.map(function(t){
+      var h = $(t).children("td.tl-head")[0], s = $(t).children("td.tl-state")[0];
+      if(!h || !s || $(s).hasClass("tl-full") || $(t).hasClass("tl-big")) return false;
+      if(mob && W && t.offsetWidth < W - 4) return true;          // halbe Breite: Status umbrechen
+      if(!s.offsetHeight) return false;
+      return s.offsetTop > h.offsetTop + h.offsetHeight/2;
+    });
+    ts.forEach(function(t, i){ if(st[i]) t.classList.add("tl-stack"); });
+  }
+
+  // Schutz gegen Aufschaukeln: zu viele tatsaechliche Neuberechnungen in kurzer Zeit
+  // -> kurz pausieren, danach einmal sicher neu berechnen (nie veraltet stehen bleiben)
+  var lyTimes = [], lyFrozen = 0, lyTimer;
+  // gemerkte Breiten vergessen (nach Benutzeraktion: Fensterbreite, Editor, Bearbeiten, Design)
+  function resetNeeds() { needClear(); lineAnchor = {}; $("tr.tl-tile").each(function(){ this._tlNeed = 0; this._tlMob = 0; }); }
+
+  // Inhalt zeigen, sobald die erste Anordnung steht (zwei Frames warten: Widgets passen sich an)
+  // Freigabe erst, wenn sich die Anordnung beruhigt hat (nachgeladene Widgets loesen weitere
+  // Anordnungen aus): 150 ms ohne neue Anordnung -> zeigen
+  var revealed = false, revT = null;
+  function revealSoon() {
+    if(revealed) return;
+    clearTimeout(revT);
+    revT = setTimeout(function(){
+      revealed = true;
+      if(window.tlReveal) window.tlReveal();
+    }, 150);
+  }
+
+  // Messen (min-/max-content) und Hoehe-Halten aendern die Seite fuer einen Augenblick. Der Browser
+  // verschiebt dabei die Scrollposition (ganz unten: Seite kurz kuerzer -> nach oben gezogen).
+  // Ist die Seite danach gleich hoch wie vorher, war die Verschiebung nur ein Zwischenstand -> zuruecksetzen.
+  function keepScroll() {
+    var de = document.documentElement, y0 = window.scrollY, h0 = de.scrollHeight;
+    Promise.resolve().then(function(){                    // nach dem Layout-Code, vor dem Zeichnen
+      if(Math.abs(window.scrollY - y0) > 1 && Math.abs(de.scrollHeight - h0) <= 1) {
+        var y1 = window.scrollY;
+        window.scrollTo(window.scrollX, y0);
+        if(DBG.on()) DBG.add("scrollfix", { from: Math.round(y1), to: Math.round(y0) });
+      }
+    });
+  }
+
+  function relayout(force, keep) {
+    needWatch();
+    if(force && !keep) resetNeeds();
+    if(layoutQueued) return;
+    if(!force && Date.now() < lyFrozen) {
+      if(!lyTimer) lyTimer = setTimeout(function(){ lyTimer = null; relayout(true, true); }, lyFrozen - Date.now() + 20);
+      return;
+    }
+    layoutQueued = true;
+    (window.requestAnimationFrame || setTimeout)(function(){
+      var now = Date.now();
+      keepScroll();
+      if(DBG.on()) {                                       // Debug: Dauer des Layoutlaufs
+        var dt0 = performance.now();
+        Promise.resolve().then(function(){ DBG.add("lay", { f:!!force, ms:Math.round(performance.now() - dt0) }); DBG.watchTiles(); });
+      }
+      lyTimes = lyTimes.filter(function(t){ return now - t < 2000; });
+      lyTimes.push(now);
+      if(lyTimes.length > 25) { lyFrozen = now + 1500; lyTimes = []; }
+      layoutQueued = false;
+      var box = $(".tl-groups")[0];
+      if(!box || !box.clientWidth) return;
+      var min = +cfg.s.min, gap = +cfg.s.gap, W = box.clientWidth;
+      var lay = curLayout(), editing = $("body").hasClass("tl-editing"), mob = isMobile();
+      // Nichts geaendert (Breite, Modus, Anzahl der Kacheln, Inhalte, Einstellungen) -> kein neues Layout.
+      // Ein erzwungenes relayout(true) laeuft immer.
+      var nT = box.getElementsByClassName("tl-tile").length, nH = box.getElementsByClassName("tl-hidden").length;
+      var sig = [lyDirty, W, editing, mob, lay, nT, nH, cfg.s.min, cfg.s.gap].join("|");
+      if(!force && sig === lySig) { try { performance.mark("tl:skip"); } catch(e) {} return; }
+      lySig = sig; lyT0 = performance.now(); lyForce = !!force;
+      // Handy kompakt (wie f18 "Wrap columns"): nur Name, Status und Popup-Menue
+      $("body").toggleClass("tl-mwrap-all",   mob && cfg.s.mwrap == "all")
+               .toggleClass("tl-mwrap-popup", mob && cfg.s.mwrap == "popup");
+      var half = (W - gap)/2, pageW = W;               // Bezug fuer die Rasterbreite g: die Seite
+      // alle sichtbaren Kacheln vorab gesammelt einordnen und messen (wenige Layout-Durchlaeufe)
+      lyId++;
+      var allT = $(".tl-groups tr.tl-tile").filter(function(){ return this.offsetParent !== null; }).get();
+      classifyAll(allT);
+      measureAll(allT);
+      $(".slider_widget, .colorpicker_bri").each(function(){       // FHEM-Slider ohne Ersatz
+        if(!this._tlRng && this.activateFn) try { this.activateFn(); } catch(e) {}
+      });
+
+      // 1. Wunschbreite jeder Kachel
+      // ng = ohne Rasterbreite (g): Inhaltsbreite. Die Gruppe richtet sich danach, nicht nach g -
+      // g bezieht sich auf die Breite der Gruppe selbst, nicht der Seite (sonst sprengt eine
+      // breit gezogene Kachel die Gruppe auf Seitenbreite und schiebt die Nachbargruppe nach unten)
+      var basis = function(t, ng){
+        if($(t).hasClass("tl-plot")) return W;
+        if(mob) {
+          var mw = mobileWidth(t);
+          if(mw == "full") return W;
+          if(t.classList.contains("tl-scale")) return mw == "half" || !mw ? half : W;
+          if(mw == "half") return half;
+          // halb, wenn nichts Grosses drin ist und Titel/Status/Schalter halbwegs passen
+          // einmal "ganz" bleibt "ganz", bis der Benutzer etwas aendert (kein Hin-und-Her)
+          if(t._tlMob === W) return W;
+          var o = {};
+          needPx(t, half, o);
+          var fits = !o.rich && o.other + o.pad <= half + 1 && o.head + o.pad <= half*1.2;
+          // nur Widgets/Name halten "ganz" fest - ein langer Status zaehlt live (Zwischenstatus)
+          t._tlMob = fits ? half : W;
+          return (fits && o.state + o.pad <= half*1.2) ? half : W;
+        }
+        var aw = t.getAttribute("data-w"), b, ag = ng ? 0 : (+t.getAttribute("data-g") || 0);
+        if(ag) b = ag/GRID*(W+gap) - gap;              // Raster: Anteil der Reihe (genau in justify)
+        else if(aw == "auto" && t.classList.contains("tl-scale")) b = min;   // Inhalt skaliert mit
+        else if(aw == "auto" && t.classList.contains("tl-plotsrc")) b = Math.min(W, 820);   // Plot: Originalbreite
+        else if(aw == "auto") {
+          // Inhaltsbreite darf nur wachsen (Widgets, die sich selbst an die Breite anpassen,
+          // wuerden sonst zwischen schmal und breit pendeln) - Reset bei Benutzeraktion
+          // Nur Widgets/Inhalt merken - der Status-Text zaehlt live (ein kurzer Zwischenstatus wie
+          // "set_brightness 120" darf die Kachel nicht dauerhaft verbreitern und die Reihe umwerfen)
+          var no = {}, n = needPx(t, min, no);
+          var sticky = Math.max(no.head || 0, no.other || 0, no.rich || 0) + (no.pad || 0);
+          t._tlNeed = Math.max(t._tlNeed || 0, sticky);
+          b = Math.max(min, n, t._tlNeed);
+        }
+        else { var w = +aw || 1; b = w >= MAXW ? W : w*min + (w-1)*gap; }   // Maximum = ganze Reihe
+        if(!mob && !t.classList.contains("tl-scale") && !$(t).hasClass("tl-plot")) { try { b = Math.max(b, needPx(t, 1)); } catch(e) {} }
+        if(ng) return Math.min(W, b);
+        t._tlB = Math.min(W, b);                     // Grundbreite vor dem Auffuellen (fuer Resize)
+        return t._tlB;
+      };
+      var tilesOf = function(el){
+        return $(el).find("tr.tl-tile, tr.tl-plot").filter(function(){
+          return editing || !$(this).hasClass("tl-hidden");
+        }).get();
+      };
+      // feste Hoehe = exakt (Handy: Mindesthoehe, damit nichts abgeschnitten wird)
+      var tileH = function(t){
+        var ch = +t.getAttribute("data-h") || 0;
+        // Hoehe manuell = data-h gesetzt (unabhaengig von der Breite): exakt wie eingestellt,
+        // darf kleiner als die Nachbarn sein. Hoehe auto = keine data-h: streckt sich bis zur Reihenkante.
+        if(ch) {
+          t.style.minHeight = "0px";                   // CSS-Mindesthoehe (--tl-rowh) aufheben: Untergrenze ist nur der Inhalt (finish)
+          t.style.height    = ch+"px";
+          t.style.alignSelf = "flex-start";
+        } else {
+          t.style.minHeight = "";
+          t.style.height    = "";
+          t.style.alignSelf = mob ? "" : "flex-start"; // auto = eigene Inhaltshoehe, nicht an die hoechste Nachbarkachel angleichen
+        }
+      };
+      // feste Breite = vom Benutzer eingestellt (nicht auf dem Handy, dort halb/ganz)
+      var fixed = function(t){
+        return !mob && $(t).hasClass("tl-tile") && (t.getAttribute("data-w") != "auto" || !!t.getAttribute("data-g"));
+      };
+
+      // Einheiten in einem Container: Kacheln, Plots oder Kachel-Spalten (gestapelte Kacheln)
+      var unitsOf = function(tbs){
+        var us = [];
+        $(tbs).each(function(){
+          buildTileCols(this, editing);
+          $(this).children("tr.tl-tile, tr.tl-plot, .tl-tcol").each(function(){
+            if($(this).hasClass("tl-tcol")) {
+              var ms = $(this).find("tr.tl-tile").filter(function(){
+                return editing || !$(this).hasClass("tl-hidden"); }).get();
+              if(!ms.length) return;
+              ms.forEach(tileH);
+              ms.forEach(classifyCmds);
+              var cb = 0, cfx = true;
+              $(this).children().each(function(){           // Ebene: Kachel oder Reihe
+                var rt = $(this).hasClass("tl-trow") ? $(this).children("tr.tl-tile").get() : [this];
+                var rb = 0;
+                rt.forEach(function(t, i){
+                  var b0 = basis(t), f0 = fixed(t);
+                  if(!f0) cfx = false;
+                  t.style.flex = (f0 ? "0 0 " : "1 1 ")+Math.max(0, b0 - 0.6).toFixed(1)+"px";
+                  rb += b0 + (i ? gap : 0);
+                });
+                if($(this).hasClass("tl-trow") || !$(this).is("tr")) { cb = Math.max(cb, rb); }
+                else { this.style.flex = ""; cb = Math.max(cb, rb); }
+              });
+              var cgv = mob ? 0 : unitG(this);
+              if(cgv) cb = cgv/GRID*(W+gap) - gap;
+              us.push({ el:this, ts:ms, b:Math.min(W, cb), fx:cfx || !!cgv, g:cgv });
+            } else if(editing || !$(this).hasClass("tl-hidden")) {
+              tileH(this);
+              if($(this).hasClass("tl-tile")) classifyCmds(this);
+              us.push({ el:this, ts:[this], b:basis(this), fx:fixed(this),
+                        g: mob ? 0 : (+this.getAttribute("data-g") || 0) });
+            }
+          });
+        });
+        return us;
+      };
+      var place = function(us, w, rows){
+        justify(us.map(function(u){ return u.el; }), us.map(function(u){ return u.b; }), w, gap,
+                us.map(function(u){ return u.fx; }), rows && !mob, us.map(function(u){ return u.g || 0; }), pageW);
+      };
+      var finish = function(us){
+        var ts = [].concat.apply([], us.map(function(u){ return u.ts; }));
+        // gestauchte Kacheln (feste Reihen): Auswahllisten u.ae. duerfen schmaler werden
+        ts.forEach(function(t){ t.classList.toggle("tl-sqz", !mob && !!t._tlB && t._tlW != null && t._tlW < t._tlB - 4); });
+        stackStates(ts);
+        ts.forEach(gridCells);
+        ts.forEach(variantByWidth);
+        ts.forEach(themeCharts);
+        ts.forEach(function(t){ if($(t).hasClass("tl-tile")) fitTile(t); });
+        // Popup-Menue in die Kopfzeile (neben Name und Status), wenn die Kachel breit genug ist
+        var compact = mob && (cfg.s.mwrap == "all" || cfg.s.mwrap == "popup");
+        ts.forEach(function(t){
+          var pt = false;
+          // Popup-Zelle am Inhalt erkennen (die Klasse setzt das Widget erst spaeter)
+          $(t).children("td.tl-cmds").filter(function(){ return $(this).find(".fhem-popup-btn,.popup_widget").length > 0; })
+              .addClass("fhem-popup-td");
+          if($(t).hasClass("tl-tile") && $(t).children("td.fhem-popup-td").length) {
+            var o = {}; needPx(t, 0, o);                       // passt Name (+ Status) + Knopf in Zeile 1?
+            var avail = t.clientWidth - o.pad;
+            if(!$(t).hasClass("tl-big") && o.head + o.state + 54 <= avail) {
+              pt = true; t.classList.remove("tl-stack");      // Name, Status und Knopf in einer Zeile
+            } else pt = $(t).is(".tl-stack,.tl-big") && o.head + 44 <= avail;
+          }
+          t.classList.toggle("tl-poptop", pt);
+        });
+        // allgemein: Inhalt darf nie abgeschnitten werden (z.B. Schalter, die in eine zweite Zeile
+        // umbrechen). Passt er nicht in die aktuelle Hoehe, wird der gemessene Bedarf als Mindesthoehe
+        // gesetzt. --tl-holdh mitziehen, sonst drueckt die gehaltene Hoehe (!important) die Kachel klein.
+        ts.forEach(function(t){
+          // Inhalt wird nie abgeschnitten: manuelle Hoehe kann nicht unter den Inhalt. Ausnahme:
+          // "mit Kachel skalieren" (tl-scale) - dort darf die Kachel kleiner werden, der Inhalt skaliert.
+          if(!$(t).hasClass("tl-tile") || $(t).hasClass("tl-scale") || scrollH(t) <= t.clientHeight + 2) return;
+          var need = scrollH(t);
+          t.style.minHeight = need + "px";
+          if(need > (t._tlHoldH || 0)) { t._tlHoldH = need; t.style.setProperty("--tl-holdh", need + "px"); }
+        });
+        // aktuelle Hoehe jeder Kachel mitschreiben (fuer holdH), ohne Layout zu erzwingen
+        if(hRO) ts.forEach(function(t){ if(!t._tlHRO) { t._tlHRO = 1; hRO.observe(t); } });
+        lyEnd = Date.now();
+        try { performance.measure("tl:layout"+(lyForce ? "!" : ""), { start:lyT0, end:performance.now() }); } catch(e) {}
+        revealSoon();
+      };
+
+      if(lay == "flat") {                               // ohne Gruppen: ein durchgehender Fluss
+        var fu = unitsOf($(box).find(".tl-grp" + (editing ? "" : ":not(.tl-ghid)") + " table.tl-grid > tbody").get());
+        place(fu, W);
+        finish(fu);
+        return;
+      }
+
+      // 2. Gruppen: natuerliche Breite = alle Einheiten in einer Reihe
+      buildCols(box, editing);
+      var ginfo = function(g){
+        var us = $(g).hasClass("tl-collapsed") ? [] : unitsOf($(g).find("table.tl-grid > tbody").get());
+        // g (Raster, 24 Teile) bezieht sich auf die Seitenbreite: Kachelbreite = g/24 der Seite, egal in
+        // welcher Gruppe. Die Gruppe ist damit genau so breit wie ihre breiteste Reihe - sie waechst und
+        // schrumpft mit den Kacheln (Hoehe ebenso), und zwei Gruppen nebeneinander bleiben stabil.
+        var nat = us.length ? us.reduce(function(a, u){ return a+u.b; }, 0) + gap*(us.length-1) : min;
+        return { g:g, us:us, nat: Math.min(W, Math.max(min, nat)),
+                 fixed: !dash && us.length > 0 && us.every(function(u){ return u.fx; }) };
+      };
+      // Einheiten = einzelne Gruppen oder Spalten aus gestapelten Gruppen
+      var units = $(box).children(".tl-grp, .tl-col").filter(function(){
+        if($(this).hasClass("tl-col"))                   // Spalte nur, wenn eine Gruppe sichtbar ist
+          return editing || $(this).children(".tl-grp").not(".tl-empty,.tl-ghid").length > 0;
+        return editing || !$(this).is(".tl-empty,.tl-ghid");
+      }).get();
+      var info = [];
+      var uinfo = units.map(function(u){
+        var gs = $(u).hasClass("tl-col") ? $(u).children(".tl-grp").filter(function(){
+                   return editing || !$(this).is(".tl-empty,.tl-ghid"); }).get() : [u];
+        var is = gs.map(ginfo);
+        info = info.concat(is);
+        var nat = Math.max.apply(null, is.map(function(o){ return o.nat; }).concat([min]));
+        return { nat: lay == "stack" ? W : nat, fixed: !dash && lay != "stack" && is.every(function(o){ return o.fixed; }) };
+      });
+      justify(units, uinfo.map(function(o){ return o.nat; }), W, gap, uinfo.map(function(o){ return o.fixed; }));
+      // 3. Kacheln je Gruppe auf deren tatsaechliche Breite verteilen
+      info.forEach(function(o){
+        var gw = o.g.getBoundingClientRect().width || W;
+
+        place(o.us, gw, true);
+        // Raster zum Orientieren (nur beim Bearbeiten sichtbar): 48 Teile der Gruppenbreite + waagrechte Linien
+        var tb = $(o.g).find("table.tl-grid > tbody")[0];
+        if(tb) { tb.style.setProperty("--tl-gs", ((pageW + gap)/GRID).toFixed(3)+"px"); tb.style.setProperty("--tl-gg", gap+"px"); tb.style.setProperty("--tl-gv", (U*4)+"px"); }
+      });
+      finish([].concat.apply([], info.map(function(o){ return o.us; })));
+    });
+  }
+
+  // Kacheln mit "unter die vorige Kachel stapeln" in eine Spalte (div.tl-tcol) packen.
+  // Nur Desktop/Tablet - auf dem Handy steht ohnehin alles untereinander.
+  // Spalten (div.tl-tcol) aus gestapelten Kacheln; innerhalb einer Spalte koennen Kacheln
+  // auch nebeneinander stehen (div.tl-trow). Flags pro Raum: su = darunter, sb = daneben.
+  function buildTileCols(tb, editing) {
+    var su  = function(tr){ return getSu(tr.getAttribute("data-dev")); };
+    var sb  = function(tr){ return getSb(tr.getAttribute("data-dev")); };
+    var vis = function(tr){ return editing || !$(tr).hasClass("tl-hidden"); };
+    var mobile = isMobile();
+    var sig = (mobile ? "m" : "d")+$(tb).find("tr.tl-tile").map(function(){
+      return this.getAttribute("data-dev")+(su(this) ? "^" : "")+(sb(this) ? ">" : "")+(vis(this) ? "" : "-");
+    }).get().join("|");
+    if(tb._tlSig === sig) return;
+    tb._tlSig = sig;
+    $(tb).find(".tl-colunstack").remove();              // Knopf nicht mit auspacken
+    $(tb).find(".tl-trow").each(function(){ $(this).before($(this).children()).remove(); });
+    $(tb).children(".tl-tcol").each(function(){ $(this).before($(this).children()).remove(); });
+    $(tb).find("tr.tl-tile").each(function(){ this.style.flex = ""; });
+    var unit = null, last = null;          // letzte Einheit (Kachel oder Spalte), letzte Kachel
+    $(tb).children("tr").each(function(){
+      if(!$(this).hasClass("tl-tile")) { if($(this).hasClass("tl-plot")) unit = last = null; return; }
+      if(!vis(this)) return;
+      var inCol = last && $(last).closest(".tl-tcol").length;
+      if(sb(this) && inCol) {                           // neben die vorige Kachel (in der Spalte)
+        var row = $(last).parent(".tl-trow");
+        if(!row.length) row = $('<div class="tl-trow"></div>').insertBefore(last).append(last);
+        row.append(this);
+      } else if(su(this) && unit) {                      // unter die vorige Einheit
+        if(!$(unit).hasClass("tl-tcol")) {
+          unit = $('<div class="tl-tcol"></div>').insertBefore(unit).append(unit)[0];
+          // Knopf (nur beim Bearbeiten sichtbar): ganzen Stapel auf einmal aufloesen
+          $('<button type="button" class="tl-colunstack" title="Kachel-Stapel aufl\u00f6sen" '+
+            'aria-label="Kachel-Stapel aufl\u00f6sen">'+ic("m-layers")+'</button>').prependTo(unit);
+        }
+        $(unit).append(this);
+      } else {
+        unit = this;
+      }
+      last = this;
+    });
+  }
+  // Raum-Reset: alles zur Anordnung in diesem Raum, nur im aktiven Profil (cfg enthaelt das aktive
+  // Profil, das andere liegt in profOther bzw. cfg.m). Aussehen (COSM) bleibt.
+  function resetRoom() {
+    var pre = room+"|";
+    ["g","dg","st","su","sb","th","gt","gh","rs"].forEach(function(k){ if(cfg[k]) delete cfg[k][room]; });
+    ["o","c"].forEach(function(k){ for(var x in cfg[k]) if(x.indexOf(pre) === 0) delete cfg[k][x]; });
+    var devs = $(".tl-groups tr.tl-tile").map(function(){ return this.getAttribute("data-dev"); }).get();
+    devs.forEach(function(d){
+      var c = cfg.t[d]; if(!c) return;
+      if(dashBase) { SIZEK.forEach(function(k){ delete c[k]; }); $.extend(c, pickSize(dashBase[d])); return; }
+      var keep = {}; COSM.forEach(function(k){ if(k in c) keep[k] = c[k]; });
+      if($.isEmptyObject(keep)) delete cfg.t[d]; else cfg.t[d] = keep;
+    });
+    if(dashBase) delete cfg.ds[room];
+    save(true);
+    setTimeout(function(){ location.reload(); }, 600);
+  }
+  function resetTileCols() { $(".tl-groups table.tl-grid > tbody").each(function(){ this._tlSig = null; }); }
+
+  // ---------------------------------------------------------------- Order
+  function applyOrder(tb, key) {
+    var ord = cfg.o[key];
+    if(!ord || !ord.length) return;
+    var tiles = tb.children("tr.tl-tile").get();
+    var pos = function(tr){ var i = ord.indexOf(tr.getAttribute("data-dev")); return i < 0 ? 1e6 : i; };
+    tiles.map(function(tr, i){ return { tr:tr, p:pos(tr), i:i }; })
+         .sort(function(a, b){ return a.p-b.p || a.i-b.i; })
+         .forEach(function(o){ tb[0].appendChild(o.tr); });
+  }
+  function saveOrder(tb, nosave) {
+    var key = room+"|"+$(tb).attr("data-grp");
+    var ord = $(tb).find("tr.tl-tile").map(function(){ return this.getAttribute("data-dev"); }).get();
+    if(ord.length) cfg.o[key] = ord; else delete cfg.o[key];
+    if(!nosave) save();
+  }
+  var stackTarget = null;
+  var isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+  function refreshSortables() {
+    if(!$.fn.sortable) return;
+    var all = $(".tl-groups table.tl-grid > tbody");
+    all.each(function(){ if($(this).data("ui-sortable")) $(this).sortable("option", "connectWith", all.not(this)); });
+  }
+  // Kacheln verschieben: eigenes Ziehen statt jQuery-Sortable. Waehrend des Ziehens bleibt das
+  // Layout stehen (nichts springt), eine Markierung zeigt das Ziel; erst beim Loslassen wird
+  // umsortiert. Ziel-Zonen auf einer Kachel: linke/rechte Haelfte = davor/dahinter,
+  // unteres Drittel = darunter stapeln (Desktop). Leere Gruppe = dort ablegen.
+  function makeSortable(tb) { /* Kacheln: siehe tileDrag; Funktion bleibt fuer Aufrufer */ }
+  // "unter die vorige Kachel stapeln" gilt pro Raum/Dashboard (cfg.su[room][dev])
+  // Altbestand: frueher global in cfg.t[dev].su - gilt nur, solange der Raum nichts Eigenes hat
+  function getSu(d) {
+    var m = cfg.su[room] || {};
+    if(d in m) return !!m[d];
+    return !!(cfg.t[d] || {}).su;
+  }
+  function setSu(d, on) {
+    var m = cfg.su[room] = cfg.su[room] || {};
+    m[d] = on ? 1 : 0;
+    if(on) setSb(d, false);
+  }
+  // Kachel ausblenden gilt pro Raum/Dashboard; Altbestand cfg.t[dev].hidden gilt als Vorgabe
+  // Umkehr-Schalter (cfg.s.hinv): ohne Eintrag ist jede Kachel ausgeblendet, eingeblendet wird einzeln
+  // (Eintrag 0). Gilt in Raeumen, nicht auf Dashboards (dort sind die Kacheln bewusst ausgewaehlt).
+  function hidDef(d) {
+    if(cfg.s.hinv && !dash) return true;
+    return !!(cfg.t[d] || {}).hidden;
+  }
+  function isHid(d) {
+    var m = cfg.th[room] || {};
+    if(d in m) return !!m[d];
+    return hidDef(d);
+  }
+  function setHid(d, on) {
+    var m = cfg.th[room] = cfg.th[room] || {};
+    if(!!on == hidDef(d)) delete m[d]; else m[d] = on ? 1 : 0;
+    if($.isEmptyObject(m)) delete cfg.th[room];
+  }
+  function getSb(d) { return !!(cfg.sb[room] || {})[d]; }
+  function setSb(d, on) {
+    var m = cfg.sb[room] = cfg.sb[room] || {};
+    if(on) { m[d] = 1; (cfg.su[room] = cfg.su[room] || {})[d] = 0; } else delete m[d];
+    if($.isEmptyObject(m)) delete cfg.sb[room];
+  }
+  function unitOf(tr) { var c = $(tr).closest(".tl-tcol"); return c.length ? c : $(tr); }
+  function tileDrag() {
+    var drag = null, ind = null, raf = null, lp = null;
+    var lpEnd = function(){ if(lp) { clearTimeout(lp.timer); lp = null; } };
+    // Long-Press: Finger bewegt sich vorher -> war Scrollen; loslassen -> war Tippen
+    window.addEventListener("pointermove", function(e){
+      if(lp && e.pointerId == lp.id && Math.abs(e.clientX - lp.x) + Math.abs(e.clientY - lp.y) > 10) lpEnd();
+    }, true);
+    ["pointerup", "pointercancel"].forEach(function(t){ window.addEventListener(t, lpEnd, true); });
+    // angehoben: Seite darf nicht mehr scrollen, sonst bricht der Browser das Ziehen ab
+    window.addEventListener("touchmove", function(e){
+      if(drag && drag.touch && e.cancelable) e.preventDefault();
+    }, { passive:false, capture:true });
+    window.addEventListener("contextmenu", function(e){   // kein Kontextmenue beim langen Druecken
+      if(document.body.classList.contains("tl-editing") && e.target.closest && e.target.closest(".tl-groups tr.tl-tile")) e.preventDefault();
+    }, true);
+    var cancelSel = ".tl-edit,.tl-resize,input,select,textarea,button,option,.tl-rng";
+    $(document).on("dragstart", "body.tl-editing tr.tl-tile, body.tl-editing tr.tl-tile *", function(e){ e.preventDefault(); });
+    // Capture-Phase am window: wir bekommen die Ereignisse VOR den Widgets in der Kachel
+    // (eCharts, Karten, Minichart ... stoppen sonst die Weitergabe).
+    window.addEventListener("pointerdown", function(e){
+      if(!document.body.classList.contains("tl-editing") || e.button > 0 || drag) return;
+      var tr = e.target.closest && e.target.closest("tr.tl-tile");
+      if(!tr || !$(tr).closest(".tl-groups").length) return;
+      var touch = e.pointerType != "mouse";
+      if($(e.target).closest(".tl-edit,.tl-resize,.tl-thide,.tl-colunstack").length) return;  // eigene Knoepfe
+      if(touch && !$(e.target).closest(".tl-grip").length) {   // Handy: lange druecken = anheben
+        lpEnd();
+        var x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+        lp = { id:pid, x:x0, y:y0, timer: setTimeout(function(){
+          lp = null;
+          if(drag || !document.body.classList.contains("tl-editing") || !tr.isConnected) return;
+          var r2 = tr.getBoundingClientRect();
+          drag = { tr:tr, sx:x0, sy:y0, ox:x0 - r2.left, oy:y0 - r2.top, w:r2.width, h:r2.height,
+                   on:false, id:pid, tgt:null, touch:true, lp:true };
+          tr.classList.add("tl-lift");
+          try { navigator.vibrate && navigator.vibrate(15); } catch(x) {}
+        }, 380) };
+        return;                                            // bis dahin darf normal gescrollt werden
+      }
+      if(!touch && $(e.target).closest(cancelSel).length) return;
+      var r = tr.getBoundingClientRect();
+      drag = { tr:tr, sx:e.clientX, sy:e.clientY, ox:e.clientX - r.left, oy:e.clientY - r.top,
+               w:r.width, h:r.height, on:false, id:e.pointerId, tgt:null, touch:touch };
+      if(touch) {                                          // Handy: Kachel hebt sich sofort an
+        tr.classList.add("tl-lift");
+        try { navigator.vibrate && navigator.vibrate(8); } catch(x) {}
+      }
+      e.stopPropagation();                                 // Widgets im Bearbeitungsmodus ruhig stellen
+      e.preventDefault();
+    }, true);
+    var hit = function(x, y){
+      // zurueck auf die Ausgangsposition gezogen = kein Ziel -> Loslassen bricht ab (kein Verschieben)
+      var hr = drag.tr.getBoundingClientRect();
+      if(x >= hr.left && x <= hr.right && y >= hr.top && y <= hr.bottom) return null;
+      var el = document.elementFromPoint(x, y);
+      if(!el) return null;
+      var t = $(el).closest("tr.tl-tile")[0];
+      if(t && t !== drag.tr && $(t).closest(".tl-groups").length && !$.contains(drag.tr, t)) {
+        var r = t.getBoundingClientRect();
+        if(y > r.top + r.height*0.70) return { t:t, mode:"below", r:r };
+        if(y < r.top + r.height*0.30) return { t:t, mode:"above", r:r };
+        var col = $(t).closest(".tl-tcol")[0];
+        if(col) {                                           // in einer Spalte: daneben (gleiche Ebene)
+          var cr = col.getBoundingClientRect(), edge = Math.min(40, cr.width*0.12);
+          if(x > cr.left + edge && x < cr.right - edge)
+            return { t:t, mode: x < r.left + r.width/2 ? "besideB" : "besideA", r:r };
+        }
+        return { t:t, mode: x < r.left + r.width/2 ? "before" : "after", r:r };
+      }
+      var tb = $(el).closest(".tl-grp").find("table.tl-grid > tbody")[0];
+      if(!tb) return null;
+      var ts = $(tb).find("tr.tl-tile").filter(function(){ return this !== drag.tr && this.offsetParent; }).get();
+      if(!ts.length) return { tb:tb, mode:"append", r:tb.getBoundingClientRect() };
+      var best = null, bd = Infinity;                 // Luecke: naechste Kachel
+      ts.forEach(function(q){
+        var r = q.getBoundingClientRect();
+        var dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom);
+        var d = dx*dx + dy*dy;
+        if(d < bd) { bd = d; best = { t:q, r:r }; }
+      });
+      if(!best) return null;
+      best.mode = x < best.r.left + best.r.width/2 ? "before" : "after";
+      return best;
+    };
+    var showInd = function(h){
+      if(!ind) ind = $('<div id="tl-dropind"><span></span></div>').appendTo("body");
+      if(!h) { ind.hide(); return; }
+      var r = h.mode == "before" || h.mode == "after" ? unitOf(h.t)[0].getBoundingClientRect() : h.r;
+      if(h.mode == "besideB" || h.mode == "besideA") {
+        var bx = h.mode == "besideB" ? r.left - 9 : r.right + 3;
+        ind.attr("class", "tl-di-beside").css({ display:"block", left:bx, top:r.top, width:6, height:r.height })
+           .children(".tl-rrl").text("\u2194 daneben");
+        return;
+      }
+      var css = { display:"block" }, txt = "";
+      if(h.mode == "below") {
+        css = { display:"block", left:r.left, top:r.bottom - 6, width:r.width, height:6 }; txt = "\u2193 darunter stapeln";
+      } else if(h.mode == "above") {
+        css = { display:"block", left:r.left, top:r.top, width:r.width, height:6 }; txt = "\u2191 dar\u00fcber stapeln";
+      } else if(h.mode == "append") {
+        css = { display:"block", left:r.left, top:r.top, width:r.width, height:Math.max(r.height, 60) }; txt = "hier ablegen";
+      } else {
+        var x = h.mode == "before" ? r.left - 9 : r.right + 3;
+        css = { display:"block", left:x, top:r.top, width:6, height:r.height };
+      }
+      ind.attr("class", "tl-di-"+h.mode).css(css).children(".tl-rrl").text(txt);
+    };
+    var autoScroll = function(){
+      raf = null;
+      if(!drag || !drag.on) return;
+      var y = drag.cy, v = 0, m = 70;
+      if(y < m) v = -Math.ceil((m - y)/4);
+      else if(y > window.innerHeight - m) v = Math.ceil((y - (window.innerHeight - m))/4);
+      if(v) { window.scrollBy(0, v); place(drag.cx, drag.cy); raf = requestAnimationFrame(autoScroll); }
+    };
+    // Abbild klebt unter dem Finger (nur transform -> GPU, kein Layout); Ziel nur 1x pro Bild suchen,
+    // die anderen Kacheln bleiben waehrenddessen stehen (kein Zappeln), erst beim Ablegen gleiten sie
+    var gpos = function(x, y){
+      var g = drag.gs, gx = x - g.ox, gy = y - g.oy;
+      if(!drag.touch) {                                  // Maus: kompakt rechts unter dem Zeiger,
+        gx = x + 18; gy = y + 20;                        // Zeigerspitze und Andockpunkte bleiben frei
+        if(gx + g.w > window.innerWidth - 6) gx = x - g.w - 18;
+        if(gy + g.h > window.innerHeight - 6) gy = y - g.h - 20;
+      } else {                                           // Finger verdeckt sonst Abbild und Ziel:
+        var gw = g.w, gh = g.h, top = 56, gap = 34;      // ueber den Finger, oben kein Platz -> darunter
+        gx = Math.max(6, Math.min(window.innerWidth - gw - 6, x - gw/2));
+        gy = y - gap - gh >= top ? y - gap - gh : y + gap;
+      }
+      drag.ghost[0].style.transform = "translate3d("+gx+"px,"+gy+"px,0) scale(1.03) rotate(-1deg)";
+    };
+    var place = function(x, y){
+      drag.cx = x; drag.cy = y;
+      gpos(x, y);
+      var t = hit(x, y), o = drag.tgt;
+      if(!t || !o || t.t !== o.t || t.mode !== o.mode || t.tb !== o.tb) { drag.tgt = t; showInd(t); }
+    };
+    var mvRaf = null;
+    var move = function(x, y){
+      drag.cx = x; drag.cy = y;
+      gpos(x, y);
+      if(!mvRaf) mvRaf = requestAnimationFrame(function(){
+        mvRaf = null;
+        if(drag && drag.on) place(drag.cx, drag.cy);
+      });
+      if(!raf) raf = requestAnimationFrame(autoScroll);   // genau EINE Scroll-Schleife
+    };
+    var mkGhost = function(){
+      var t = $(drag.tr), gw = Math.min(drag.w, 320), gh = Math.min(drag.h, 110);
+      var g = $('<div id="tl-ghost"><span class="tl-gico"></span><span class="tl-gtxt"></span><span class="tl-gst"></span></div>');
+      var ico = t.find(".tl-icon").first()[0];
+      if(ico) g.children(".tl-gico").append(ico.cloneNode(true));
+      g.children(".tl-gtxt").text(t.find(".tl-title").first().text() || drag.tr.getAttribute("data-dev"));
+      g.children(".tl-gst").text($.trim(t.find(".tl-state, [informId$='-state']").first().text()).slice(0, 40));
+      g.find("[id]").removeAttr("id");
+      g.css({ width:gw, height:gh }).appendTo("body");
+      gw = Math.min(gw, 240); gh = Math.min(gh, 76); g.css({ width:gw, height:gh }).addClass("tl-gtouch");
+      drag.gs = { ox: Math.min(drag.ox, gw - 12), oy: Math.min(drag.oy, gh - 12), w:gw, h:gh };
+      drag.ghost = g;
+    };
+    // FLIP: Positionen vorher merken, nach dem neuen Layout von dort aus hinueber gleiten lassen
+    var flip = function(before, gr){
+      var red = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if(red) return;
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){   // nach relayout()
+        var els = [], vh = window.innerHeight;
+        before.forEach(function(b){
+          var el = b[0], o = b[1];
+          if(!el.isConnected || !el.offsetParent) return;
+          var n = el.getBoundingClientRect();
+          var dx = o.left - n.left, dy = o.top - n.top;
+          if(Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+          if((n.bottom < 0 || n.top > vh) && (o.bottom < 0 || o.top > vh)) return;  // unsichtbar
+          el.style.transition = "none";
+          el.style.transform = "translate("+dx+"px,"+dy+"px)";
+          els.push(el);
+        });
+        if(gr && gr.el.isConnected) {                      // gezogene Kachel landet aus dem Abbild
+          var n2 = gr.el.getBoundingClientRect();
+          gr.el.style.transition = "none";
+          gr.el.style.transform = "translate("+(gr.r.left - n2.left)+"px,"+(gr.r.top - n2.top)+"px)";
+          els.push(gr.el);
+        }
+        if(!els.length) return;
+        void document.body.offsetWidth;
+        els.forEach(function(el){
+          el.classList.add("tl-flip");
+          el.style.transition = "transform .28s cubic-bezier(.2,.8,.2,1)";
+          el.style.transform = "";
+        });
+        setTimeout(function(){
+          els.forEach(function(el){ el.classList.remove("tl-flip"); el.style.transition = ""; el.style.transform = ""; });
+        }, 340);
+      }); });
+    };
+    window.addEventListener("pointermove", function(e){
+      if(!drag || e.pointerId != drag.id) return;
+      e.stopPropagation();
+      if(!drag.on) {
+        if(Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) < 7) return;
+        drag.on = true;
+        mkGhost();
+        $(drag.tr).removeClass("tl-lift").addClass("tl-dragsrc");
+        $("body").addClass("tl-dragging");
+        try { drag.tr.setPointerCapture && document.body.setPointerCapture(e.pointerId); } catch(x) {}
+      }
+      e.preventDefault();
+      move(e.clientX, e.clientY);
+    }, true);
+    var endDrag = function(e){
+      if(!drag || e.pointerId != drag.id) return;
+      e.stopPropagation();
+      var d = drag; drag = null;
+      d.tr.classList.remove("tl-lift");
+      if(d.lp) lastDrag = Date.now();                    // angehoben + losgelassen: kein Editor
+      if(!d.on) return;
+      var gRect = d.ghost[0].getBoundingClientRect();
+      d.ghost.remove(); if(ind) ind.hide();
+      $(d.tr).removeClass("tl-dragsrc"); $("body").removeClass("tl-dragging");
+      lastDrag = Date.now();
+      var h = d.tgt;
+      if(e.type == "pointercancel" || !h) return;
+      var tr = $(d.tr), dev = tr.attr("data-dev");
+      var vh0 = window.innerHeight, before = [];
+      $(".tl-groups tr.tl-tile").each(function(){
+        if(this === d.tr || !this.offsetParent) return;
+        var r = this.getBoundingClientRect();
+        if(r.bottom > -vh0 && r.top < 2*vh0) before.push([this, r]);
+      });
+      // feste Reihen: Quell- und Zielgruppe so merken, wie sie gerade stehen; danach wandert die
+      // Kachel in die Reihe ihres Ziels, die anderen dort ruecken zusammen
+      var srcTb = tr.closest("tbody")[0], dstTb = h.tb || $(h.t).closest("tbody")[0];
+      var rsM = null, srcU = unitOf(d.tr)[0], srcIsUnit = srcU === d.tr;
+      if(!isMobile()) {
+        snapRows(srcTb); if(dstTb !== srcTb) snapRows(dstTb);
+        rsM = cfg.rs[room];
+        if(srcIsUnit && rsM[dev]) {                      // war Reihenanfang: Nachbar rechts uebernimmt
+          var nx = $(srcU).nextAll(":visible").first()[0];
+          if(nx && Math.abs(nx.getBoundingClientRect().top - srcU.getBoundingClientRect().top) < 3) rsM[uidOf(nx)] = 1;
+        }
+        delete rsM[dev];
+      }
+      var setFl = function(d, su, sb){ if(sb) setSb(d, true); else { setSb(d, false); setSu(d, su); } };
+      var xsu = getSu(dev), xsb = getSb(dev);
+      // Kachel herausnehmen: Nachfolger uebernimmt ihren Platz in Spalte/Reihe
+      var seq = tr.closest("tbody").find("tr.tl-tile").get(), N = seq[seq.indexOf(d.tr)+1];
+      if(N) {
+        var nd = N.getAttribute("data-dev"), xp = tr.parent();
+        if(getSb(nd) && xp.hasClass("tl-trow") && $(N).parent()[0] === xp[0]) setFl(nd, xsu, xsb);
+        else if(getSu(nd) && !xsu && !xsb && tr.closest(".tl-tcol").length) setFl(nd, false, false);
+      }
+      var tdev = h.t ? h.t.getAttribute("data-dev") : null;
+      var rowOf = function(t){ return $(t).parent(".tl-trow"); };
+      if(h.mode == "append") { $(h.tb).append(tr); setFl(dev, false, false); }
+      else if(h.mode == "above") {                       // nimmt den Platz der Zielebene ein
+        var T = rowOf(h.t).length ? rowOf(h.t).children("tr.tl-tile")[0] : h.t;
+        var td2 = T.getAttribute("data-dev");
+        setFl(dev, getSu(td2), getSb(td2));
+        $(T).before(tr); setFl(td2, true, false);
+      }
+      else if(h.mode == "below") {                       // unter die ganze Ebene (auch unter eine Reihe)
+        var L = rowOf(h.t).length ? rowOf(h.t).children("tr.tl-tile").last()[0] : h.t;
+        $(L).after(tr); setFl(dev, true, false);
+      }
+      else if(h.mode == "besideA") { $(h.t).after(tr); setFl(dev, false, true); }
+      else if(h.mode == "besideB") {
+        setFl(dev, getSu(tdev), getSb(tdev));
+        $(h.t).before(tr); setFl(tdev, false, true);
+      }
+      else {
+        var u = unitOf(h.t);
+        h.mode == "before" ? u.before(tr) : u.after(tr);
+        setFl(dev, false, false);
+      }
+      if(rsM) {
+        var nu = unitOf(d.tr)[0], nuid = uidOf(nu);
+        // vor den Reihenanfang gesetzt -> wird selbst Reihenanfang
+        var nxt = $(nu).nextAll(":visible").first()[0];
+        if(h.mode == "before" && nxt && rsM[uidOf(nxt)] && h.t && unitOf(h.t)[0] === nxt) { rsM[nuid] = 1; delete rsM[uidOf(nxt)]; }
+        if(!$(nu).prevAll(":visible").length) rsM[nuid] = 1;   // erste Kachel der Gruppe
+        // Spalte/Reihe, deren erste Kachel sich geaendert hat: Markierung mitnehmen
+        if(h.t && (h.mode == "above" || h.mode == "besideB") && rsM[uidOf(h.t)] && nuid !== uidOf(h.t)) {
+          delete rsM[uidOf(h.t)]; rsM[nuid] = 1;
+        }
+        if($.isEmptyObject(rsM)) delete cfg.rs[room];
+        normRows(srcTb); if(dstTb !== srcTb) normRows(dstTb);
+      }
+      var to = tr.closest("tbody"), key = to.attr("data-grp");
+      var dg = rmap("dg");
+      if(key == tr.attr("data-ogrp")) delete dg[dev]; else dg[dev] = key;
+      tidy("dg");
+      $(".tl-groups table.tl-grid > tbody").each(function(){ saveOrder(this, true); });
+      resetTileCols();
+      updCounts(); save(); relayout(true);
+      flip(before, { el:d.tr, r:gRect });
+    };
+    window.addEventListener("pointerup", endDrag, true);
+    window.addEventListener("pointercancel", endDrag, true);
+    // Esc bricht das Verschieben ab: Kachel bleibt, wo sie war (Abbild und Anzeige weg)
+    window.addEventListener("keydown", function(e){
+      if(!drag || e.key !== "Escape") return;
+      e.preventDefault(); e.stopPropagation();
+      var d = drag; drag = null;
+      d.tr.classList.remove("tl-lift", "tl-dragsrc");
+      if(d.ghost) d.ghost.remove();
+      if(ind) ind.hide();
+      $("body").removeClass("tl-dragging");
+      lastDrag = Date.now();
+    }, true);
+    // Widgets bekommen im Bearbeitungsmodus auch kein mousedown/touchstart (z.B. Chart-Zoom)
+    ["mousedown", "touchstart"].forEach(function(t){
+      window.addEventListener(t, function(e){
+        if(!document.body.classList.contains("tl-editing")) return;
+        var tr = e.target.closest && e.target.closest(".tl-groups tr.tl-tile");
+        if(!tr || $(e.target).closest(".tl-edit,.tl-resize,.tl-grip,.tl-thide").length) return;
+        if(t == "touchstart") return;                      // Scrollen auf dem Handy nicht stoeren
+        e.stopPropagation();
+      }, true);
+    });
+  }
+  // Groesse per Ziehen am Griff (Maus + Touch ueber Pointer Events).
+  // Breite = Wunschbreite in Kacheln (die Reihe wird trotzdem immer aufgefuellt).
+  // Seite nach einer Neuanordnung so nachscrollen, dass die Kachel an derselben Stelle im Bild bleibt
+  // (springt sie z.B. in die naechste Reihe, rutscht die Seite mit statt dass sie aus dem Blick verschwindet)
+  function keepInView(el, fn) {
+    if(!el) { fn(); return; }
+    var t0 = el.getBoundingClientRect().top;
+    fn();
+    var raf = window.requestAnimationFrame || function(f){ setTimeout(f, 16); };
+    raf(function(){ raf(function(){
+      var d = el.getBoundingClientRect().top - t0;
+      if(Math.abs(d) > 1) window.scrollBy(0, d);
+    }); });
+  }
+
+  // Neuanordnung weich animieren (FLIP): alle Kacheln und Gruppenkoepfe gleiten von der alten an die
+  // neue Stelle, die Seite scrollt so mit, dass die bearbeitete Kachel an ihrem Platz im Bild bleibt
+  function smoothLayout(anchor, fn) {
+    var els = $(".tl-groups tr.tl-tile, .tl-groups tr.tl-plot, .tl-groups .tl-group").filter(function(){
+      return this.offsetParent !== null; }).get();
+    var old = els.map(function(el){ return el.getBoundingClientRect(); });
+    var t0 = anchor ? anchor.getBoundingClientRect().top : 0;
+    fn();
+    var raf = window.requestAnimationFrame || function(f){ setTimeout(f, 16); };
+    raf(function(){ raf(function(){
+      if(anchor) {
+        var d = anchor.getBoundingClientRect().top - t0;
+        if(Math.abs(d) > 1) window.scrollBy(0, d);
+      }
+      if(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      els.forEach(function(el, i){
+        var o = old[i], n = el.getBoundingClientRect();
+        if(!n.width || !o.width) return;
+        var dx = o.left - n.left, dy = o.top - n.top;     // nur verschieben, nicht verzerren
+        if(Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+        var st = el.style;
+        st.transition = "none"; st.transformOrigin = "0 0";
+        st.transform = "translate("+dx+"px,"+dy+"px)";
+        el.getBoundingClientRect();                       // Startzustand festschreiben
+        st.transition = "transform .3s cubic-bezier(.2,.8,.2,1)";
+        st.transform = "";
+        setTimeout(function(){ st.transition = ""; st.transformOrigin = ""; }, 340);
+      });
+    }); });
+  }
+
+  // Anteil als Text: 1/2, 1/3, 2/3, 1/4 ... sonst Prozent
+  function gTxt(g) {
+    var names = { 48:"ganze Reihe", 24:"1/2", 16:"1/3", 32:"2/3", 12:"1/4", 36:"3/4", 8:"1/6", 40:"5/6", 6:"1/8", 18:"3/8", 30:"5/8", 42:"7/8", 4:"1/12" };
+    return names[g] || (Math.round(g/GRID*1000)/10).toString().replace(".", ",")+" %";
+  }
+  function startResize(e) {
+    e.preventDefault(); e.stopPropagation();
+    var h = this, tr = $(h).closest("tr.tl-tile"), dev = tr.attr("data-dev");
+    var gap = +cfg.s.gap;
+    var r = tr[0].getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+    // Einheit = Kachel oder ganzer Stapel (Spalte); in einer Spalte zieht man die Spaltenbreite
+    var unit = tr.closest(".tl-tcol")[0] || tr[0], cont = unit.parentNode;
+    if(isMobile() || cont.tagName != "TBODY") return startResizeOld.call(this, e);
+    var ur = unit.getBoundingClientRect();
+    var clamp = function(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); };
+    // Untergrenze Hoehe = Inhalt (nicht bei "mit Kachel skalieren"): so klein ziehen, wie der Schieber
+    // zeigt, und nicht erst beim Loslassen zurueckspringen
+    var hMin = MINH;
+    if(!tr.hasClass("tl-scale")) {
+      var el0 = tr[0], ph = el0.style.height, pm = el0.style.minHeight, pa = el0.style.alignSelf;
+      el0.style.minHeight = "0px"; el0.style.height = "1px"; el0.style.alignSelf = "flex-start";
+      hMin = Math.max(MINH, scrollH(el0));
+      el0.style.height = ph; el0.style.minHeight = pm; el0.style.alignSelf = pa;
+    }
+    var hLo = Math.min(MINH, hMin);                  // frei ziehbare Untergrenze der Hoehe (Rahmen); beim Loslassen gilt hMin
+    var ccs = getComputedStyle(cont), crc = cont.getBoundingClientRect();
+    var cL = crc.left + parseFloat(ccs.paddingLeft), cR = crc.right - parseFloat(ccs.paddingRight);
+    var W = Math.max(50, ($(".tl-groups")[0] || cont).clientWidth || (cR - cL)), step = (W + gap)/GRID;   // Raster = Seitenbreite
+    // die Reihe, in der die Kachel steht (gleiche Oberkante)
+    var top0 = Math.round(ur.top);
+    var row = $(cont).children(":visible").filter(function(){
+      var b = this.getBoundingClientRect();
+      return b.width > 0 && Math.abs(Math.round(b.top) - top0) <= 2;
+    }).get();
+    var idx = row.indexOf(unit);
+    if(idx < 0 || row.some(function(u){ return !gridUnit(u); })) return startResizeOld.call(this, e);
+    // Reihe ins Raster (24 Teile) uebersetzen: aktuelle Breiten runden, Summe <= 24
+    var gs = row.map(function(u){ return clamp(Math.round((u.getBoundingClientRect().width + gap)/step), 1, GRID); });
+    var tot = gs.reduce(function(a, b){ return a+b; }, 0);
+    while(tot > GRID) { var mi = gs.indexOf(Math.max.apply(null, gs)); gs[mi]--; tot--; }
+    if(tot < GRID && tot >= GRID - row.length) {               // fast voll (Rundung): letzte fuellt auf
+      gs[gs.length-1] += GRID - tot; tot = GRID;
+    }
+    // Wachsen: erst freier Platz am Reihenende, dann geben die Kacheln rechts nacheinander ab
+    // (die naechste zuerst, jede bis zur Mindestbreite). Schrumpfen: der rechte Nachbar bekommt es.
+    // linker Griff: Kante zum linken Nachbarn verschieben (Kachel waechst/schrumpft nach links)
+    var left = $(h).hasClass("tl-resize-l");
+    var g0 = gs[idx], free = GRID - tot, gN = g0, nh = Math.round(r.height), moved = false;
+    // Untergrenze je Einheit: so schmal, wie der Inhalt es (umgebrochen) gerade noch zulaesst -
+    // nicht pauschal 1/8, sonst ist nach einem schnellen Zug ueber die Mitte nichts mehr lesbar.
+    // "mit Kachel skalieren" darf frei kleiner werden.
+    var minOf = function(u){
+      var need = 0;
+      $(u).is("tr.tl-tile") ? need = tNeed(u) : $(u).find("tr.tl-tile").each(function(){ need = Math.max(need, tNeed(this)); });
+      return clamp(Math.ceil((need + gap)/step - 0.15), MING, GRID);
+    };
+    var tNeed = function(t){
+      if((cfg.t[t.getAttribute("data-dev")] || {}).fit == "scale") return 0;
+      try { return needPx(t, 1); } catch(x) { return 0; }
+    };
+    var mins = row.map(function(u){ return Math.min(minOf(u), gs[row.indexOf(u)]); });  // nie ueber aktuell
+    var maxG = g0 + (left ? 0 : free), minG = Math.max(MING, minOf(unit));
+    var loG = (left && idx == 0) ? minG : Math.min(MING, minG);   // beim Ziehen darf der Rahmen kleiner sein als der Inhalt ...
+    var wrapFrom = row.length;                       // ab hier rutschen Kacheln in die naechste Reihe
+    if(minG > g0) minG = g0;                        // ist schon schmaler: nicht aufzwingen
+    if(left) {
+      for(var jl = idx - 1; jl >= 0; jl--) maxG += Math.max(0, gs[jl] - mins[jl]);
+      if(idx == 0) minG = g0;                       // ganz links: links ist kein Nachbar
+    } else maxG = GRID;                             // rechts: so breit wie gewuenscht, was nicht passt, wandert in die naechste Reihe
+    var spread = function(g){
+      var o = gs.slice(), d = g - g0, j, t;
+      o[idx] = g; wrapFrom = row.length;
+      if(!left && d > 0) {
+        // rechte Nachbarn: erst freier Platz, dann schrumpfen (bis Mindestbreite); passt es auch dann
+        // nicht, wandern die letzten Kacheln der Reihe in die naechste Reihe
+        var avail = GRID, k;
+        for(k = 0; k <= idx; k++) avail -= o[k];
+        var keep = row.length, need;
+        for(;;) {
+          need = 0;
+          for(k = idx + 1; k < keep; k++) need += mins[k];
+          if(need <= avail || keep <= idx + 1) break;
+          keep--;
+        }
+        wrapFrom = keep;
+        var over = 0;
+        for(k = idx + 1; k < keep; k++) over += o[k];
+        over -= avail;
+        for(j = idx + 1; j < keep && over > 0; j++) { t = Math.min(over, o[j] - mins[j]); if(t > 0) { o[j] -= t; over -= t; } }
+        return o;
+      }
+      if(left) {
+        if(d > 0) { for(j = idx - 1; j >= 0 && d > 0; j--) { t = Math.min(d, o[j] - mins[j]); if(t > 0) { o[j] -= t; d -= t; } } }
+        else if(d < 0 && idx > 0) o[idx-1] -= d;
+        return o;
+      }
+      if(d > 0) {
+        var f = Math.min(d, free); d -= f;
+        for(j = idx + 1; j < o.length && d > 0; j++) { t = Math.min(d, o[j] - mins[j]); if(t > 0) { o[j] -= t; d -= t; } }
+      } else if(d < 0 && idx + 1 < o.length) o[idx+1] -= d;
+      return o;
+    };
+    var frame = $('<div class="tl-rsframe"><span class="tl-sizebadge"></span></div>').appendTo("body");
+    var badge = frame.children();
+    var place = function(){
+      var fw = gN/GRID*(W+gap) - gap;
+      frame.css({ left: (left ? ur.right - fw : ur.left) + window.scrollX, top: r.top + window.scrollY,
+                  width: fw, height: nh });
+      badge.text(gTxt(gN)+" \u00d7 "+nh+" px"+(gN < minG || nh < hMin ? " \u00b7 springt auf Inhalt zur\u00fcck" : gN == minG && minG > MING ? " \u00b7 Inhalt min." : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+" in n\u00e4chste Reihe" : ""; })());
+    };
+    // Rasterlinien der Reihe anzeigen (Mitte hervorgehoben)
+    var lines = $('<div class="tl-rsgrid"></div>').css({ left: cL + window.scrollX, top: ur.top + window.scrollY,
+                  width: W, height: Math.max(ur.height, 40) }).appendTo("body");
+    for(var i = 1; i < GRID; i++)
+      $('<i></i>').toggleClass("tl-mid", i == GRID/2).toggleClass("tl-q", i % 8 == 0)
+        .css("left", (i*step - gap/2)+"px").appendTo(lines);
+    place();
+    tr.addClass("tl-resizing");
+    try { h.setPointerCapture(e.pointerId); } catch(x) {}
+
+    // Snap: nahe an der Unterkante einer Nachbarkachel in der Reihe rastet die Hoehe genau dort ein
+    var snapH = function(hv){
+      var bot = r.top + hv, best = null, bd = 8;
+      row.forEach(function(u){
+        if(u === unit) return;
+        var br = u.getBoundingClientRect();
+        if(br.height < 4 || br.bottom - r.top < 4) return;   // Leer-/Kopfelemente (Dashboard) nicht als Ziel
+        var b = br.bottom;
+        if(Math.abs(b - bot) < bd) { bd = Math.abs(b - bot); best = b; }
+      });
+      return best == null ? hv : clamp(Math.round(best - r.top), hLo, MAXH);
+    };
+    $(document).on("pointermove.tlrs", function(ev){
+      if(!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 4) return;
+      moved = true;
+      var g  = clamp(g0 + Math.round((left ? sx - ev.clientX : ev.clientX - sx)/step), loG, Math.max(minG, maxG));
+      var hh = snapH(clamp(Math.round((r.height + ev.clientY - sy) / U) * U, hLo, MAXH));
+      if(g == gN && hh == nh) return;
+      gN = g; nh = hh; place();
+    }).on("pointerup.tlrs pointercancel.tlrs", function(ev){
+      $(document).off(".tlrs");
+      tr.removeClass("tl-resizing"); lines.remove();
+      lastDrag = Date.now();                                    // Klick auf den Griff oeffnet nicht den Editor
+      if(!moved || ev.type == "pointercancel") { frame.remove(); return; }   // nur angeklickt: nichts aendern
+      // unter den Inhalt gezogen: Rahmen schnellt auf die Inhaltsgroesse zurueck
+      if(gN < minG || nh < hMin) {
+        gN = Math.max(gN, minG); nh = Math.max(nh, hMin);
+        frame.css("transition", "width .22s cubic-bezier(.2,.8,.2,1), height .22s cubic-bezier(.2,.8,.2,1), left .22s cubic-bezier(.2,.8,.2,1)");
+        place();
+      }
+      setTimeout(function(){ frame.remove(); }, 260);
+      // ganze Reihe festschreiben: Kachel neu, rechter Nachbar gleicht aus, Rest wie gesehen
+      gs = spread(gN);
+      snapRows(cont);
+      row.forEach(function(u, i){ setUnitG(u, gs[i]); });
+      if(wrapFrom < row.length) {                              // uebrige Kacheln beginnen eine neue Reihe
+        var rm = cfg.rs[room] = cfg.rs[room] || {};
+        row.slice(wrapFrom).forEach(function(u, i){ if(i) delete rm[uidOf(u)]; else rm[uidOf(u)] = 1; });
+        normRows(cont);
+      }
+      var c = $.extend({}, cfg.t[dev]);
+      if(Math.abs(nh - r.height) > 2 || c.h) { c.h = nh; cfg.t[dev] = c; }
+      lastDrag = Date.now();
+      smoothLayout(tr[0], function(){ applyTile(tr); save(); relayout(true); });
+    });
+  }
+  function startResizeOld(e) {
+    e.preventDefault(); e.stopPropagation();
+    var h = this, tr = $(h).closest("tr.tl-tile"), dev = tr.attr("data-dev");
+    var dirX = $(h).hasClass("tl-resize-l") ? -1 : 1;
+    var min = +cfg.s.min, gap = +cfg.s.gap;
+    var r = tr[0].getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+    var c0 = cfg.t[dev] || {};
+    var w0 = (c0.w && !c0.wa) ? c0.w : Math.round((r.width+gap)/(min+gap)*4)/4;
+    var nw = w0, nh = Math.round(r.height);
+    var clamp = function(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); };
+    var hMin = MINH;                                 // Untergrenze Hoehe = Inhalt (wie am Desktop)
+    if(!tr.hasClass("tl-scale")) {
+      var el0 = tr[0], ph = el0.style.height, pm = el0.style.minHeight, pa = el0.style.alignSelf;
+      el0.style.minHeight = "0px"; el0.style.height = "1px"; el0.style.alignSelf = "flex-start";
+      hMin = Math.max(MINH, scrollH(el0));
+      el0.style.height = ph; el0.style.minHeight = pm; el0.style.alignSelf = pa;
+    }
+    // Beim Ziehen nur ein Rahmen in der neuen Groesse - die Seite ordnet sich erst beim Loslassen neu
+    // Bezug ist die Reihe, in der die Kachel steht (Gruppe/Spalte), nicht die ganze Seite
+    var cont = tr[0].parentNode, ccs = getComputedStyle(cont), crc = cont.getBoundingClientRect();
+    var cL = crc.left + parseFloat(ccs.paddingLeft), cR = crc.right - parseFloat(ccs.paddingRight);
+    var bw = Math.max(min, cR - cL);
+    var pxW = function(w){ return Math.min(bw, w >= MAXW ? bw : w*min + (w-1)*gap); };
+    // Platz rechts in der aktuellen Reihe: Breite minus die Nachbarn in derselben Zeile
+    // (deren berechnete Grundbreite). Zieht man bis an den Rand, rastet die Kachel genau dort
+    // ein, statt eine Reihe tiefer zu rutschen.
+    var unit = tr[0], top0 = Math.round(r.top), used = 0, mates = 0;
+    $(cont).children(":visible").each(function(){
+      if(this === unit) return;
+      var b = this.getBoundingClientRect();
+      if(Math.abs(Math.round(b.top) - top0) > 2 || !b.width) return;
+      // Grundbreite (Bedarf) der Nachbarn - nicht die aufgefuellte Breite; Auto-Kacheln geben
+      // bis SQ nach (feste Reihen), feste Kacheln behalten ihre Breite
+      var fb = /([\d.]+)px\s*$/.exec(this.style.flex || "");
+      var nb = this._tlB || (fb ? +fb[1] : b.width);
+      var isFx = /^0 0 /.test(this.style.flex || "");
+      used += (isFx ? nb : nb*SQ) + gap; mates++;
+    });
+    var fitPx = bw - used - 2;
+    var wFit = Math.floor((fitPx + gap)/(min + gap)*4)/4;
+    if(!mates) wFit = MAXW;                                 // allein in der Reihe: bis ganze Reihe
+    var snapped = false;
+    var frame = $('<div class="tl-rsframe"><span class="tl-sizebadge">'+sizeTxt(nw, nh)+'</span></div>').appendTo("body");
+    var badge = frame.children();
+    var place = function(){
+      var rr = tr[0].getBoundingClientRect();
+      frame.css({ left: rr.left + window.scrollX, top: rr.top + window.scrollY,
+                  width: Math.min(pxW(nw), cR - rr.left), height: nh });
+    };
+    place();
+    tr.addClass("tl-resizing");
+    try { h.setPointerCapture(e.pointerId); } catch(x) {}
+
+    $(document).on("pointermove.tlrs", function(ev){
+      var w  = clamp(Math.round((w0 + (ev.clientX - sx)*dirX/(min+gap))*4)/4, MINW, MAXW);
+      var hh = clamp(Math.round((r.height + ev.clientY - sy) / U) * U, hMin, MAXH);
+      // groesser als die Reihe hergibt (andere schon maximal gestaucht): an der Wand stehen bleiben.
+      // In eine andere Reihe kommt eine Kachel nur per Verschieben.
+      var sn = mates > 0 && w > wFit && wFit >= MINW;
+      if(sn) w = wFit;
+      if(w == nw && hh == nh && sn == snapped) return;
+      nw = w; nh = hh; snapped = sn;
+      badge.text(sizeTxt(nw, nh) + (snapped ? " \u2192|" : ""));
+      place();
+    }).on("pointerup.tlrs pointercancel.tlrs", function(){
+      $(document).off(".tlrs");
+      tr.removeClass("tl-resizing"); frame.remove();
+      tr.attr({ "data-w":nw, "data-h":nh });
+      var c = $.extend({}, cfg.t[dev]);
+      c.w = nw; delete c.wa;
+      if(Math.abs(nh - r.height) > 2 || c.h) c.h = nh;
+      if($.isEmptyObject(c)) delete cfg.t[dev]; else cfg.t[dev] = c;
+      lastDrag = Date.now();
+      smoothLayout(tr[0], function(){ applyTile(tr); save(); relayout(true); });
+    });
+  }
+
+  // Editor-Felder "Aktiv, wenn ..."
+  function actFields(tr, c) {
+    var dev = tr.attr("data-dev"), a = c.act || {}, rule = ruleOf(tr);
+    var mode = a.r ? "rule" : a.off ? "status" : "";
+    var auto = rule && rule.auto ? "Automatisch (power > 1 W)" : "Automatisch (Status-Text)";
+    var opts = Object.keys(OPS).map(function(o){
+      return '<option value="'+esc(o)+'"'+((a.op || ">") == o ? " selected" : "")+'>'+esc(o)+' '+OPS[o]+'</option>';
+    }).join("");
+    var dl = tileReadings(tr).map(function(r){ return '<option value="'+esc(r)+'">'; }).join("");
+    return '<label>Aktiv (hervorheben), wenn<select name="actmode">'+
+             '<option value="">'+auto+'</option>'+
+             '<option value="status"'+(mode == "status" ? " selected" : "")+'>Status-Text ist on/open/\u2026</option>'+
+             '<option value="rule"'+(mode == "rule" ? " selected" : "")+'>eigene Regel (Reading)</option></select></label>'+
+           '<div class="tl-row tl-actrule">'+
+             '<label>Reading<input name="actr" list="tl-rdl" value="'+esc(a.r || "")+'" placeholder="power"></label>'+
+             '<label>Bedingung<select name="actop">'+opts+'</select></label>'+
+             '<label>Wert<input name="actv" value="'+esc(a.v === undefined ? "" : a.v)+'" placeholder="1"></label>'+
+             '<datalist id="tl-rdl">'+dl+'</datalist></div>'+
+           '<div class="tl-sub" data-actnow></div>';
+  }
+
+  function fmtW(w) { if(w >= MAXW) return "ganze Reihe"; return String(w).replace(".", ",")+(w == 1 ? " Kachel" : " Kacheln"); }
+  function sizeTxt(w, h) { return (w >= MAXW ? "ganze Reihe" : String(w).replace(".", ","))+" \u00d7 "+(h ? h+" px" : "auto"); }
+
+  function moveTile(tr, dir) {
+    var sib = dir < 0 ? tr.prevAll("tr.tl-tile").first() : tr.nextAll("tr.tl-tile").first();
+    if(!sib.length) return;
+    dir < 0 ? tr.insertBefore(sib) : tr.insertAfter(sib);
+    saveOrder(tr.closest("tbody")); resetTileCols();
+    relayout();
+  }
+
+  // ---------------------------------------------------------------- Dialog
+  // opts.panel: nicht-modales Seitenpanel (Seite sichtbar & bedienbar), sonst modal
+  var curPanel;
+  function openDlg(html, onClose, opts) {
+    opts = opts || {};
+    if(opts.panel && curPanel && curPanel.open) curPanel.close("ok");
+    var d = document.createElement("dialog");
+    d.className = "tl-dlg";
+    d.innerHTML = html;
+    document.body.appendChild(d);
+    d.addEventListener("close", function(){
+      if(onClose) onClose(d.returnValue);
+      d.remove();
+    });
+    if(!opts.inline) d.addEventListener("click", function(e){ if(e.target === d) d.close("cancel"); });
+    $(d).on("click", "[data-close]", function(){ d.close($(this).attr("data-close")); });
+    if(opts.inline) {                                   // fest auf der Seite (Einstellungsseite)
+      $(d).addClass("tl-inline").appendTo(opts.inline);
+      d.setAttribute("open", "");
+    } else if(opts.panel) {
+      $(d).addClass("tl-panel tl-panel-"+(opts.side || "right"));
+      $("body").addClass("tl-panel-open");
+      curPanel = d;
+      var onKey = function(e){ if(e.key == "Escape") { e.preventDefault(); d.close("cancel"); } };
+      document.addEventListener("keydown", onKey);
+      d.addEventListener("close", function(){
+        document.removeEventListener("keydown", onKey);
+        if(curPanel === d) { curPanel = null; $("body").removeClass("tl-panel-open"); }
+      });
+      d.show ? d.show() : d.setAttribute("open", "");
+    } else {
+      if(d.showModal) d.showModal(); else d.setAttribute("open", "");
+    }
+    return d;
+  }
+  function swatches() {
+    return '<div class="tl-preview">'+SWATCHES.map(function(c){
+      return '<button type="button" class="tl-sw" data-col="'+c+'" style="background:'+c+'" title="'+c+'"></button>';
+    }).join("")+'</div>';
+  }
+
+  // ---------------------------------------------------------------- Tile editor
+  function editTile(tr) {
+    var dev = tr.attr("data-dev");
+    var old = cfg.t[dev] ? $.extend({}, cfg.t[dev]) : undefined, oldHid = isHid(dev);
+    var c = old || {};
+    var orig = tr.find("td.tl-head a[href*='detail=']").first().data("tlOrig") || dev;
+    var cmdsVal = c.cmds === undefined ? "" : (c.cmds ? "1" : "0");
+    var rc = tr[0].getBoundingClientRect();
+    var side = (rc.left + rc.width/2) > window.innerWidth/2 ? "left" : "right";
+
+    var d = openDlg(
+      '<form method="dialog" class="tl-form">'+
+        '<header><div><h3>Kachel bearbeiten</h3><div class="tl-sub">'+esc(dev)+'</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        '<label>Titel<input name="title" value="'+esc(c.title)+'" placeholder="'+esc(orig)+'"></label>'+
+        '<label>Icon <small>FHEM-Icon (z.B. light_light, hue_room_garage) oder Emoji</small>'+
+          '<input name="icon" value="'+esc(c.icon)+'" placeholder="'+esc(orig.charAt(0).toUpperCase())+'"></label>'+
+        '<div class="tl-hint" data-ichint>'+(tr.attr("data-missing-icon") ?
+          'FHEM findet das Icon \u201e'+esc(tr.attr("data-missing-icon"))+'\u201c aus dem Attribut <i>icon</i> nicht.' : '')+'</div>'+
+        '<div class="tl-row">'+
+          '<label>Akzentfarbe<input type="color" name="color" value="'+esc(c.color || cfg.s.accent)+'"></label>'+
+          '<label class="tl-chk"><input type="checkbox" name="usecolor"'+(c.color ? " checked" : "")+'> eigene Farbe</label>'+
+        '</div>'+
+        swatches()+
+        dashFields(dev)+
+        '<label>Gruppe<select name="grp">'+allGroups().map(function(g){
+            return '<option value="'+esc(g.k)+'">'+esc(g.n)+'</option>'; }).join("")+
+          '<option value="__new">+ neue Gruppe \u2026</option></select></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="hidden"'+(isHid(dev) ? " checked" : "")+
+          '> Kachel in diesem Raum ausblenden <small>(nur beim Bearbeiten sichtbar)</small></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="su"'+(getSu(dev) ? " checked" : "")+
+          '> unter die vorige Kachel stapeln <small>(Desktop; oder beim Ziehen unteres Drittel einer Kachel)</small></label>'+
+        (isMobile() ? '' : '<label class="tl-chk"><input type="checkbox" name="nr"'+(rowStartOf(tr[0]) ? " checked" : "")+
+          (tr.prevAll("tr.tl-tile:visible").length ? "" : " disabled")+
+          '> in neuer Reihe beginnen <small>(Kachel wandert in die n\u00e4chste Reihe, ohne Stapeln)</small></label>')+
+        '<div class="tl-field"><span class="tl-lh">Breite<b data-o="w"></b></span>'+
+          '<div class="tl-row tl-mid"><input type="range" name="w" min="'+MINW+'" max="'+MAXW+'" step="0.25" value="'+(c.w || 1)+'" aria-label="Breite">'+
+          '<label class="tl-chk tl-auto"><input type="checkbox" name="wauto"'+((c.wa || !c.w) ? " checked" : "")+'> auto</label></div>'+
+          '<div class="tl-sub">auto: Kachel f\u00fcllt die Reihe mit auf. Ohne auto: genau diese Breite, wird nicht gestreckt; ganz rechts = ganze Reihe (Handy: halb/ganz).</div></div>'+
+        '<div class="tl-field"><span class="tl-lh">H\u00f6he<b data-o="h"></b></span>'+
+          '<div class="tl-row tl-mid"><input type="range" name="h" min="'+minContentH(tr[0])+'" max="'+MAXH+'" step="5" value="'+
+            (c.h || Math.round(tr[0].offsetHeight) || cfg.s.rowh)+'" aria-label="H\u00f6he">'+
+          '<label class="tl-chk tl-auto"><input type="checkbox" name="hauto"'+(c.h ? "" : " checked")+'> auto</label></div></div>'+
+        (tr.find("td:not(.tl-head) table").length ?
+          '<label>Tabelle in der Kachel (z.B. DOIF uiTable)<select name="tbl">'+
+            '<option value="">untereinander (Liste)</option>'+
+            '<option value="grid">nebeneinander (Raster)</option></select></label>' : '')+
+        '<label>Auf dem Handy<select name="mw">'+
+          '<option value="">Standard ('+MWTXT[cfg.s.mw || ""]+')</option>'+
+          '<option value="half">'+MWTXT.half+'</option><option value="full">'+MWTXT.full+'</option></select></label>'+
+        '<label>Breiter Inhalt <small class="tl-prof">('+(prof == "m" ? "nur Handy/Tablet" : "nur Desktop")+')</small><select name="fit">'+
+          '<option value="">Standard ('+FITTXT[cfg.s.fit]+')</option>'+
+          (cfg.s.fit == "fit" ? "" : '<option value="fit">'+FITTXT.fit+'</option>')+   // Best Fit nur einmal: als Standard, sonst einzeln
+          '<option value="scroll">'+FITTXT.scroll+'</option>'+
+          '<option value="clip">'+FITTXT.clip+'</option><option value="scale">'+FITTXT.scale+'</option></select></label>'+
+        '<label>Befehle/Schalter<select name="cmds">'+
+          '<option value="">Standard ('+(cfg.s.cmds ? "anzeigen" : "ausblenden")+')</option>'+
+          '<option value="1">anzeigen</option><option value="0">ausblenden</option></select></label>'+
+        actFields(tr, c)+
+        '<label>Eingeschaltet hervorheben (blau)<select name="hl">'+
+          '<option value="">Standard ('+(cfg.s.onhl !== false ? "ja" : "nein")+')</option>'+
+          '<option value="1">ja</option><option value="0">nein</option></select></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="big"'+(c.big ? " checked" : "")+'> Status gro\u00df anzeigen</label>'+
+        '<div class="tl-row">'+
+          '<button type="button" class="tl-btn" data-mv="-1">'+ic("left")+' nach vorne</button>'+
+          '<button type="button" class="tl-btn" data-mv="1">nach hinten '+ic("right")+'</button></div>'+
+        '<hr><footer>'+
+          '<button type="button" class="tl-btn tl-danger" data-reset>Zur\u00fccksetzen</button>'+
+          '<a class="tl-btn" href="'+root()+'?detail='+encodeURIComponent(dev)+'">Ger\u00e4t</a>'+
+          '<span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">Speichern</button>'+
+        '</footer>'+
+      '</form>',
+      function(rv){
+        tr.removeClass("tl-cur");
+        if(rv == "ok" || rv == "reset") { save(); return; }
+        if(old) cfg.t[dev] = old; else delete cfg.t[dev];      // Abbrechen
+        setHid(dev, oldHid);
+        applyTile(tr); relayout();
+      }, { panel:true, side:side });
+
+    tr.addClass("tl-cur");
+    if(window.innerWidth <= 700) {                              // Handy: Kachel oben zeigen
+      var r2 = tr[0].getBoundingClientRect();
+      window.scrollBy({ top: r2.top - ($("#hdr").outerHeight() || 60) - 10, behavior: "smooth" });
+    }
+
+    var f = d.querySelector("form");
+    f.cmds.value = cmdsVal;
+    f.fit.value = (c.fit == "fit" && cfg.s.fit == "fit") ? "" : (c.fit || "");   // Best Fit = Standard-Eintrag
+    f.hl.value = c.hl === undefined ? "" : (c.hl ? "1" : "0");
+    var showActNow = function(){
+      var r = f.actmode.value == "rule" ? $.trim(f.actr.value) : (ruleOf(tr) || {}).r;
+      var v = r ? rv(dev, r) : undefined;
+      $(f).find("[data-actnow]").text(r ? (r+" = "+(v === undefined ? "?" : v)+"  \u2192  "+
+        (tr.hasClass("tl-on") ? "aktiv" : "nicht aktiv")) : (tr.hasClass("tl-on") ? "aktiv" : "nicht aktiv"));
+      if(r && v === undefined && typeof FW_cmd == "function")        // Wert nachladen
+        FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 "+dev+" "+r)+"&XHR=1", function(data){
+          try { var res = JSON.parse(data).Results[0]; if(res.Readings[r]) { setRv(dev, r, res.Readings[r].Value); tr.data("tlUpd")(); showActNow(); } } catch(e) {}
+        });
+    };
+    $(f).find(".tl-actrule").toggle(f.actmode.value == "rule");
+    showActNow();
+    f.mw.value  = c.mw  || "";
+    bindDashFields(f, dev, tr);
+    f.grp.value = tr.closest("tbody").attr("data-grp");
+    $(f.grp).on("change", function(e){
+      e.stopPropagation();
+      if(f.grp.value == "__new") {
+        groupDlg(null, function(k){
+          if(k) { $(f.grp).find("option[value=__new]").before($('<option>').val(k).text(grpName(k))); moveToGroup(tr, k); }
+          f.grp.value = tr.closest("tbody").attr("data-grp");
+        });
+        return;
+      }
+      moveToGroup(tr, f.grp.value);
+      setTimeout(function(){ tr[0].scrollIntoView({ block:"nearest", behavior:"smooth" }); }, 60);
+    });
+    if(f.tbl) f.tbl.value = c.tbl || "";
+
+    var wTouched = false;
+    $(f.w).add(f.wauto).on("input change", function(){ wTouched = true; });
+    var read = function(){
+      var n = {}, v;
+      if((v = $.trim(f.title.value))) n.title = v;
+      if((v = $.trim(f.icon.value)))  n.icon  = v;
+      if(f.usecolor.checked) n.color = f.color.value;
+      v = +f.w.value;
+      if(!f.wauto.checked) n.w = v;
+      var cg = (cfg.t[dev] || {}).g;                          // aktueller Stand (Ziehen bei offenem Editor)
+      if(cg && !wTouched) { n.g = cg; delete n.w; }           // Rasterbreite bleibt, bis Breite geaendert
+      if(!f.hauto.checked) n.h = +f.h.value;
+      $(f).find("b[data-o=w]").text(f.wauto.checked ? "auto" : fmtW(+f.w.value));
+      $(f).find("b[data-o=h]").text(f.hauto.checked ? "auto" : f.h.value+" px");
+      if(f.cmds.value !== "") n.cmds = f.cmds.value == "1";
+      if(f.fit.value) n.fit = f.fit.value;
+      if(f.mw.value)  n.mw  = f.mw.value;
+      if(f.tbl && f.tbl.value) n.tbl = f.tbl.value;
+      if(f.big.checked)    n.big = true;
+      if(f.hl.value !== "") n.hl = f.hl.value == "1";
+      if(f.actmode.value == "rule" && $.trim(f.actr.value))
+        n.act = { r:$.trim(f.actr.value), op:f.actop.value, v:$.trim(f.actv.value) };
+      else if(f.actmode.value == "status") n.act = { off:true };
+      $(f).find(".tl-actrule").toggle(f.actmode.value == "rule");
+      showActNow();
+      setHid(dev, f.hidden.checked);
+      if(c.hidden) n.hidden = true;                             // Altbestand (gilt in anderen Raeumen)
+      setSu(dev, f.su.checked);
+      if(f.nr && !f.nr.disabled && f.nr.checked != f.nr.defaultChecked && !f.nr._tlDone) {
+        // Reihen so festhalten, wie sie stehen; diese Kachel beginnt (nicht mehr) eine Reihe
+        var ntb = tr.closest("tbody")[0];
+        snapRows(ntb);
+        var nm = cfg.rs[room] = cfg.rs[room] || {};
+        if(f.nr.checked) nm[dev] = 1; else delete nm[dev];
+        normRows(ntb);
+        f.nr.defaultChecked = f.nr.checked;
+      }
+      resetTileCols();
+      if($.isEmptyObject(n)) delete cfg.t[dev]; else cfg.t[dev] = n;
+      keepInView(tr[0], function(){ applyTile(tr); relayout(true); });   // Live-Vorschau, Kachel bleibt im Blick
+    };
+    var chkIcon = function(){
+      var v = $.trim(f.icon.value), hint = $(f).find("[data-ichint]");
+      if(!v || !/^[\w.\-]+(@.*)?$/.test(v)) { hint.text(""); return; }
+      var img = new Image();
+      img.onload  = function(){ if(f.icon.value.trim() == v) hint.text(""); };
+      img.onerror = function(){ if(f.icon.value.trim() == v) hint.text("Icon \u201e"+v+"\u201c gibt es in deinem FHEM nicht (iconPath)."); };
+      img.src = root()+"/icons/"+encodeURIComponent(v.replace(/@.*/, ""));
+    };
+    $(f.icon).on("change blur", chkIcon);
+    if(c.icon) chkIcon();
+    $(f.h).on("input", function(){ f.hauto.checked = false; });
+    $(f.w).on("input", function(){ f.wauto.checked = false; });
+    $(f).on("input change", read);
+    $(f).find("b[data-o=w]").text(f.wauto.checked ? "auto" : fmtW(+f.w.value));
+    $(f).find("b[data-o=h]").text(f.hauto.checked ? "auto" : f.h.value+" px");
+    $(f.color).on("input", function(){ f.usecolor.checked = true; });
+    $(f).on("click", ".tl-sw", function(){
+      f.color.value = $(this).attr("data-col"); f.usecolor.checked = true; read();
+    });
+    $(f).on("click", "[data-mv]", function(){ moveTile(tr, +$(this).attr("data-mv")); });
+    $(f).on("click", "[data-reset]", function(){
+      delete cfg.t[dev]; applyTile(tr); relayout(); d.close("reset");
+    });
+  }
+
+  // ---------------------------------------------------------------- Global settings
+  function editSettings() {
+    var inl = setBox && setBox.closest("body").length ? setBox : null;
+    if(inl) inl.children("dialog").each(function(){ this.remove(); });   // neu aufbauen
+    var old = $.extend({}, cfg.s), s = cfg.s;
+    // kleiner Knopf "auf Standard" neben jedem Regler
+    var rst = function(k){
+      return '<button type="button" class="tl-rst" data-rst="'+k+'" title="Auf Standard zur\u00fccksetzen" '+
+             'aria-label="Auf Standard zur\u00fccksetzen">'+ic("reset")+'</button>';
+    };
+    var range = function(name, label, min, max, step){
+      return '<div class="tl-field"><span class="tl-lh">'+label+
+               '<span class="tl-lhr"><b data-v="'+name+'">'+s[name]+'px</b>'+rst(name)+'</span></span>'+
+             '<input type="range" name="'+name+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+s[name]+'"></div>';
+    };
+    // Zeile: kleine Beschriftung | Regler | (Haken) | Wert | Reset
+    var row = function(lbl, input, extra, val, k){
+      return '<div class="tl-rr"><span class="tl-rl">'+lbl+'</span>'+input+(extra || '')+
+             (val !== undefined ? '<b class="tl-rv">'+val+'</b>' : '')+rst(k)+'</div>';
+    };
+    var hue = function(name, v, lbl){
+      return '<input type="range" class="tl-hue" name="'+name+'" min="0" max="360" step="1" value="'+v+'" aria-label="'+lbl+'">';
+    };
+    // Schriftfarbe: Farbwahl + Schnellfarben + "auto"
+    var txPick = function(name, v, cols){
+      var def = name == "txd" ? "#e7e9ee" : "#1b2130";
+      return '<input type="color" name="'+name+'" value="'+esc(v || def)+'" aria-label="Schriftfarbe">'+
+             '<div class="tl-preview">'+cols.map(function(c){
+               return '<button type="button" class="tl-sw" data-tx="'+name+'" data-col="'+c+'" style="background:'+c+'" title="'+c+'"></button>';
+             }).join("")+'</div>'+
+             '<label class="tl-chk tl-auto"><input type="checkbox" name="'+name+'auto"'+(!v ? " checked" : "")+'> auto</label>';
+    };
+    var sec = function(t){ return '<div class="tl-sec">'+t+'</div>'; };
+    var swi = function(k, t, sub){
+      return '<label class="tl-switch"><input type="checkbox" name="'+k+'"'+(s[k] ? " checked" : "")+'>'+
+        '<span class="tl-swk" aria-hidden="true"></span><span class="tl-swt"><b>'+t+'</b><small>'+sub+'</small></span></label>';
+    };
+    var chk = function(k, label, def){
+      return '<label class="tl-chk"><input type="checkbox" class="tl-ls" data-ls="'+k+'"'+
+             (lsb(k, !!def) ? " checked" : "")+'> '+label+'</label>';
+    };
+    var hlp = s.hlp == null ? 10 : s.hlp;
+    var d = openDlg(
+      '<form method="dialog" class="tl-form">'+
+        '<header><div><h3>Design</h3><div class="tl-sub">gilt f\u00fcr '+esc(webName || "dieses FHEMWEB")+'</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+
+        sec("Sichtbarkeit")+
+        '<label class="tl-switch"><input type="checkbox" name="hinv"'+(s.hinv ? " checked" : "")+'>'+
+          '<span class="tl-swk" aria-hidden="true"></span>'+
+          '<span class="tl-swt"><b>Alle Ger\u00e4te ausblenden</b>'+
+          '<small>Kacheln sind in allen R\u00e4umen ausgeblendet. Im Bearbeitungsmodus erscheinen sie halb durchsichtig '+
+          'und werden mit dem Auge auf der Kachel einzeln sichtbar gemacht. Dashboards sind ausgenommen.</small></span></label>'+
+
+        sec("Kopfzeile")+
+        swi("clock", "Uhr", "Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile.")+
+        swi("wx", "Wetter", "Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t.")+
+        '<div class="tl-wxset"'+(s.wx ? '' : ' hidden')+'>'+
+          '<label>Wetterger\u00e4t <small>z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA</small>'+
+            '<input name="wxdev" list="tl-wxlist" value="'+esc(s.wxdev)+'" placeholder="Name des Ger\u00e4ts"><datalist id="tl-wxlist"></datalist></label>'+
+          '<div class="tl-row">'+
+            '<label>Reading Temperatur<input name="wxtemp" value="'+esc(s.wxtemp)+'" placeholder="temperature"></label>'+
+            '<label>Reading Wetter<input name="wxcond" value="'+esc(s.wxcond)+'" placeholder="icon"></label></div></div>'+
+        swi("cmdline", "Befehlszeile", "Eingabefeld f\u00fcr FHEM-Befehle. Antippen macht es breit, auf dem Handy \u00fcber die ganze Kopfzeile.")+
+
+        sec("Farben")+
+        '<label>Farbschema<select name="theme">'+
+          '<option value="auto">Automatisch (System)</option><option value="light">Hell</option>'+
+          '<option value="dark">Dunkel</option><option value="daynight">Tag/Nacht (FHEM isday)</option>'+
+        '</select></label>'+
+        '<div class="tl-field"><span class="tl-lh">Akzentfarbe<small>Schalter, Slider, Auswahl</small></span>'+
+          '<div class="tl-rr"><input type="color" name="accent" value="'+esc(s.accent)+'">'+swatches()+rst("accent")+'</div></div>'+
+        '<div class="tl-field"><span class="tl-lh">Hell-Design<small>Hintergrund und Kacheln</small></span>'+
+          row("Farbton", hue("lh", s.lh, "Farbton hell"), '', undefined, "lh")+
+          row("Helligkeit", '<input type="range" class="tl-lum tl-lum-l" name="ll" min="0" max="100" step="1" value="'+s.ll+'" aria-label="Helligkeit hell">', '', undefined, "ll")+
+          row("Schrift", txPick("txl", s.txl, ["#000000","#1b2130","#2b3a55"]), '', undefined, "txl")+
+        '</div>'+
+        '<div class="tl-field"><span class="tl-lh">Dunkel-Design<small>Hintergrund und Kacheln</small></span>'+
+          row("Farbton", hue("dh", s.dh, "Farbton dunkel"), '', undefined, "dh")+
+          row("Helligkeit", '<input type="range" class="tl-lum tl-lum-d" name="dl" min="0" max="175" step="1" value="'+s.dl+'" aria-label="Helligkeit dunkel">', '', undefined, "dl")+
+          row("Schrift", txPick("txd", s.txd, ["#ffffff","#e7e9ee","#ffe9c7"]), '', undefined, "txd")+
+        '</div>'+
+        '<div class="tl-field"><span class="tl-lh">Eingeschaltete Ger\u00e4te<small>Hintergrund der Kachel</small></span>'+
+          '<label class="tl-chk"><input type="checkbox" name="onhl"'+(s.onhl !== false ? " checked" : "")+'> farbig hervorheben</label>'+
+          row("Farbe", hue("hlh", s.hlh >= 0 ? s.hlh : 210, "Farbton Hervorhebung"),
+              '<label class="tl-chk tl-auto"><input type="checkbox" name="hlacc"'+(!(s.hlh >= 0) ? " checked" : "")+'> Akzent</label>', undefined, "hl")+
+          row("St\u00e4rke", '<input type="range" name="hlp" min="4" max="45" step="1" value="'+hlp+'" aria-label="St\u00e4rke Hervorhebung">',
+              '', hlp+" %", "hlp")+
+        '</div>'+
+        '<div class="tl-field"><span class="tl-lh">Schatten der Kacheln</span>'+
+          row("Farbe", hue("shh", s.shh >= 0 ? s.shh : 210, "Farbton Schatten"),
+              '<label class="tl-chk tl-auto"><input type="checkbox" name="shneu"'+(!(s.shh >= 0) ? " checked" : "")+'> neutral</label>', undefined, "sh")+
+          row("St\u00e4rke", '<input type="range" name="shp" min="0" max="100" step="1" value="'+(s.shp >= 0 ? s.shp : 25)+'" aria-label="St\u00e4rke Schatten">',
+              '', s.shp >= 0 ? s.shp+" %" : "Std.", "shp")+
+        '</div>'+
+        '<button type="button" class="tl-btn" data-palreset>'+ic("reset")+' Alle Farben auf Standard</button>'+
+
+        '<hr>'+sec("Kacheln & Anordnung")+
+        '<label>Gruppen<select name="layout">'+
+          '<option value="groups">kleine Gruppen nebeneinander</option>'+
+          '<option value="stack">jede Gruppe eigene Zeile</option>'+
+          '<option value="flat">ohne Gruppen, alles am St\u00fcck</option></select></label>'+
+        range("min",    "Kachelbreite (min.)", 120, 360, 10)+
+        range("rowh",   "Kachelh\u00f6he (min.)",    80, 240, 10)+
+        range("gap",    "Abstand",               4,  28,  1)+
+        range("radius", "Eckenradius",           0,  28,  1)+
+        '<label>Kacheln auf dem Handy<select name="mw">'+
+          '<option value="">'+MWTXT[""]+'</option><option value="half">'+MWTXT.half+'</option>'+
+          '<option value="full">'+MWTXT.full+'</option></select></label>'+
+        '<label>Schalter auf dem Handy<select name="mwrap">'+
+          '<option value="">anzeigen</option>'+
+          '<option value="popup">bei Popup-Men\u00fc nur das Men\u00fc</option>'+
+          '<option value="all">immer ausblenden (wie f18)</option></select></label>'+
+        '<label>Breiter Inhalt in Kacheln<select name="fit">'+
+          '<option value="fit">'+FITTXT.fit+'</option><option value="scroll">'+FITTXT.scroll+'</option>'+
+          '<option value="clip">'+FITTXT.clip+'</option></select></label>'+
+        (cfg.rs[room] ? '<div class="tl-row"><button type="button" class="tl-btn" data-rowsauto>'+
+          'Feste Reihen in diesem Raum l\u00f6sen</button></div>' : '')+
+        '<label class="tl-chk"><input type="checkbox" name="glock"'+(s.glock !== false ? " checked" : "")+
+          '> Gruppen nur beim Bearbeiten ein-/ausklappen</label>'+
+        '<label class="tl-chk"><input type="checkbox" name="cmds"'+(s.cmds ? " checked" : "")+
+          '> Befehle/Schalter auf Kacheln anzeigen</label>'+
+
+        '<hr>'+sec("Anzeige")+
+        '<label class="tl-chk"><input type="checkbox" name="charts"'+(s.charts !== false ? " checked" : "")+
+          '> Diagramme (eCharts) an Design und Kachelbreite anpassen</label>'+
+        '<label class="tl-chk"><input type="checkbox" name="micons"'+(s.micons !== false ? " checked" : "")+
+          '> Icons im Seitenmen\u00fc <small>(eigene per FHEM-Attribut roomIcons)</small></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="fhemIcons"'+(s.fhemIcons ? " checked" : "")+
+          '> Bedien-Symbole aus FHEM laden</label>'+
+        '<hr>'+dashSettings()+
+        '<hr>'+
+        sec("Funktionen <small>gilt sofort, nur in diesem Browser</small>")+
+        chk("showMicro",     "Mikrofon / Spracheingabe (STT)")+
+        chk("showSpeaker",   "Lautsprecher (Audio-Ausgabe)")+
+        chk("tl_rawEdit",    "Rohdefinitions-Editor", true)+
+        chk("tl_ai",         "Claude-Assistent <small>(Knopf neben \u201eSave config\u201c, mit Debug-Panel)</small>")+
+        '<div class="tl-row tl-mid">'+chk("tl_motion", "Standby / Bewegungserkennung")+
+          '<button type="button" class="tl-btn" data-motion>Einstellungen \u2026</button></div>'+
+        chk("tl_fs", "Vollbild-Knopf oben anzeigen")+
+        '<label>Stimme<select class="tl-ls" name="voice"><option value="">Standard</option></select></label>'+
+        '<div class="tl-row">'+
+          '<label><span class="tl-lh">Tempo<b data-vo="rate"></b></span>'+
+            '<input class="tl-ls" type="range" name="rate" min="0.5" max="2" step="0.1" value="'+(lsg("f18_rate") || 1)+'"></label>'+
+          '<label><span class="tl-lh">Tonh\u00f6he<b data-vo="pitch"></b></span>'+
+            '<input class="tl-ls" type="range" name="pitch" min="0.5" max="2" step="0.1" value="'+(lsg("f18_pitch") || 1)+'"></label>'+
+        '</div>'+
+        '<button type="button" class="tl-btn" data-speaktest>Sprachausgabe testen</button>'+
+        '<hr>'+sec("Sichern")+
+        '<label>Export / Import <small>(Konfiguration als JSON)</small>'+
+          '<textarea name="json" rows="4" spellcheck="false">'+esc(JSON.stringify(persistObj()))+'</textarea></label>'+
+        '<div class="tl-row">'+
+          '<button type="button" class="tl-btn" data-import>Importieren</button>'+
+          '<button type="button" class="tl-btn tl-danger" data-resetall>Alles zur\u00fccksetzen</button></div>'+
+        '<footer>'+
+          '<span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">Speichern</button>'+
+        '</footer>'+
+      '</form>',
+      function(rv){
+        var again = function(){ if(inl) setTimeout(editSettings, 0); };   // Seite: Formular bleibt stehen
+        if(rv == "ok") {                          // Icons beim naechsten Laden neu pruefen
+          try { localStorage.removeItem("tl_icons_t"); } catch(e) {}
+          save(); again(); return;
+        }
+        if(rv == "reload") return;
+        cfg.s = old; applyTheme(); updCounts(); hdrInfo(); loadFhemIcons(); again();
+      }, inl ? { inline:inl } : { panel:true, side:"right" });
+
+    var f = d.querySelector("form");
+    // jeder Abschnitt (Ueberschrift .tl-sec bis zur naechsten) wird eine eigene Karte
+    var card = null;
+    $(f).children().not("header,footer").each(function(){
+      if(this.tagName == "HR") { $(this).remove(); return; }
+      if($(this).hasClass("tl-sec")) card = $('<section class="tl-card"></section>').insertBefore(this);
+      if(card) card.append(this);
+    });
+    if(inl) $(f).children(".tl-card").wrapAll('<div class="tl-cards"></div>');   // Seite: Karten in Spalten
+    bindDashSettings(f, d);
+    f.theme.value = s.theme;
+    f.layout.value = s.layout;
+    f.fit.value = s.fit;
+    f.mw.value  = s.mw || "";
+    f.mwrap.value = s.mwrap || "";
+    var read = function(){
+      cfg.s = $.extend({}, cfg.s, {
+        theme: f.theme.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
+        onhl: f.onhl.checked,
+        layout: f.layout.value, fit: f.fit.value, mw: f.mw.value, mwrap: f.mwrap.value, glock: f.glock.checked, hinv: f.hinv.checked,
+        clock: f.clock.checked, wx: f.wx.checked, cmdline: f.cmdline.checked,
+        wxdev: $.trim(f.wxdev.value), wxtemp: $.trim(f.wxtemp.value) || "temperature", wxcond: $.trim(f.wxcond.value) || "icon",
+        min: +f.min.value, rowh: +f.rowh.value, gap: +f.gap.value, radius: +f.radius.value,
+        lh: +f.lh.value, ll: +f.ll.value, dh: +f.dh.value, dl: +f.dl.value, charts: f.charts.checked, micons: f.micons.checked,
+        hlh: f.hlacc.checked ? -1 : +f.hlh.value, hlp: +f.hlp.value,
+        shh: f.shneu.checked ? -1 : +f.shh.value, shp: shDef ? -1 : +f.shp.value,
+        txl: f.txlauto.checked ? "" : f.txl.value, txd: f.txdauto.checked ? "" : f.txd.value });
+      $(f.shp).closest(".tl-rr").find(".tl-rv").text(shDef ? "Std." : f.shp.value+" %");
+      $(f.hlp).closest(".tl-rr").find(".tl-rv").text(f.hlp.value+" %");
+      menuIcons();
+      $(f).find("b[data-v]").each(function(){ $(this).text(cfg.s[$(this).attr("data-v")]+"px"); });
+      $(f).find(".tl-wxset").prop("hidden", !f.wx.checked);
+      applyTheme(); updCounts(); hdrInfo(); relayout(true);
+    };
+    if(typeof FW_cmd == "function")                      // Vorschlaege fuer das Wettergeraet
+      FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 TYPE=(Weather|DWD_OpenData|PROPLANTA|OPENWEATHER|Wunderground) NAME")+"&XHR=1", function(data){
+        try { JSON.parse(data).Results.forEach(function(r){ $("#tl-wxlist").append($("<option>").val(r.Name)); }); } catch(e) {}
+      });
+    $(f.fhemIcons).on("change", function(){ setTimeout(loadFhemIcons, 0); });
+    // Vorschau: beim Ziehen am Hell-/Dunkel-Regler dieses Design kurz anzeigen
+    var prevTheme = null;
+    $(f).on("input", "input[name=lh],input[name=ll],input[name=dh],input[name=dl],input[name=txl],input[name=txd]", function(){
+      var want = /^(l|txl)/.test(this.name) ? "light" : "dark";
+      if(prevTheme === null) prevTheme = f.theme.value;
+      if(f.theme.value != want) { f.theme.value = want; }
+    }).on("change", "input[name=lh],input[name=ll],input[name=dh],input[name=dl],input[name=txl],input[name=txd]", function(){
+      if(prevTheme !== null) { f.theme.value = prevTheme; prevTheme = null; read(); }
+    });
+    $(f).on("click", "[data-palreset]", function(){
+      ["accent", "lh", "ll", "dh", "dl", "txl", "txd", "hl", "hlp", "sh", "shp"].forEach(setDef); read();
+    });
+    $(f).on("input change", "select:not(.tl-ls),input:not(.tl-ls)", read);
+
+    // Funktionen (localStorage, sofort wirksam)
+    $(f).on("change", "input[data-ls]", function(){
+      var k = $(this).attr("data-ls");
+      ls(k, this.checked);
+      if(k == "showSpeaker") applySpeaker(true);
+      if(k == "tl_motion") Motion.apply();
+      if(k == "tl_ai") { if(this.checked) aiButton(); else $("#tl-ai").remove(); }
+      if(k == "tl_fs") { updateActions(); if(!this.checked && FullScr.isFs()) FullScr.leave(); }
+      updateActions();
+    });
+    var syn = window.speechSynthesis, vs = $(f.voice);
+    var fillVoices = function(){
+      vs.find("option:gt(0)").remove();
+      syn.getVoices().forEach(function(v){ vs.append(new Option(v.name+" ("+v.lang+")", v.name)); });
+      vs.val(lsg("f18_voice") || "");
+    };
+    if(syn) { fillVoices(); syn.onvoiceschanged = fillVoices; }
+    else vs.prop("disabled", true);
+    var showVo = function(){
+      $(f).find("b[data-vo]").each(function(){ $(this).text((+f[$(this).attr("data-vo")].value).toFixed(1)); });
+    };
+    showVo();
+    vs.on("change", function(){ ls("f18_voice", vs.val()); if(syn) { syn.cancel(); speak("Hallo"); } });
+    $(f.rate).add(f.pitch).on("input", showVo).on("change", function(){
+      ls("f18_"+this.name, this.value); if(syn) { syn.cancel(); speak("Hallo"); }
+    });
+    $(f.hlh).on("input", function(){ f.hlacc.checked = false; });
+    var shDef = !(s.shp >= 0);                            // Schatten-Staerke noch Standard?
+    $(f.shh).on("input", function(){ f.shneu.checked = false; });
+    $(f.shp).on("input", function(){ shDef = false; });
+    $(f.txl).on("input", function(){ f.txlauto.checked = false; });
+    $(f.txd).on("input", function(){ f.txdauto.checked = false; });
+    $(f).on("click", ".tl-sw[data-tx]", function(e){
+      e.stopImmediatePropagation();
+      var n = $(this).attr("data-tx");
+      f[n].value = $(this).attr("data-col"); f[n+"auto"].checked = false; read();
+    });
+    // kleine Reset-Knoepfe: einzelnen Wert auf Standard
+    var setDef = function(k){
+      if(k == "hl")  { f.hlacc.checked = true; f.hlh.value = 210; }
+      else if(k == "sh")  { f.shneu.checked = true; f.shh.value = 210; }
+      else if(k == "shp") { shDef = true; f.shp.value = 25; }
+      else if(k == "txl") { f.txlauto.checked = true; f.txl.value = "#1b2130"; }
+      else if(k == "txd") { f.txdauto.checked = true; f.txd.value = "#e7e9ee"; }
+      else if(k == "hlp") f.hlp.value = DEF.hlp;
+      else if(f[k]) f[k].value = DEF[k];
+    };
+    $(f).on("click", "[data-rst]", function(e){ e.preventDefault(); setDef($(this).attr("data-rst")); read(); });
+    $(f).on("click", "[data-motion]", function(){ Motion.dialog(); });
+    $(f).on("click", "[data-speaktest]", function(){ speak("Hallo, hier spricht FHEM."); });
+    $(f).on("click", ".tl-sw:not([data-tx])", function(){ f.accent.value = $(this).attr("data-col"); read(); });
+    $(f).on("click", "[data-import]", function(){
+      try {
+        var n = JSON.parse(f.json.value);
+        if(!n || typeof n != "object") throw "kein Objekt";
+        sd.tiles = n; initCfg(); applyProfile(); save(true);
+        d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
+      } catch(e) { alertMsg("Import fehlgeschlagen: "+e); }
+    });
+    $(f).on("click", "[data-rowsauto]", function(){
+      delete cfg.rs[room]; save(); relayout(true);
+      $(this).prop("disabled", true).text("Reihen werden wieder automatisch verteilt");
+    });
+    var armed = false;
+    $(f).on("click", "[data-resetall]", function(){
+      if(!armed) { armed = true; $(this).text("Wirklich?"); return; }
+      delete sd.tiles; initCfg(); applyProfile(); save(true);
+      d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
+    });
+  }
+
+  function alertMsg(t) {
+    if(typeof FW_okDialog == "function") FW_okDialog(esc(t)); else window.alert(t);
+  }
+
+  // ---------------------------------------------------------------- Events
+  function bindEvents() {
+    // Bleistift \u2192 Editor
+    $(document).on("click", ".tl-edit", function(e){
+      e.preventDefault(); e.stopPropagation();
+      editTile($(this).closest("tr.tl-tile"));
+    });
+    // Im Bearbeitungsmodus: Klick auf Kachel \u00f6ffnet Editor statt zu schalten
+    document.addEventListener("click", function(e){
+      if(!$("body").hasClass("tl-editing")) return;
+      var tr = e.target.closest && e.target.closest("tr.tl-tile");
+      if(!tr || e.target.closest("dialog")) return;
+      e.preventDefault(); e.stopPropagation();
+      if(Date.now()-lastDrag < 400) return;
+      if(e.target.closest(".tl-thide")) {                  // Auge: Kachel in diesem Raum aus-/einblenden
+        var dv = tr.getAttribute("data-dev");
+        setHid(dv, !isHid(dv)); applyTile($(tr)); updCounts(); save(); relayout(true);
+        return;
+      }
+      editTile($(tr));
+    }, true);
+
+    $(document).on("pointerdown", ".tl-resize", startResize);
+    $(document).on("click", ".tl-colunstack", function(e){
+      e.preventDefault(); e.stopPropagation();
+      var col = $(this).closest(".tl-tcol"), first = uidOf(col[0]);
+      col.find("tr.tl-tile").each(function(){
+        var d = this.getAttribute("data-dev");
+        setSu(d, false); setSb(d, false);
+      });
+      var c = cfg.t[first];                             // Rasterbreite der Spalte gehoert zum Stapel
+      if(c && c.cg) { delete c.cg; if($.isEmptyObject(c)) delete cfg.t[first]; }
+      lastDrag = Date.now();
+      resetTileCols(); save(); relayout(true);
+    });
+    $(document).on("click", ".tl-gstack", function(e){
+      e.preventDefault(); e.stopPropagation();
+      var k = $(this).closest(".tl-grp").attr("data-grp"), st = cfg.st[room] = cfg.st[room] || {};
+      if(st[k]) delete st[k]; else st[k] = true;
+      if($.isEmptyObject(st)) delete cfg.st[room];
+      $(this).toggleClass("active", !!st[k]).attr("aria-pressed", !!st[k]);
+      save(); relayout(true);
+    });
+    $(document).on("click", ".tl-ghide", function(e){
+      e.preventDefault(); e.stopPropagation();
+      toggleGHid($(this).closest(".tl-grp").attr("data-grp"));
+    });
+    $(document).on("click", ".tl-gedit", function(e){
+      e.preventDefault(); e.stopPropagation();
+      groupDlg($(this).closest(".tl-grp").attr("data-grp"));
+    });
+    // Nur bei Breiten-Aenderung neu layouten. Auf dem Handy aendert sich beim Scrollen
+    // staendig die Hoehe (Adressleiste ein/aus) - ein Relayout dabei stoert das Scrollen.
+    var lastW = window.innerWidth;
+    $(window).on("resize", function(){
+      if(window.innerWidth == lastW) return;
+      lastW = window.innerWidth;
+      updateMenu(); relayout(true);
+      // ueber die Handy-Grenze gezogen (Fenster, Tablet gedreht): passendes Profil laden
+      clearTimeout(profT);
+      if(isMobile() != (prof == "m")) profT = setTimeout(function(){
+        if(isMobile() == (prof == "m") || $("body").hasClass("tl-editing")) return;
+        save(true); setTimeout(function(){ location.reload(); }, 300);
+      }, 900);
+    });
+    var profT = null;
+    $(window).on("load", function(){
+      $("tr.tl-tile").each(function(){ markRich($(this)); mergeCmds($(this)); });
+      relayout();
+    });
+    $(document).on("load", "tr.tl-tile img", relayout);
+    if(window.ResizeObserver && $("#content")[0])
+      (function(){
+        var cw = 0, pw = -1, pt = 0;
+        new ResizeObserver(function(ents){
+          var w = Math.round(ents[0].contentRect.width);
+          if(w == cw) return;                               // Hoehe egal, nur Breite zaehlt
+          if(w == pw && Date.now() - pt < 1500) return;     // hin und her (Scrollbalken) -> ignorieren
+          pw = cw; pt = Date.now();
+          cw = w; relayout();
+        }).observe($("#content")[0]);
+      })();
+    if(mqDark) {
+      var cb = function(){ if(cfg.s.theme == "auto") applyTheme(); };
+      mqDark.addEventListener ? mqDark.addEventListener("change", cb) : mqDark.addListener(cb);
+    }
+  }
+
+  // ---------------------------------------------------------------- Standby / Bewegungserkennung
+  // Nach Leerlauf schwarzer Vorhang ueber allem (Fake-Standby, z.B. Wandpanel mit OLED).
+  // Aufwachen: Antippen oder Bewegung vor der Kamera. Optional wandernde Uhr (OLED-schonend).
+  // An/aus und Einstellungen pro Geraet/Browser (localStorage), im Einstellungs-Dialog.
+  var Motion = (function(){
+    var KEY = "motionCfg", ON = "tl_motion";
+    var DEF = { idleMin:3, hidePage:true, camEnabled:true, camInterval:500, camPixelDiff:25,
+                camAreaPct:3, camHits:2, camWarmup:2, camRes:"96x54", camDebug:false,
+                clockEnabled:true, clockSize:10, clockBright:35, clockMoveSec:30 };
+    var c = load(), ov = null, idleT = null, last = Date.now(), bound = false;
+    var camOk = false, camNo = false, permDone = false;
+    var stream = null, video = null, ctx = null, camT = null, retryT = null, starting = false, token = 0;
+    var cw = 96, ch = 54, cur = null, prev = null, have = false, warmEnd = 0, hits = 0;
+    var clkT = null, clkMoveT = null, clkFadeT = null;
+
+    function load() {
+      try { return $.extend({}, DEF, JSON.parse(localStorage.getItem(KEY) || "{}")); }
+      catch(e) { return $.extend({}, DEF); }
+    }
+    function store() { ls(KEY, JSON.stringify(c)); }
+    function enabled() { return lsb(ON, false); }
+    function camAvail() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+    function visible() { return !!ov && ov.style.display == "block"; }
+    function dbg(t) { if(!c.camDebug) return; var e = document.getElementById("tl-mo-dbg"); if(e) e.textContent = t; }
+
+    // --- Kamera-Freigabe
+    function askCam() {
+      if(!camAvail()) { camNo = true; return Promise.resolve(); }
+      return navigator.mediaDevices.getUserMedia({ video:{ facingMode:"user", width:320, height:180 }, audio:false })
+        .then(function(s){ s.getTracks().forEach(function(t){ t.stop(); }); camOk = true; camNo = false; })
+        .catch(function(e){ camNo = true; camOk = false; if(window.console) console.warn("Kamera nicht freigegeben:", e); });
+    }
+    function initPerm() {
+      if(permDone || !c.camEnabled) return;
+      permDone = true;
+      var q = navigator.permissions && navigator.permissions.query;
+      if(!q) { askCam(); return; }
+      navigator.permissions.query({ name:"camera" }).then(function(st){
+        var apply = function(){
+          if(st.state == "granted") { camOk = true; camNo = false; }
+          else if(st.state == "denied") { camOk = false; camNo = true; }
+        };
+        st.onchange = apply;
+        if(st.state == "granted" || st.state == "denied") apply(); else askCam();
+      }).catch(askCam);
+    }
+    function camText() {
+      if(!camAvail()) return window.isSecureContext === false ? "nur \u00fcber https oder localhost" : "nicht verf\u00fcgbar";
+      return camNo ? "gesperrt" : (camOk ? "freigegeben" : "noch nicht freigegeben");
+    }
+
+    // --- Kamera: Start / Bild vergleichen / Stop
+    function camStart() {
+      if(!c.camEnabled || stream || starting || camNo || !camOk || !camAvail()) return;
+      starting = true;
+      var tk = ++token;
+      navigator.mediaDevices.getUserMedia({ video:{ facingMode:"user", width:{ ideal:320 }, height:{ ideal:180 },
+                                                   frameRate:{ ideal:5, max:10 } }, audio:false })
+      .then(function(s){
+        if(!visible() || tk != token) { s.getTracks().forEach(function(t){ t.stop(); }); return; }
+        var p = String(c.camRes).split("x").map(Number);
+        cw = p[0] || 96; ch = p[1] || 54;
+        cur = new Uint8Array(cw*ch); prev = new Uint8Array(cw*ch);
+        have = false; hits = 0; warmEnd = Date.now() + c.camWarmup*1000;
+        stream = s;
+        var tr = s.getVideoTracks()[0];
+        if(tr) tr.onended = function(){
+          if(tk != token) return;
+          camStop();
+          if(visible()) retryT = setTimeout(camStart, 3000);
+        };
+        video = document.createElement("video");
+        video.muted = true; video.playsInline = true; video.setAttribute("playsinline", "");
+        video.srcObject = s;
+        var cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
+        ctx = cv.getContext("2d", { willReadFrequently:true });
+        return video.play().then(function(){ if(tk == token) camT = setTimeout(sample, c.camInterval); });
+      })
+      .catch(function(e){
+        if(window.console) console.warn("Kamera-Start fehlgeschlagen:", e);
+        if(tk == token) camStop();          // Antippen weckt weiterhin auf
+      })
+      .then(function(){ starting = false; });
+    }
+    function sample() {
+      camT = null;
+      if(!visible() || !stream || !video || !ctx) { camStop(); return; }
+      if(video.readyState < 2) { camT = setTimeout(sample, c.camInterval); return; }
+      try {
+        ctx.drawImage(video, 0, 0, cw, ch);
+        var px = ctx.getImageData(0, 0, cw, ch).data, n = cw*ch, i, p;
+        for(i = 0, p = 0; i < n; i++, p += 4) cur[i] = (px[p]*77 + px[p+1]*150 + px[p+2]*29) >> 8;
+        if(have && Date.now() >= warmEnd) {
+          var th = c.camPixelDiff, chg = 0;
+          for(i = 0; i < n; i++) { var d = cur[i] - prev[i]; if(d >= th || d <= -th) chg++; }
+          var pct = chg*100/n;
+          hits = pct >= c.camAreaPct ? hits+1 : 0;
+          dbg("Bewegung "+pct.toFixed(1)+"% (Ziel "+c.camAreaPct+"%) Treffer "+hits+"/"+c.camHits);
+          if(hits >= c.camHits) { wake(); return; }
+        } else dbg("Aufw\u00e4rmen \u2026");
+        var t = prev; prev = cur; cur = t; have = true;
+      } catch(e) { camStop(); return; }
+      camT = setTimeout(sample, c.camInterval);
+    }
+    function camStop() {
+      token++;
+      clearTimeout(camT); camT = null; clearTimeout(retryT); retryT = null;
+      if(video) { try { video.pause(); video.srcObject = null; } catch(e) {} video = null; }
+      if(stream) { stream.getTracks().forEach(function(t){ t.onended = null; t.stop(); }); stream = null; }
+      ctx = null; cur = prev = null; have = false;
+    }
+    function camRestart() { if(stream || starting) { camStop(); if(visible()) camStart(); } }
+
+    // --- Vorhang + Uhr
+    function makeOverlay() {
+      if(ov) return;
+      ov = document.createElement("div");
+      ov.id = "tl-motion";
+      ov.innerHTML = '<div id="tl-mo-dbg"></div><div id="tl-mo-clock"><div></div><div></div></div>';
+      document.body.appendChild(ov);
+      // Antippen/Klicken weckt auf; das Antippen loest dabei nichts auf der Seite aus
+      var stop = function(e){ e.preventDefault(); e.stopPropagation(); };
+      ov.addEventListener("pointerdown", function(e){ stop(e); wake(); });
+      ["click","pointerup","touchstart","touchend","mousedown","mouseup"].forEach(function(ev){
+        ov.addEventListener(ev, stop, { passive:false });
+      });
+    }
+    function clk() { return document.getElementById("tl-mo-clock"); }
+    function clkText() {
+      var e = clk(); if(!e) return;
+      var d = new Date();
+      e.children[0].textContent = d.toLocaleTimeString("de-DE", { hour:"2-digit", minute:"2-digit" });
+      e.children[1].textContent = d.toLocaleDateString("de-DE", { weekday:"long", day:"numeric", month:"long" });
+    }
+    function clkPlace() {
+      var e = clk(); if(!e) return;
+      var W = window.innerWidth, H = window.innerHeight, m = 30;
+      e.style.left = (m + Math.random()*Math.max(0, W - e.offsetWidth - 2*m))+"px";
+      e.style.top  = (m + Math.random()*Math.max(0, H - e.offsetHeight - 2*m))+"px";
+    }
+    function clkTick() {
+      clearTimeout(clkT);
+      var n = new Date();
+      clkT = setTimeout(function(){ clkText(); clkTick(); }, (60 - n.getSeconds())*1000 - n.getMilliseconds() + 50);
+    }
+    function clkMove() {
+      clearTimeout(clkMoveT);
+      clkMoveT = setTimeout(function(){
+        var e = clk();
+        if(e) {
+          e.style.opacity = "0";
+          clkFadeT = setTimeout(function(){ clkPlace(); e.style.opacity = String(c.clockBright/100); }, 650);
+        }
+        clkMove();
+      }, Math.max(5, c.clockMoveSec)*1000);
+    }
+    function clkStart() {
+      var e = clk(); if(!e || !c.clockEnabled) return;
+      e.style.fontSize = c.clockSize+"vmin";
+      e.style.opacity = String(c.clockBright/100);
+      e.style.display = "block";
+      clkText(); clkPlace(); clkTick(); clkMove();
+    }
+    function clkStop() {
+      clearTimeout(clkT); clearTimeout(clkMoveT); clearTimeout(clkFadeT); clkT = clkMoveT = clkFadeT = null;
+      var e = clk(); if(e) e.style.display = "none";
+    }
+
+    function sleep(force) {
+      if(!force && (!enabled() || $("dialog[open]").length)) { reset(); return; }   // Dialog offen: wach bleiben
+      makeOverlay();
+      ov.style.display = "block";
+      $("html").toggleClass("tl-motion-dark", !!c.hidePage);
+      dbg("");
+      clkStart();
+      camStart();
+    }
+    function wake() {
+      camStop(); clkStop();
+      $("html").removeClass("tl-motion-dark");
+      if(ov) ov.style.display = "none";
+      reset();
+    }
+    function check() {
+      if(visible() || !enabled()) return;
+      var rest = c.idleMin*60000 - (Date.now() - last);
+      if(rest > 500) { clearTimeout(idleT); idleT = setTimeout(check, rest); return; }
+      sleep();
+    }
+    function reset() {
+      last = Date.now();
+      clearTimeout(idleT);
+      if(enabled()) idleT = setTimeout(check, c.idleMin*60000);
+    }
+    function bind() {
+      if(bound) return;
+      bound = true;
+      var act = function(){ last = Date.now(); };
+      ["pointerdown","touchstart","keydown","wheel"].forEach(function(ev){
+        document.addEventListener(ev, act, { passive:true, capture:true });
+      });
+      document.addEventListener("visibilitychange", function(){
+        if(document.visibilityState == "hidden") camStop(); else if(visible()) camStart();
+      });
+    }
+    function apply() {                         // an/aus
+      if(enabled()) { bind(); initPerm(); reset(); }
+      else { clearTimeout(idleT); if(visible()) wake(); }
+    }
+
+    // --- Untermenue (Dialog)
+    function dialog() {
+      var rng = function(k, label, min, max, step, unit){
+        return '<label><span class="tl-lh">'+label+'<b data-mv="'+k+'" data-u="'+unit+'">'+c[k]+unit+'</b></span>'+
+               '<input type="range" data-mo="'+k+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+c[k]+'"></label>';
+      };
+      var chk = function(k, label){
+        return '<label class="tl-chk"><input type="checkbox" data-mo="'+k+'"'+(c[k] ? " checked" : "")+'> '+label+'</label>';
+      };
+      var d = openDlg(
+        '<form method="dialog" class="tl-form tl-small tl-mo-form">'+
+          '<header><div><h3>Standby</h3><div class="tl-sub">nur dieses Ger\u00e4t / dieser Browser</div></div>'+
+            '<button type="button" class="tl-x" data-close="ok" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+          '<label class="tl-chk"><input type="checkbox" name="on"'+(enabled() ? " checked" : "")+'> <b>Standby aktiv</b></label>'+
+          '<div class="tl-field"><span class="tl-lh">Abdunkeln</span></div>'+
+          rng("idleMin", "Nach", 1, 30, 1, " min")+
+          chk("hidePage", "Seite darunter nicht zeichnen (spart Strom)")+
+          '<hr><div class="tl-field"><span class="tl-lh">Uhr im Standby<small>wandert, schont OLED</small></span></div>'+
+          chk("clockEnabled", "Uhr und Datum anzeigen")+
+          '<div class="tl-row">'+rng("clockSize", "Gr\u00f6\u00dfe", 3, 20, 1, "")+rng("clockBright", "Helligkeit", 10, 100, 5, " %")+'</div>'+
+          rng("clockMoveSec", "Verschieben alle", 10, 300, 10, " s")+
+          '<hr><div class="tl-field"><span class="tl-lh">Aufwachen per Kamera<small>Antippen weckt immer auf</small></span></div>'+
+          chk("camEnabled", "Bewegung vor der Kamera erkennen")+
+          '<div class="tl-sub">Kamera: <span data-camst>'+camText()+'</span> '+
+            '<button type="button" class="tl-btn tl-mini" data-camask>Freigabe anfragen</button></div>'+
+          '<div class="tl-row">'+rng("camInterval", "Pr\u00fcfintervall", 200, 2000, 100, " ms")+
+            rng("camPixelDiff", "Pixel-Schwelle", 5, 80, 1, "")+'</div>'+
+          '<div class="tl-row">'+rng("camAreaPct", "Bewegungsfl\u00e4che", 0.5, 20, 0.5, " %")+
+            rng("camHits", "Treffer in Folge", 1, 6, 1, "\u00d7")+'</div>'+
+          '<div class="tl-row">'+rng("camWarmup", "Startverz\u00f6gerung", 0, 10, 1, " s")+
+            '<label><span class="tl-lh">Analyse-Aufl\u00f6sung</span><select data-mo="camRes">'+
+              ["64x36","96x54","160x90"].map(function(r){
+                return '<option'+(c.camRes == r ? " selected" : "")+'>'+r+'</option>'; }).join("")+
+            '</select></label></div>'+
+          chk("camDebug", "Messwert im Dunkeln anzeigen (zum Einstellen)")+
+          '<footer>'+
+            '<button type="button" class="tl-btn" data-modef>Standardwerte</button>'+
+            '<span class="tl-sp"></span>'+
+            '<button type="button" class="tl-btn" data-motest>Jetzt testen</button>'+
+            '<button type="submit" class="tl-btn tl-primary" value="ok">Fertig</button>'+
+          '</footer>'+
+        '</form>');
+      var f = d.querySelector("form");
+      $(f).on("input change", "[data-mo]", function(){
+        var k = $(this).attr("data-mo");
+        c[k] = this.type == "checkbox" ? this.checked : this.type == "range" ? parseFloat(this.value) : this.value;
+        $(f).find("b[data-mv="+k+"]").text(c[k]+$(f).find("b[data-mv="+k+"]").attr("data-u"));
+        store();
+        if(k == "idleMin") reset();
+        if(k == "camRes") camRestart();
+        if(k == "camEnabled") { if(c.camEnabled) { initPerm(); if(visible()) camStart(); } else camStop(); }
+        if(k == "camDebug" && !c.camDebug) dbg("");
+      });
+      $(f.on).on("change", function(){
+        ls(ON, this.checked); apply();
+        $("input[data-ls="+ON+"]").prop("checked", this.checked);   // Haken im Einstellungs-Dialog
+      });
+      $(f).on("click", "[data-camask]", function(){
+        camNo = false;
+        askCam().then(function(){ $(f).find("[data-camst]").text(camText()); });
+      });
+      $(f).on("click", "[data-modef]", function(){
+        c = $.extend({}, DEF); store(); reset(); camRestart();
+        d.close("ok"); setTimeout(dialog, 50);
+      });
+      $(f).on("click", "[data-motest]", function(){
+        if(!enabled()) { ls(ON, true); apply(); $("input[data-ls="+ON+"]").prop("checked", true); }
+        $("dialog[open]").each(function(){ this.close("ok"); });
+        setTimeout(function(){ sleep(true); }, 300);
+      });
+    }
+
+    return { apply:apply, dialog:dialog, sleep:sleep, wake:wake };
+  })();
+
+  // ---------------------------------------------------------------- Vollbild (per Haken, pro Geraet)
+  // Browser erlauben Vollbild nur direkt nach einer Benutzeraktion: der Klick auf den Haken schaltet es
+  // sofort ein. Nach dem Neuladen einer Seite (FHEM laedt bei Raumwechsel neu) holt das erste
+  // Antippen/Klicken das Vollbild automatisch zurueck, solange der Haken gesetzt ist.
+  var FullScr = (function(){
+    function isFs() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+    function supported() {
+      var d = document.documentElement;
+      return !!(d.requestFullscreen || d.webkitRequestFullscreen);
+    }
+    function go() {
+      var d = document.documentElement;
+      try {
+        if(d.requestFullscreen) { var p = d.requestFullscreen(); if(p && p["catch"]) p["catch"](function(){}); }
+        else if(d.webkitRequestFullscreen) d.webkitRequestFullscreen();
+      } catch(e) {}
+    }
+    function leave() {
+      try {
+        if(document.exitFullscreen) { var p = document.exitFullscreen(); if(p && p["catch"]) p["catch"](function(){}); }
+        else if(document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } catch(e) {}
+    }
+    function upd() {                                   // Symbol passend zum Zustand
+      $("#tl-fs").html(ic(isFs() ? "fsout" : "fsin")).toggleClass("active", isFs())
+        .attr("title", isFs() ? "Vollbild beenden" : "Vollbild");
+    }
+    function apply() {
+      document.addEventListener("fullscreenchange", upd);
+      document.addEventListener("webkitfullscreenchange", upd);
+      upd();
+    }
+    return { apply:apply, go:go, leave:leave, isFs:isFs, supported:supported };
+  })();
+
+  // ---------------------------------------------------------------- Init
+  $(function(){
+    webName = $("body").attr("data-webName");
+    loadStore(function(rd){
+    room    = $("#content").attr("room");
+    sd = parseSd();
+    if(rd) sd.tiles = rd;                             // Reading hat Vorrang vor dem Attribut
+    initCfg();
+    applyProfile();                                   // Handy oder Desktop
+    lastSaved = savedRaw();                           // geladener Stand = gespeicherter Stand
+    if(repaired && store == "file") { lastSaved = null; save(); }   // reparierte Umlaute zurueckschreiben
+    dash = detectDash(room);
+    if(dash) {                                     // Dashboard: eigener Schluessel + Titel
+      room = "@"+dash.k;
+      applyDashSizes();                            // eigene Groessen dieses Dashboards
+      $("body").addClass("tl-dash").toggleClass("tl-kiosk", dash.fs !== false);
+      document.title = dash.n;
+      $('<h2 class="tl-dbtitle"></h2>').text(dash.n).prependTo("#content");
+      if(!dash.d.length)
+        $('<div class="tl-dbempty">Dieses Dashboard ist noch leer. \u00d6ffne einen Raum, tippe auf '+
+          '<b>Bearbeiten</b>, w\u00e4hle eine Kachel und hake unter <b>Dashboards</b> \u201e'+esc(dash.n)+
+          '\u201c an.</div>').insertAfter("#content > .tl-dbtitle");
+    }
+    loadTouch();                       // vor sortable(), patcht $.ui.mouse
+    if(room !== undefined && !params().detail) {
+      plotRows();                                 // lose Plots -> Kacheln
+      buildTiles();
+      if(dash) mergeDashGroups();                 // Dashboard: eine Gruppe
+    }
+    plotCards();                                         // Plots ohne Kachel als Karten
+    if(!$(".tl-groups").length) revealSoon();           // keine Kacheln (Detailseite, Listen): sofort zeigen
+    buildChrome();
+    settingsPage();                                     // "Select style": Skin-Einstellungen wie bei f18
+    dashMenu();
+    menuIcons();
+    aiButton();
+    bindEvents();
+    Motion.apply();
+    FullScr.apply();
+    tileDrag();
+    applyTheme();
+    loadFhemIcons();
+    applySpeaker(false);
+    loadRuleReadings();
+    });
+  });
+
+  /*!
+   * jQuery UI Touch Punch 0.2.3 \u2013 Copyright 2011-2014, Dave Furfero
+   * Dual licensed under the MIT or GPL Version 2 licenses. (aus f18.js)
+   */
+  function loadTouch() {
+    if(!$.ui || !$.ui.mouse || $.support.touchPunch) return;
+    $.support.touchPunch = true;
+    !function(a){function f(a,b){if(!(a.originalEvent.touches.length>1)){a.preventDefault();var c=a.originalEvent.changedTouches[0],d=document.createEvent("MouseEvents");d.initMouseEvent(b,!0,!0,window,1,c.screenX,c.screenY,c.clientX,c.clientY,!1,!1,!1,!1,0,null),a.target.dispatchEvent(d)}}if(a.support.touch="ontouchend"in document,a.support.touch){var e,b=a.ui.mouse.prototype,c=b._mouseInit,d=b._mouseDestroy;b._touchStart=function(a){var b=this;!e&&b._mouseCapture(a.originalEvent.changedTouches[0])&&(e=!0,b._touchMoved=!1,f(a,"mouseover"),f(a,"mousemove"),f(a,"mousedown"))},b._touchMove=function(a){e&&(this._touchMoved=!0,f(a,"mousemove"))},b._touchEnd=function(a){e&&(f(a,"mouseup"),f(a,"mouseout"),this._touchMoved||f(a,"click"),e=!1)},b._mouseInit=function(){var b=this;b.element.bind({touchstart:a.proxy(b,"_touchStart"),touchmove:a.proxy(b,"_touchMove"),touchend:a.proxy(b,"_touchEnd")}),c.call(b)},b._mouseDestroy=function(){var b=this;b.element.unbind({touchstart:a.proxy(b,"_touchStart"),touchmove:a.proxy(b,"_touchMove"),touchend:a.proxy(b,"_touchEnd")}),d.call(b)}}}($);
+  }
+
+  // ---------------------------------------------------------------- Skin-Sicherungen
+  // Kopien von <prefix>.js und <prefix>style.css nach <modpath>/.tiles/backup/<Zeit>-<Anlass>-<Datei>.
+  // Wiederherstellen sichert vorher den aktuellen Stand ("vor-wiederherstellen") - also immer umkehrbar.
+  var Bak = (function(){
+    var pre = function(){
+      return 'my $m = AttrVal("global","modpath",".");; my $bd = "$m/.tiles/backup";; '+
+             'my $s = ($main::FW_dir || "$m/www")."/pgm2";; my $p = AttrVal("'+webName+'","stylesheetPrefix","");; '+
+             'my @F = ("$p.js", $p."style.css");; ';
+    };
+    // Perl-Hilfsroutine als Text: legt einen Satz an, behaelt die 15 neuesten Saetze
+    var mk = 'my $mk = sub { my ($tag, @L) = @_;; @L = @F if(!@L);; mkdir("$m/.tiles");; mkdir($bd);; my @t = localtime;; '+
+             'my $ts = sprintf("%04d%02d%02d%02d%02d%02d", $t[5]+1900, $t[4]+1, @t[3,2,1,0]);; my $n = 0;; '+
+             'for my $f (@L) { $n++ if(-r "$s/$f" && File::Copy::copy("$s/$f", "$bd/$ts-$tag-$f")) }; '+
+             'opendir(my $dh, $bd);; my %S;; for (readdir($dh)) { $S{$1} = 1 if(/^(\\d{14})-/) }; closedir($dh);; '+
+             'my @old = (sort { $b cmp $a } keys %S)[15..999];; for my $o (grep { defined } @old) { unlink(glob("$bd/$o-*")) }; '+
+             'return "$ts $n";; };; ';
+    // FHEM trennt Befehle an jedem einfachen ";" -> im Perl-Block alle als ";;" schicken
+    var run = function(body, cb){
+      var code = ('{ use File::Copy;; '+pre()+mk+body+' }').replace(/;+/g, ";;");
+      fhemPost(code, function(r){ cb($.trim(r || "")); });
+    };
+    var code = function(body){ return ('{ use File::Copy;; '+pre()+mk+body+' }').replace(/;+/g, ";;"); };
+    return {
+      code: code,
+      list: function(cb){
+        run('my @r;; if(opendir(my $dh, $bd)) { for my $f (sort readdir($dh)) { push(@r, "$f|".(-s "$bd/$f")) if($f =~ /^\\d{14}-[a-z-]+-/) }; closedir($dh) }; '+
+            'join("\\n", @r)', function(r){
+          var sets = {};
+          r.split("\n").forEach(function(l){
+            var m = /^(\d{14})-(manuell|vor-wiederherstellen|vor-aenderung)-(.+)\|(\d+)$/.exec(l);
+            if(!m) return;
+            (sets[m[1]] = sets[m[1]] || { ts:m[1], tag:m[2], files:[] }).files.push({ f:m[3], n:+m[4] });
+          });
+          cb(Object.keys(sets).sort().reverse().map(function(k){ return sets[k]; }));
+        });
+      },
+      make: function(tag, cb){ run('$mk->("'+String(tag).replace(/[^a-z-]/g, "")+'")', cb); },
+      restore: function(ts, cb){
+        if(!/^\d{14}$/.test(ts)) return cb("ungueltig");
+        run('my $ok = 0;; my %T;; opendir(my $dh, $bd);; '+
+            'for my $f (readdir($dh)) { next if($f !~ /^'+ts+'-(?:manuell|vor-wiederherstellen|vor-aenderung)-([\\w.-]+)$/);; my $t = $1;; next if($t =~ /^\\./);; $T{$t} = $f } closedir($dh);; '+
+            'my $r = $mk->("vor-wiederherstellen", grep { -e "$s/$_" } keys %T);; '+
+            'for my $t (keys %T) { $ok++ if(File::Copy::copy("$bd/$T{$t}", "$s/$t")) }; "OK $ok $r"', cb);
+      },
+      // Dateizugriff fuer Claude (nur www/pgm2, nur einfache Dateinamen)
+      ls: function(cb){
+        run('opendir(my $dh, $s) or return "FEHLER: $!";; my @r;; for my $f (sort readdir($dh)) { next if($f =~ /^\\./ || -d "$s/$f");; '+
+            'my @st = stat("$s/$f");; push(@r, "$f|$st[7]|".FmtDateTime($st[9])) } closedir($dh);; join("\\n", @r)', cb);
+      },
+      read: function(name, cb){
+        run('my $n = '+'pack("H*","'+hexOf(name)+'")'+';; open(my $fh, "<:raw", "$s/$n") or return "FEHLER: $n: $!";; '+
+            'local $/;; my $d = <$fh>;; close($fh);; "H".unpack("H*", $d)', cb);
+      },
+      write: function(name, text, cb){
+        run('my $n = '+'pack("H*","'+hexOf(name)+'")'+';; my $r = -e "$s/$n" ? $mk->("vor-aenderung", $n) : "neu";; '+
+            'open(my $fh, ">:raw", "$s/$n") or return "FEHLER: $n: $!";; print $fh pack("H*","'+hexOf(text)+'");; close($fh);; '+
+            '"OK ".(-s "$s/$n")." $r"', cb);
+      }
+    };
+  })();
+  // Browser-Cache der Skin-Dateien erneuern, dann neu laden (sonst laeuft die alte Version weiter)
+  function reloadFresh() {
+    var urls = [];
+    $("script[src*='/pgm2/'], link[rel=stylesheet][href*='/pgm2/']").each(function(){ urls.push(this.src || this.href); });
+    var n = urls.length, done = function(){ if(--n <= 0) location.reload(); };
+    if(!n || typeof fetch != "function") return location.reload();
+    urls.forEach(function(u){ fetch(u, { cache:"reload" }).then(done, done); });
+    setTimeout(function(){ location.reload(); }, 4000);
+  }
+
+  // ---------------------------------------------------------------- Debug: Schnappschuss / Export
+  function tileSnap(tr) {
+    var dev = tr.getAttribute("data-dev") || ("Popup: "+($.trim($(tr).closest("div.ui-dialog").find(".ui-dialog-title").text()) || "?")),
+        r = tr.getBoundingClientRect(), cs = getComputedStyle(tr);
+    var m = (mCache && mCache.get(tr)) || tr._tlM;
+    var px = function(v){ return Math.round(v); };
+    return {
+      dev:dev, room:room, prof:prof, cls:tr.className, g:tr.getAttribute("data-g"),
+      rect:[px(r.left), px(r.top), px(r.width), px(r.height)],
+      css:{ flex:cs.flex, width:cs.width, minW:cs.minWidth, maxW:cs.maxWidth, height:cs.height, minH:cs.minHeight, ov:cs.overflow },
+      inline:tr.style.cssText, cfg:cfg.t[dev] || null,
+      meas:m ? { mn:m.mn, mx:m.mx, pad:m.pad, grid:m.grid } : null, need:tr._tlNeed, basis:tr._tlB, width:tr._tlW, hold:tr._tlH,
+      cells:$(tr).children("td").map(function(){
+        var c = getComputedStyle(this), q = this.getBoundingClientRect();
+        return { cls:this.className, w:px(q.width), h:px(q.height), sw:this.scrollWidth, cw:this.clientWidth,
+                 z:this.style.getPropertyValue("--tl-z") || "", disp:c.display, ws:c.whiteSpace, inline:this.style.cssText };
+      }).get(),
+      html:DBG.cut(tr.outerHTML, 40000)
+    };
+  }
+  function dbgExport() {
+    var d = DBG.data(), now = new Date();
+    var pkg = {
+      meta:{ ver:(window.tl && tl.ver) || "", time:now.toISOString(), url:location.href, web:webName, room:room, prof:prof,
+             vw:innerWidth, vh:innerHeight, dpr:window.devicePixelRatio, touch:("ontouchstart" in window), ua:navigator.userAgent,
+             tiles:$(".tl-groups tr.tl-tile").length },
+      settings:cfg.s, config:persistObj(), snaps:d.snaps, log:d.log
+    };
+    var txt = JSON.stringify(pkg, null, 1);
+    var pad = function(n){ return ("0"+n).slice(-2); };
+    var fn = "tiles-debug-"+String(room || "seite").replace(/[^\w.-]+/g, "_")+"-"+now.getFullYear()+pad(now.getMonth()+1)+pad(now.getDate())+
+             "-"+pad(now.getHours())+pad(now.getMinutes())+".json";
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([txt], { type:"application/json" }));
+    a.download = fn; document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    return { name:fn, size:txt.length };
+  }
+  // naechster Klick auf eine Kachel = Schnappschuss (Klick loest sonst nichts aus)
+  function pickTile(cb, onEnd) {
+    $("body").addClass("tl-dbgpick");
+    var h = function(e){
+      var tr = e.target.closest && e.target.closest(".tl-groups tr.tl-tile, div.ui-dialog table.block tr");
+      if(e.target.closest && e.target.closest("dialog.tl-dlg")) return;   // Klicks im Panel normal
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      end();
+      if(tr) cb(tr);
+    };
+    var esc = function(e){ if(e.key == "Escape") end(); };
+    var end = function(){
+      $("body").removeClass("tl-dbgpick");
+      if(onEnd) onEnd();
+      document.removeEventListener("click", h, true); document.removeEventListener("keydown", esc, true);
+      ["pointerdown", "mousedown", "touchstart"].forEach(function(t){ document.removeEventListener(t, stop, true); });
+    };
+    var stop = function(e){
+      if(e.target.closest && e.target.closest("dialog.tl-dlg")) return;
+      e.stopPropagation(); e.stopImmediatePropagation();
+    };
+    ["pointerdown", "mousedown", "touchstart"].forEach(function(t){ document.addEventListener(t, stop, true); });
+    document.addEventListener("click", h, true); document.addEventListener("keydown", esc, true);
+    return end;
+  }
+
+  // ---------------------------------------------------------------- Panel "Assistent & Debug"
+  function dbgPanel() {
+    var sec = function(t){ return '<div class="tl-sec">'+t+'</div>'; };
+    var d = openDlg(
+      '<form method="dialog" class="tl-form tl-ai">'+
+        '<header><div><h3>Assistent &amp; Debug</h3><div class="tl-sub">Aufzeichnung und Skin-Sicherungen</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        sec("Debug-Aufzeichnung")+
+        '<label class="tl-chk"><input type="checkbox" name="rec"'+(DBG.on() ? " checked" : "")+'> Aufzeichnen '+
+          '<small>(letzte 3 Minuten, bleibt beim Raumwechsel an)</small></label>'+
+        '<div class="tl-dbgstat" aria-live="polite"></div>'+
+        '<div class="tl-dbgbtns">'+
+          '<button type="button" class="tl-btn" data-snap>Kachel-Schnappschuss</button>'+
+          '<button type="button" class="tl-btn tl-primary" data-export>Debug-Paket exportieren</button>'+
+          '<button type="button" class="tl-btn" data-clear>Leeren</button></div>'+
+        '<p class="tl-note">Das Paket enth\u00e4lt Ger\u00e4tenamen, Werte, Befehle und deine Skin-Einstellungen - '+
+          'keine Passw\u00f6rter. Gib es nur weiter, wenn du das m\u00f6chtest.</p>'+
+        '<hr>'+sec("Ladezeit-Messung")+
+        '<label class="tl-chk"><input type="checkbox" name="diag"'+(localStorage.getItem("tlDiag") ? " checked" : "")+'> Messen '+
+          '<small>(jeder Seitenaufruf wird protokolliert, ab dem n\u00e4chsten Laden)</small></label>'+
+        '<div class="tl-dbgbtns"><button type="button" class="tl-btn" data-dcopy>Messwerte kopieren</button>'+
+          '<button type="button" class="tl-btn" data-dclear>Leeren</button></div>'+
+        '<div class="tl-note tl-diagst"></div>'+
+        '<hr>'+sec("Skin-Sicherungen")+
+        '<div class="tl-bakbtns"><button type="button" class="tl-btn" data-bak>Sicherung jetzt anlegen</button></div>'+
+        '<div class="tl-baklist"><div class="tl-note">Lade Sicherungen \u2026</div></div>'+
+        '<p class="tl-note">Gesichert werden die Skin-Dateien (JS und CSS) nach <code>.tiles/backup</code>, die 15 neuesten S\u00e4tze bleiben. '+
+          'Vor jedem Wiederherstellen wird der aktuelle Stand automatisch gesichert - das l\u00e4sst sich also immer zur\u00fcckdrehen.</p>'+
+        '<footer><button type="button" class="tl-btn" data-tochat>\u2190 Zum Chat</button><span class="tl-sp"></span>'+
+          '<button type="button" class="tl-btn" data-close="ok">Schlie\u00dfen</button></footer>'+
+      '</form>',
+      function(){ unl(); clearInterval(tick); }, { panel:true, side:"right" });
+    $(d).on("click", "[data-tochat]", function(){ chatPanel(); });
+    var $d = $(d);
+    var stat = function(){
+      var x = DBG.data(), L = x.log, err = 0, ev = 0;
+      L.forEach(function(e){ if(e.k == "err" || (e.k == "con" && e.l == "error") || e.k == "httperr") err++; if(e.k == "ev") ev++; });
+      var dur = L.length ? Math.round((Date.now() - L[0].t)/1000) : 0;
+      $d.find(".tl-dbgstat").html(DBG.on()
+        ? '<span class="tl-recdot"></span> l\u00e4uft \u00b7 '+L.length+' Eintr\u00e4ge \u00b7 '+dur+' s \u00b7 '+ev+' FHEM-Events \u00b7 '+
+          (err ? '<b class="tl-errc">'+err+' Fehler</b>' : '0 Fehler')+' \u00b7 '+x.snaps.length+' Schnappsch\u00fcsse'
+        : (L.length ? 'aus \u00b7 '+L.length+' Eintr\u00e4ge gespeichert' : 'aus'));
+      $("#tl-ai").toggleClass("tl-rec", DBG.on());
+    };
+    var pend = false, unl = DBG.listen(function(){ if(!pend) { pend = true; setTimeout(function(){ pend = false; stat(); }, 400); } });
+    var tick = setInterval(stat, 2000);
+    stat();
+    $d.on("change", "[name=rec]", function(){ DBG.set(this.checked); stat(); });
+    $d.on("click", "[data-clear]", function(){ DBG.clear(); stat(); });
+    var dstat = function(){
+      var a = []; try { a = JSON.parse(localStorage.getItem("tl_diag") || "[]"); } catch(e) {}
+      var l = a[a.length-1];
+      $d.find(".tl-diagst").text(a.length ? a.length+" Aufrufe gespeichert. Letzter: "+(l.url||"")+" - sichtbar nach "+(l.reveal||"?")+" ms, "+l.lay+" Layouts ("+l.layMs+" ms), "+l.lt+" lange Aufgaben." : "Keine Messwerte.");
+    };
+    dstat();
+    $d.on("change", "[name=diag]", function(){ try { if(this.checked) localStorage.setItem("tlDiag", "1"); else localStorage.removeItem("tlDiag"); } catch(e) {} });
+    $d.on("click", "[data-dclear]", function(){ try { localStorage.removeItem("tl_diag"); } catch(e) {} dstat(); });
+    $d.on("click", "[data-dcopy]", function(){
+      var b = $(this), t = localStorage.getItem("tl_diag") || "[]", done = function(){ b.text("Kopiert"); setTimeout(function(){ b.text("Messwerte kopieren"); }, 2000); };
+      if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function(){ prompt("Kopieren:", t); });
+      else { var ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch(e) {} ta.remove(); }
+    });
+    $d.on("click", "[data-export]", function(){
+      var r = dbgExport(), b = $(this);
+      b.text("Gespeichert: "+Math.round(r.size/1024)+" KB");
+      setTimeout(function(){ b.text("Debug-Paket exportieren"); }, 3000);
+    });
+    var pickEnd = null;
+    $d.on("click", "[data-snap]", function(){
+      if($(this).hasClass("active") && pickEnd) { pickEnd(); return; }      // nochmal = abbrechen
+      var b = $(this).text("Kachel antippen \u2026 (hier nochmal = abbrechen)").addClass("active");
+      if(!$("body").hasClass("tl-pinned")) $("body").removeClass("tl-menu-open");   // Menue gibt die Kacheln frei
+      if(isMobile()) $d.addClass("tl-dbgmin");                                   // Handy: Panel klein, Kacheln frei
+      pickEnd = pickTile(function(tr){
+        $d.removeClass("tl-dbgmin");
+        DBG.snap(tileSnap(tr));
+        b.removeClass("active").text("Schnappschuss: "+(tr.getAttribute("data-dev") || "Popup"));
+        setTimeout(function(){ b.text("Kachel-Schnappschuss"); }, 2500);
+        stat();
+      }, function(){ $d.removeClass("tl-dbgmin"); if(b.hasClass("active")) b.removeClass("active").text("Kachel-Schnappschuss"); });
+    });
+    // Sicherungen
+    var fmt = function(ts){ return ts.substr(6,2)+"."+ts.substr(4,2)+"."+ts.substr(0,4)+" "+ts.substr(8,2)+":"+ts.substr(10,2)+":"+ts.substr(12,2); };
+    var TAG = { "manuell":"von Hand", "vor-wiederherstellen":"vor Wiederherstellen", "vor-aenderung":"vor \u00c4nderung" };
+    var loadList = function(){
+      Bak.list(function(sets){
+        var box = $d.find(".tl-baklist");
+        if(!sets.length) { box.html('<div class="tl-note">Noch keine Sicherung vorhanden.</div>'); return; }
+        box.html(sets.map(function(x){
+          return '<div class="tl-bak" data-ts="'+x.ts+'"><div><b>'+fmt(x.ts)+'</b> <small>'+esc(TAG[x.tag] || x.tag)+'</small>'+
+                 '<div class="tl-note">'+x.files.map(function(f){ return esc(f.f)+" ("+Math.round(f.n/1024)+" KB)"; }).join(", ")+'</div></div>'+
+                 '<button type="button" class="tl-btn tl-mini" data-restore>Wiederherstellen</button></div>';
+        }).join(""));
+      });
+    };
+    loadList();
+    $d.on("click", "[data-bak]", function(){
+      var b = $(this).prop("disabled", true).text("Sichere \u2026");
+      Bak.make("manuell", function(r){
+        b.prop("disabled", false).text(/^\d{14} [1-9]/.test(r) ? "Gesichert" : "Fehler: "+r);
+        setTimeout(function(){ b.text("Sicherung jetzt anlegen"); }, 3000);
+        loadList();
+      });
+    });
+    $d.on("click", "[data-restore]", function(){
+      var b = $(this), ts = b.closest(".tl-bak").attr("data-ts");
+      if(!b.hasClass("tl-armed")) {
+        $d.find("[data-restore].tl-armed").removeClass("tl-armed tl-danger").text("Wiederherstellen");
+        b.addClass("tl-armed tl-danger").text("Wirklich? Nochmal klicken");
+        setTimeout(function(){ b.removeClass("tl-armed tl-danger").text("Wiederherstellen"); }, 4000);
+        return;
+      }
+      b.prop("disabled", true).text("Stelle wieder her \u2026");
+      Bak.restore(ts, function(r){
+        if(/^OK [1-9]/.test(r)) { b.text("Fertig - lade neu \u2026"); DBG.add("restore", { ts:ts }); reloadFresh(); }
+        else { b.prop("disabled", false).removeClass("tl-armed tl-danger").text("Fehler: "+(r || "keine Antwort")); }
+      });
+    });
+    return d;
+  }
+  // ---------------------------------------------------------------- Claude-Chat
+  // Spricht direkt aus dem Browser mit der Claude-API. Der API-Key liegt nur im localStorage
+  // dieses Browsers. Lesen (Geraete, Definitionen, Log, Seite) darf Claude selbst; alles, was
+  // etwas aendert, erscheint als Karte und laeuft erst nach "Ausfuehren" bzw. "Live testen".
+  var AI = (function(){
+    var API = "https://api.anthropic.com/v1/messages";
+    var MODELS = [["claude-sonnet-5-5", "Sonnet 5.5 (Standard)"], ["claude-opus-5-5", "Opus 5.5 (st\u00e4rker, teurer)"],
+                  ["claude-haiku-5-5", "Haiku 5.5 (schnell, g\u00fcnstig)"]];
+    var CK = "tl_ai_chat", MAXR = 12000;
+    var lsg2 = function(k, d){ try { var v = localStorage.getItem(k); return v == null ? d : v; } catch(e) { return d; } };
+    var lss2 = function(k, v){ try { if(v == null || v === "") localStorage.removeItem(k); else localStorage.setItem(k, v); } catch(e) {} };
+    var st = { msgs:[], busy:false, ui:null, css:{} };
+    var keepOn = function(){ return lsg2("tl_ai_keep", "1") == "1"; };    // Haken "Chat merken"
+    try { st.msgs = keepOn() ? JSON.parse(localStorage.getItem(CK) || "[]") : []; } catch(e) {}
+    try { sessionStorage.removeItem(CK); } catch(e) {}                    // Altbestand
+    var GONE = "[Anhang nicht mehr verf\u00fcgbar - Seite wurde neu geladen]";
+    var store = function(){
+      return JSON.stringify(st.msgs, function(k, v){
+        if(v && (v.type == "image" || v.type == "document") && v.source && v.source.data) return { type:"text", text:GONE };
+        return v;
+      });
+    };
+    var keep = function(){
+      var j = store();
+      while(j.length > 1.5e6 && st.msgs.length > 2) {                   // zu gross: aelteste Runde weg
+        st.msgs.shift();
+        while(st.msgs.length && !(st.msgs[0].role == "user" && typeof st.msgs[0].content == "string")) st.msgs.shift();
+        j = store();
+      }
+      try { if(keepOn()) localStorage.setItem(CK, j); else localStorage.removeItem(CK); } catch(e) {}
+    };
+    var hx = function(x){ return 'pack("H*","'+hexOf(String(x))+'")'; };       // Text sicher nach Perl
+    var perl = function(code, cb){ fhemPost(("{ "+code+" }").replace(/;+/g, ";;"), function(r){ cb(r == null ? "FEHLER: keine Antwort von FHEM" : String(r)); }); };
+    var clip = function(x, n){ x = String(x == null ? "" : x); n = n || MAXR; return x.length > n ? x.slice(0, n)+"\n\u2026 (gek\u00fcrzt, "+x.length+" Zeichen)" : x; };
+    var BLOCK = /(^|[;{"'\s(])(shutdown|rereadcfg|restart)\b/im;
+
+    // ------------------------------------------------ Werkzeuge
+    var TOOLS = [
+      { name:"fhem_overview", description:"Anzahl der FHEM-Definitionen je Typ (TYPE). Guter Einstieg.", input_schema:{ type:"object", properties:{} } },
+      { name:"fhem_list", description:"Geraete nach FHEM-devspec auflisten (z.B. 'TYPE=notify', 'room=Wohnzimmer', 'Licht.*', 'TYPE=DOIF:FILTER=STATE=.*'). Ergebnis: Name|TYPE|room|STATE je Zeile.",
+        input_schema:{ type:"object", properties:{ devspec:{ type:"string" } }, required:["devspec"] } },
+      { name:"fhem_get", description:"Vollstaendige Ausgabe von 'list <Geraet>' (Internals, Readings, Attribute).",
+        input_schema:{ type:"object", properties:{ name:{ type:"string" } }, required:["name"] } },
+      { name:"fhem_search", description:"Durchsucht Name und Definition (DEF) aller Geraete per Perl-Regex (ohne Gross/Klein). Optional nur bestimmte Typen (Regex, z.B. 'notify|DOIF|at'). Ergebnis: Name|TYPE|DEF (gekuerzt).",
+        input_schema:{ type:"object", properties:{ pattern:{ type:"string" }, types:{ type:"string" } }, required:["pattern"] } },
+      { name:"fhem_log", description:"Letzte Zeilen des FHEM-Logs, optional per Regex gefiltert.",
+        input_schema:{ type:"object", properties:{ filter:{ type:"string" }, lines:{ type:"integer" } } } },
+      { name:"page_info", description:"Aktuelle Seite im Skin: Raum, Profil (Desktop/Handy), Skin-Version, Kacheln mit Groesse und Status, Anzahl JS-Fehler.", input_schema:{ type:"object", properties:{} } },
+      { name:"skin_debug", description:"Eintraege der Debug-Aufzeichnung des Skins (letzte 3 Minuten): Fehler, FHEM-Events, Befehle, Groessen-/Klassenwechsel der Kacheln, Layoutlaeufe, Klicks. Filter optional: kinds (z.B. 'err,con,ev,size,cls,lay,ui,cmd'), dev (Kachel/Geraet), seconds.",
+        input_schema:{ type:"object", properties:{ kinds:{ type:"string" }, dev:{ type:"string" }, seconds:{ type:"integer" } } } },
+      { name:"skin_tile", description:"Momentaufnahme einer Kachel: HTML (gekuerzt), Stile, Messwerte, Zoom, Rasterbreite, Kachel-Einstellungen.",
+        input_schema:{ type:"object", properties:{ dev:{ type:"string" } }, required:["dev"] } },
+      { name:"fhem_command", description:"Fuehrt FHEM-Befehle aus - wie der Raw-Editor von FHEM: EINE Zeile pro Befehl (defmod, define, modify, attr, deleteattr, set, setstate, setreading, delete, save ...). "+
+          "Zusammengehoerende Aenderungen (z.B. neues Geraet mit allen Attributen und Startwerten) IMMER als EIN Block in einem einzigen Aufruf, nicht einzeln und nicht als Perl-Code. "+
+          "Format wie fhem.cfg bzw. 'Raw definition': in Definitionen ;; statt ;, Zeile mit \\ am Ende wird mit der naechsten verbunden, Zeilen mit # werden uebersprungen. "+
+          "Laeuft erst nach Bestaetigung durch den Benutzer (ein OK fuer den ganzen Block). Bricht bei der ersten Fehlermeldung ab.",
+        input_schema:{ type:"object", properties:{ command:{ type:"string", description:"Ein oder mehrere Befehle, je Zeile einer" }, reason:{ type:"string", description:"Kurz: was der Block bewirkt" } }, required:["command", "reason"] } },
+      { name:"fhem_define", description:"Legt ein Geraet an ODER aendert ein vorhandenes (notify, DOIF, at, dummy, watchdog, userReadings ...). BEVORZUGT fuer alles mit Perl-Code oder mehreren Attributen. "+
+          "Felder einzeln uebergeben; Perl/Code GANZ NORMAL schreiben - mit einfachem ; und echten Zeilenumbruechen, OHNE ;; und OHNE \\ am Zeilenende. "+
+          "Der Skin erzeugt daraus selbst den korrekten FHEM-Raw-Block (defmod + attr + deleteattr + setreading), maskiert ; und Zeilenumbrueche und fuehrt ihn nach EINER Bestaetigung aus. "+
+          "defmod legt neu an bzw. aendert die Definition eines vorhandenen Geraets (Attribute/Readings bleiben). Kein modify, kein delete vorher.",
+        input_schema:{ type:"object", properties:{
+          name:{ type:"string" }, type:{ type:"string", description:"FHEM-Typ, z.B. notify, DOIF, at, dummy" },
+          definition:{ type:"string", description:"Alles nach '<name> <type>' - z.B. bei notify 'Geraet:event { perl }', bei dummy leer" },
+          attrs:{ type:"object", description:"Attribute: {\"room\":\"Test\", \"userReadings\":\"...\"} (Werte ebenfalls normal, mehrzeilig erlaubt)", additionalProperties:{ type:"string" } },
+          delete_attrs:{ type:"array", items:{ type:"string" } },
+          readings:{ type:"object", description:"Startwerte per setreading: {\"state\":\"off\"}", additionalProperties:{ type:"string" } },
+          reason:{ type:"string" } }, required:["name", "type", "reason"] } },
+      { name:"skin_css_try", description:"Testet CSS live im Skin (nur bis zum Neuladen, nichts wird gespeichert). Erst nach Bestaetigung durch den Benutzer.",
+        input_schema:{ type:"object", properties:{ css:{ type:"string" }, reason:{ type:"string" } }, required:["css", "reason"] } }
+    ];
+    var FILES = function(){ return lsg2("tl_ai_files", "") == "1"; };   // Haken "Dateizugriff www/pgm2"
+    var FTOOLS = [
+      { name:"file_list", description:"Dateien im FHEMWEB-Verzeichnis www/pgm2 (Widgets fhemweb_*.js, CSS, Skin-Dateien). Ergebnis: Name|Bytes|Datum.",
+        input_schema:{ type:"object", properties:{ filter:{ type:"string", description:"optional: Regex auf den Dateinamen" } } } },
+      { name:"file_read", description:"Liest eine Textdatei aus www/pgm2 (nur Dateiname, kein Pfad). Grosse Dateien abschnittsweise: offset/length in Zeichen (max. 60000 je Aufruf).",
+        input_schema:{ type:"object", properties:{ name:{ type:"string" }, offset:{ type:"integer" }, length:{ type:"integer" } }, required:["name"] } },
+      { name:"file_write", description:"Schreibt eine Textdatei (komplett) nach www/pgm2 - neu oder ersetzen. Nur nach Bestaetigung durch den Benutzer; eine vorhandene Datei wird vorher automatisch gesichert. "+
+          "Immer den VOLLSTAENDIGEN Inhalt schicken.",
+        input_schema:{ type:"object", properties:{ name:{ type:"string" }, content:{ type:"string" }, reason:{ type:"string" } }, required:["name", "content", "reason"] } }
+    ];
+    var FHEMOK = function(){ return lsg2("tl_ai_fhem", "") == "1"; };   // Haken "Zugriff auf /opt/fhem"
+    var HTOOLS = [
+      { name:"fhem_file_list", description:"Dateien und Unterordner unter /opt/fhem auflisten. dir = relativer Ordner (leer = /opt/fhem, z.B. 'FHEM'). Unterordner enden mit '/'. Ergebnis: Name|Bytes|Datum.",
+        input_schema:{ type:"object", properties:{ dir:{ type:"string" }, filter:{ type:"string", description:"optional: Regex auf den Namen" } } } },
+      { name:"fhem_file_read", description:"Liest eine Textdatei unter /opt/fhem (relativer Pfad, z.B. 'fhem.cfg' oder 'FHEM/99_myUtils.pm'). Grosse Dateien abschnittsweise: offset/length in Zeichen (max. 60000 je Aufruf).",
+        input_schema:{ type:"object", properties:{ name:{ type:"string" }, offset:{ type:"integer" }, length:{ type:"integer" } }, required:["name"] } },
+      { name:"fhem_file_write", description:"Schreibt eine Textdatei (komplett) unter /opt/fhem - neu oder ersetzen. Nur nach Bestaetigung durch den Benutzer; eine vorhandene Datei wird vorher automatisch gesichert (.tiles/backup-fhem). "+
+          "Immer den VOLLSTAENDIGEN Inhalt schicken. Aenderungen an fhem.cfg oder Modulen wirken erst nach Neustart/rereadcfg - das macht der Benutzer selbst.",
+        input_schema:{ type:"object", properties:{ name:{ type:"string" }, content:{ type:"string" }, reason:{ type:"string" } }, required:["name", "content", "reason"] } }
+    ];
+    // relativer Pfad unter /opt/fhem: keine Absolutpfade, keine ".."/versteckten Teile, bei Dateien nur Textendungen
+    var HPATH = function(p, file){
+      p = String(p == null ? "" : p).replace(/\/+$/, "");
+      if(!/^[\w.\-\/]{0,200}$/.test(p) || /(^|\/)\.|\/\/|^\//.test(p)) return null;
+      if(file && !/\.(pm|pl|js|css|cfg|txt|md|json|html?|svg|conf|ini|ya?ml)$/i.test(p)) return null;
+      return p;
+    };
+    var fhemWrite = function(name, text, cb){
+      perl('use File::Copy;; my $r = AttrVal("global","modpath",".");; my $n = '+hx(name)+';; my $p = "$r/$n";; my $res = "neu";; '+
+        'if(-e $p) { my $b = "$r/.tiles/backup-fhem";; mkdir("$r/.tiles");; mkdir($b);; my @t = localtime;; '+
+        'my $ts = sprintf("%04d%02d%02d%02d%02d%02d", $t[5]+1900, $t[4]+1, @t[3,2,1,0]);; (my $flat = $n) =~ s{/}{__}g;; '+
+        'File::Copy::copy($p, "$b/$ts-$flat");; $res = "gesichert" };; '+
+        'open(my $fh, ">:raw", $p) or return "FEHLER: $n: $!";; print $fh pack("H*","'+hexOf(text)+'");; close($fh);; "OK ".((-s $p) || 0)." $res"', cb);
+    };
+    var FNAME = /^(?!\.)[\w.-]{1,80}\.(js|css|svg|html?|json|txt|md)$/i;
+    var tools = function(){ var t = TOOLS; if(FILES()) t = t.concat(FTOOLS); if(FHEMOK()) t = t.concat(HTOOLS); return t; };
+    var WRITE = { fhem_command:1, skin_css_try:1, file_write:1, fhem_define:1, fhem_file_write:1 };
+    // Feld -> Raw-Zeile: ; -> ;; und Zeilenumbruch -> "\" + Umbruch (wie fhem.cfg / Raw-Editor)
+    var rawEsc = function(v){
+      return String(v == null ? "" : v).replace(/\r/g, "").replace(/;;/g, ";").replace(/;/g, ";;").replace(/\s+$/, "").replace(/\n/g, "\\\n");
+    };
+    var cmdOf = function(b){ return b.name == "fhem_define" ? buildDefine(b.input || {}) : String((b.input || {}).command || ""); };
+    var buildDefine = function(a){
+      var n = $.trim(a.name || ""), L = [];
+      L.push("defmod "+n+" "+$.trim(a.type || "")+(a.definition != null && $.trim(a.definition) !== "" ? " "+rawEsc($.trim(a.definition)) : ""));
+      (a.delete_attrs || []).forEach(function(k){ L.push("deleteattr "+n+" "+k); });
+      $.each(a.attrs || {}, function(k, v){ L.push("attr "+n+" "+k+" "+rawEsc(v)); });
+      $.each(a.readings || {}, function(k, v){ L.push("setreading "+n+" "+k+" "+rawEsc(v)); });
+      return L.join("\n");
+    };
+    var unhex = function(h){
+      var b = new Uint8Array(h.length >> 1);
+      for(var i = 0; i < b.length; i++) b[i] = parseInt(h.substr(i*2, 2), 16);
+      try { return new TextDecoder("utf-8").decode(b); } catch(e) { return String.fromCharCode.apply(null, b); }
+    };
+    var rawLines = function(txt){                                   // wie FW_execRawDef: "\" am Zeilenende = weiter
+      var out = [], cur = "";
+      String(txt || "").replace(/\r/g, "").split("\n").forEach(function(l){
+        cur += l;
+        if(l.slice(-1) == "\\") { cur = cur.slice(0, -1)+"\n"; return; }
+        if($.trim(cur) !== "" && !/^\s*#/.test(cur)) out.push(cur);
+        cur = "";
+      });
+      if($.trim(cur) !== "") out.push(cur);
+      return out;
+    };
+    var run = function(name, a, cb){
+      a = a || {};
+      switch(name) {
+      case "fhem_overview":
+        return perl('my %c; $c{$defs{$_}{TYPE} // "?"}++ for keys %defs; join("\\n", map { "$_: $c{$_}" } sort { $c{$b} <=> $c{$a} } keys %c)', cb);
+      case "fhem_list":
+        return perl('my @d = devspec2array('+hx(a.devspec || ".*")+'); join("\\n", "Anzahl: ".scalar(@d), map { my $h = $defs{$_}; $h ? "$_|$h->{TYPE}|".AttrVal($_, "room", "")."|".($h->{STATE} // "") : "$_|(nicht gefunden)" } @d[0..($#d > 399 ? 399 : $#d)])',
+                    function(r){ cb(clip(r)); });
+      case "fhem_get":
+        if(!/^[\w.:\-]+$/.test(a.name || "")) return cb("Ungueltiger Geraetename");
+        return fhemPost("list "+a.name, function(r){ cb(clip(r == null ? "keine Antwort" : r)); });
+      case "fhem_search":
+        return perl('my $re = '+hx(a.pattern || "")+'; my $t = '+hx(a.types || "")+'; my @r; '+
+                    'for my $d (sort keys %defs) { my $h = $defs{$d}; next if($t ne "" && ($h->{TYPE} // "") !~ /^(?:$t)$/); '+
+                    'my $df = $h->{DEF} // ""; push(@r, "$d|$h->{TYPE}|".substr($df, 0, 400)) if("$d $df" =~ /$re/i) } '+
+                    'join("\\n", "Treffer: ".scalar(@r), @r[0..($#r > 199 ? 199 : $#r)])', function(r){ cb(clip(r)); });
+      case "fhem_log":
+        var n = Math.max(10, Math.min(400, +a.lines || 80));
+        return perl('my $f = AttrVal("global", "logfile", ""); $f = ResolveDateWildcards($f, localtime()) if($f =~ /%/); '+
+                    'return "Log geht nach STDOUT ($f)" if($f eq "-" || $f eq ""); open(my $fh, "<", $f) or return "kann $f nicht lesen"; '+
+                    'my $sz = -s $f; seek($fh, $sz - 4000000, 0) if($sz > 4000000); my $re = '+hx(a.filter || "")+'; '+
+                    'my @l = grep { $re eq "" || /$re/i } <$fh>; close($fh); join("", @l[($#l >= '+n+' ? $#l-'+(n-1)+' : 0)..$#l])',
+                    function(r){ cb(clip(r)); });
+      case "page_info":
+        var tiles = $(".tl-groups tr.tl-tile").map(function(){
+          var r = this.getBoundingClientRect();
+          return this.getAttribute("data-dev")+(this.offsetParent ? " "+Math.round(r.width)+"x"+Math.round(r.height)+(this.getAttribute("data-g") ? " g"+this.getAttribute("data-g") : "") : " (versteckt)")+
+                 " | "+$.trim($(this).find(".tl-state").first().text()).slice(0, 40);
+        }).get();
+        var ne = DBG.data().log.filter(function(e){ return e.k == "err"; }).length;
+        return cb(clip("Raum: "+room+"\nFHEMWEB: "+webName+"\nSkin: "+(window.tl && tl.ver)+"\nProfil: "+(prof == "m" ? "Handy/Tablet" : "Desktop")+
+                  "\nFenster: "+innerWidth+"x"+innerHeight+"\nDebug-Aufzeichnung: "+(DBG.on() ? "an ("+ne+" JS-Fehler)" : "aus")+
+                  "\nKacheln ("+tiles.length+"):\n"+tiles.join("\n")));
+      case "skin_debug":
+        if(!DBG.on() && !DBG.data().log.length) return cb("Die Debug-Aufzeichnung ist aus. Bitte den Benutzer, sie ueber 'Debug & Sicherungen' unten im Chat einzuschalten und das Problem nachzustellen.");
+        var ks = (a.kinds || "").split(/[\s,]+/).filter(Boolean), lim = Date.now() - (+a.seconds || 180)*1000;
+        var L = DBG.data().log.filter(function(e){
+          if(e.t < lim) return false;
+          if(ks.length && ks.indexOf(e.k) < 0) return false;
+          if(a.dev && JSON.stringify(e).indexOf(a.dev) < 0) return false;
+          return true;
+        });
+        var t0 = L.length ? L[0].t : 0;
+        var out = L.map(function(e){
+          var o = $.extend({}, e); delete o.t; delete o.k;
+          return "+"+((e.t - t0)/1000).toFixed(2)+"s "+e.k+" "+JSON.stringify(o);
+        });
+        if(out.join("\n").length > MAXR) out = ["(nur die neuesten Eintraege)"].concat(out.slice(-Math.floor(MAXR/90)));
+        return cb(clip("Eintraege: "+L.length+(DBG.on() ? "" : " (Aufzeichnung inzwischen aus)")+"\n"+out.join("\n")));
+      case "fhem_file_list":
+        if(!FHEMOK()) return cb("Zugriff auf /opt/fhem ist aus (Haken in den Chat-Einstellungen).");
+        var fd = HPATH(a.dir || "", false);
+        if(fd === null) return cb("Ungueltiger Ordner (nur relativer Pfad unter /opt/fhem, keine .. und keine versteckten Ordner).");
+        return perl('my $d = AttrVal("global","modpath",".")."/".'+hx(fd)+'; my $re = '+hx(a.filter || "")+'; opendir(my $dh, $d) or return "FEHLER: $!"; my @r; '+
+                    'for my $f (sort readdir($dh)) { next if($f =~ /^\\./); next if($re ne "" && $f !~ /$re/i); my $p = "$d/$f"; my @st = stat($p); '+
+                    'if(-d $p) { push(@r, "$f/|0|".FmtDateTime($st[9])) } else { push(@r, "$f|$st[7]|".FmtDateTime($st[9])) } } closedir($dh); join("\\n", @r)',
+                    function(r){ cb(clip(r)); });
+      case "fhem_file_read":
+        if(!FHEMOK()) return cb("Zugriff auf /opt/fhem ist aus (Haken in den Chat-Einstellungen).");
+        var fn = HPATH(a.name || "", true);
+        if(fn === null) return cb("Ungueltiger Pfad (nur relativer Dateipfad unter /opt/fhem, Textdatei).");
+        return perl('my $p = AttrVal("global","modpath",".")."/".'+hx(fn)+'; open(my $fh, "<:raw", $p) or return "FEHLER: $!"; local $/; my $d = <$fh>; close($fh); "H".unpack("H*", $d)', function(r){
+          if(r.charAt(0) != "H") return cb(r || "FEHLER beim Lesen");
+          var t = unhex(r.slice(1)), off = Math.max(0, +a.offset || 0), len = Math.min(60000, +a.length || 60000);
+          var part = t.substr(off, len);
+          cb((t.length > len || off ? "Datei /opt/fhem/"+fn+": "+t.length+" Zeichen, Ausschnitt "+off+"-"+(off + part.length)+"\n" : "")+part);
+        });
+      case "file_list":
+        if(!FILES()) return cb("Dateizugriff ist aus (Haken in den Chat-Einstellungen).");
+        return Bak.ls(function(r){
+          var re = null; try { re = a.filter ? new RegExp(a.filter, "i") : null; } catch(e) {}
+          cb(clip(r.split("\n").filter(function(l){ return !re || re.test(l.split("|")[0]); }).join("\n") || "(keine Dateien)"));
+        });
+      case "file_read":
+        if(!FILES()) return cb("Dateizugriff ist aus (Haken in den Chat-Einstellungen).");
+        if(!FNAME.test(a.name || "")) return cb("Ungueltiger Dateiname (nur Name ohne Pfad, Textdatei).");
+        return Bak.read(a.name, function(r){
+          if(r.charAt(0) != "H") return cb(r || "FEHLER beim Lesen");
+          var t = unhex(r.slice(1)), off = Math.max(0, +a.offset || 0), len = Math.min(60000, +a.length || 60000);
+          var part = t.substr(off, len);
+          cb((t.length > len || off ? "Datei "+a.name+": "+t.length+" Zeichen, Ausschnitt "+off+"-"+(off + part.length)+"\n" : "")+part);
+        });
+      case "skin_tile":
+        var tr = $(".tl-groups tr.tl-tile").filter(function(){ return this.getAttribute("data-dev") == a.dev; })[0];
+        if(!tr) return cb("Keine Kachel '"+a.dev+"' auf dieser Seite.");
+        var sn = tileSnap(tr); sn.html = DBG.cut(sn.html, 6000);
+        return cb(clip(JSON.stringify(sn, null, 1)));
+      }
+      cb("Unbekanntes Werkzeug "+name);
+    };
+
+    var system = function(){
+      var devs = $(".tl-groups tr.tl-tile").map(function(){ return this.getAttribute("data-dev"); }).get();
+      return "Du bist Claude und direkt in den FHEM-Skin \"tiles\" eingebaut. Du hilfst dem Benutzer bei seiner FHEM-Hausautomation: "+
+        "Geraete verstehen, Automatisierungen (notify, DOIF, at, watchdog, sequence) planen und anlegen, Fehler suchen, und beim Skin selbst (Layout, Zappeln, Darstellung).\n"+
+        "Antworte auf Deutsch, sehr kurz (wenige Saetze, keine langen Erklaerungen). Nutze die Lese-Werkzeuge selbststaendig, bevor du Annahmen triffst, und nenne Zahlen/Namen aus den Ergebnissen.\n"+
+        "Aendern darfst du nur ueber die Werkzeuge fhem_command, file_write, fhem_file_write bzw. skin_css_try. Jeder Aufruf erscheint beim Benutzer als Karte mit OK-/Ablehnen-Knopf - "+
+        "DAS ist die letzte Bestaetigung. Aendere aber NIE von dir aus: Schlage zuerst in ein bis zwei Saetzen vor, was du tun willst und warum, und frag, ob du es machen sollst. "+
+        "Erst wenn der Benutzer zustimmt ('ja', 'mach', 'ok') oder etwas ausdruecklich verlangt, rufe das Werkzeug auf. Schreibe Befehle nicht als Codeblock in den Text. "+
+        "Behaupte nie, etwas geaendert zu haben, wenn das Werkzeug-Ergebnis es nicht bestaetigt. Wurde abgelehnt, frag nach statt es erneut zu versuchen.\n"+
+"Geraete anlegen oder aendern (notify, DOIF, at, dummy, userReadings, alles mit Perl-Code): IMMER fhem_define - Code normal mit ; und Zeilenumbruechen schreiben, der Skin maskiert selbst. "+
+        "NIE 'modify', NIE delete+define, NIE Befehle in {fhem(\"...\")} verpacken. Laengere Perl-Logik besser als Funktion in 99_myUtils.pm vorschlagen und im notify nur aufrufen.\n"+
+        "Sonstige zusammengehoerende Befehle (set, attr fuer mehrere Geraete ...) als EIN Block in EINEM fhem_command - eine Zeile je Befehl wie im Raw-Editor.\n"+
+        "Neue Definitionen nach dem Anlegen nicht automatisch speichern; weise darauf hin, dass 'save' (Save config) noetig ist, damit sie einen Neustart ueberleben.\n"+
+        "shutdown, restart und rereadcfg sind gesperrt.\n"+
+        (FILES() ? "Dateizugriff auf www/pgm2 ist AN (file_list, file_read, file_write mit Bestaetigung und automatischer Sicherung). Neue Widgets als fhemweb_<name>.js "+
+          "(FW_widgets['name'] = { createFn: ... }). Wichtig: FHEMWEB liest die Liste der fhemweb_*.js nur beim FHEM-Start - eine NEUE Widget-Datei wird erst nach einem FHEM-Neustart geladen, "+
+          "Aenderungen an bereits geladenen Dateien nach Neuladen der Seite. Den Neustart macht der Benutzer selbst. "+
+          "Die Skin-Dateien tiles.js und tilesstyle.css nur aendern, wenn der Benutzer das ausdruecklich will.\n"
+          : "Dateizugriff auf www/pgm2 ist AUS - falls fuer eine Aufgabe noetig, den Benutzer bitten, ihn in den Chat-Einstellungen (Zahnrad) einzuschalten.\n")+
+        (FHEMOK() ? "Zugriff auf /opt/fhem ist AN (fhem_file_list, fhem_file_read, fhem_file_write mit Bestaetigung und automatischer Sicherung unter .tiles/backup-fhem). Pfade relativ zu /opt/fhem, z.B. fhem.cfg oder FHEM/99_myUtils.pm. "+
+          "Aenderungen an fhem.cfg oder Modulen wirken erst nach Neustart bzw. rereadcfg - den macht der Benutzer selbst.\n" : "")+
+        "Kontext: FHEMWEB "+webName+", aktueller Raum \""+room+"\", Skin "+((window.tl && tl.ver) || "")+", Profil "+(prof == "m" ? "Handy/Tablet" : "Desktop")+
+        ", Debug-Aufzeichnung "+(DBG.on() ? "an" : "aus")+".\nGeraete auf der Seite: "+devs.slice(0, 120).join(", ");
+    };
+
+    // ------------------------------------------------ Anzeige
+    var md = function(t){
+      var parts = String(t).split(/```/), h = "";
+      parts.forEach(function(p, i){
+        if(i % 2) {
+          var code = p.replace(/^[\w-]*\n/, "");
+          h += '<pre class="tl-aicode">'+esc(code)+'</pre><div class="tl-aicodeb"><button type="button" class="tl-btn tl-mini" data-copy>Kopieren</button></div>';
+          var done0 = md.cmds && md.ran && md.ran[$.trim(code)];
+          if(done0) h += '<div class="tl-aicodeb"><div class="tl-aicard-s '+(/^Alle/.test(done0) ? "tl-ok" : "tl-no")+'">'+esc(done0)+'</div></div>';
+          else if(md.cmds && isFhem(code)) h += '<div class="tl-aicodeb"><button type="button" class="tl-btn tl-mini" data-runcode>'+ic("m-code")+
+                                          ' Ausf\u00fchren ('+rawLines(code).length+')</button></div>';
+          return;
+        }
+        if(i > 0) p = p.replace(/^\n+/, "");                       // kein Leerraum direkt nach Codebloecken
+        if(i < parts.length - 1) p = p.replace(/\n+$/, "\n");
+        var x = esc(p).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+        x = x.split(/\n/).map(function(l){
+          var m = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(l);
+          if(m) return "<li>"+m[1]+"</li>";
+          var hm = /^#{1,4}\s+(.*)$/.exec(l);
+          return hm ? "<b>"+hm[1]+"</b><br>" : l+"<br>";
+        }).join("").replace(/(<li>.*?<\/li>)(?!<li>)/g, "$1</ul>").replace(/(^|<br>|<\/ul>)<li>/g, "$1<ul><li>").replace(/(<br>)+$/, "");
+        h += x;
+      });
+      return h;
+    };
+    // Sieht der Codeblock wie FHEM-Befehle aus? (jede Zeile ein bekannter Befehl)
+    var FHEMCMD = /^\s*(define|defmod|modify|attr|deleteattr|set|setreading|setstate|deletereading|delete|rename|copy|save)\s/i;
+    var isFhem = function(code){
+      var L = rawLines(code);
+      return L.length > 0 && L.every(function(l){ return FHEMCMD.test(l); });
+    };
+    var TL = { fhem_overview:"\u00dcbersicht", fhem_list:"Liste", fhem_get:"list", fhem_search:"Suche", fhem_log:"Log", page_info:"Seite",
+               skin_debug:"Debug-Daten", skin_tile:"Kachel", fhem_command:"FHEM-Befehl", skin_css_try:"CSS live testen",
+               fhem_define:"Ger\u00e4t anlegen/\u00e4ndern", file_list:"Dateien", file_read:"Datei lesen", file_write:"Datei schreiben", fhem_file_list:"/opt/fhem: Dateien", fhem_file_read:"/opt/fhem: Datei lesen", fhem_file_write:"/opt/fhem: Datei schreiben" };
+    var toolLine = function(b){
+      var a = b.input || {}, arg = a.devspec || a.name || a.pattern || a.dev || a.filter || a.kinds || "";
+      return '<div class="tl-aitool">'+ic("m-code")+'<span>'+esc(TL[b.name] || b.name)+(arg ? ': <code>'+esc(String(arg).slice(0, 80))+'</code>' : "")+'</span></div>';
+    };
+    var card = function(b, res){
+      var a = b.input || {}, isCss = b.name == "skin_css_try";
+      if(b.name == "file_write" || b.name == "fhem_file_write") return fcard(b, res);
+      if(b.name == "fhem_define") a = $.extend({}, a, { command:buildDefine(a) });   // Karte zeigt den echten Block
+      var h = '<div class="tl-aicard" data-id="'+esc(b.id)+'"><div class="tl-aicard-h">'+(isCss ? ic("m-palette")+" CSS live testen" : b.name == "fhem_define" ? ic("m-code")+" Ger\u00e4t "+esc(a.name || "")+" anlegen/\u00e4ndern ("+rawLines(a.command).length+" Befehl"+(rawLines(a.command).length > 1 ? "e" : "")+")" : ic("m-code")+" FHEM-Befehl"+(rawLines(a.command).length > 1 ? "e ("+rawLines(a.command).length+")" : ""))+'</div>'+
+              '<div class="tl-aicard-r">'+esc(a.reason || "")+'</div><pre>'+esc(isCss ? a.css : a.command)+'</pre>';
+      var nL = isCss ? 0 : rawLines(a.command).length;
+      if(res === undefined && st.wait && st.wait.b.id == b.id && st.wait.running) h += '<div class="tl-aicard-s tl-run"><span class="tl-aispin"></span> '+esc(st.phase || "L\u00e4uft \u2026")+'</div>';
+      else if(res === undefined) h += '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-ok>'+(isCss ? "Live testen" : nL > 1 ? "Alle "+nL+" ausf\u00fchren" : "Ausf\u00fchren")+'</button>'+
+                                 '<button type="button" class="tl-btn" data-no>Ablehnen</button></div>';
+      else h += '<div class="tl-aicard-s '+(/^abgelehnt|^gesperrt|^abgebrochen/i.test(res) ? "tl-no" : "tl-ok")+'">'+esc(clip(res, 600))+'</div>'+
+                (isCss && st.css[b.id] ? '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-mini" data-undo>R\u00fcckg\u00e4ngig</button></div>' : "");
+      return h+'</div>';
+    };
+    var fcard = function(b, res){
+      var a = b.input || {}, c = String(a.content || ""), kb = (c.length/1024).toFixed(1);
+      var fh = b.name == "fhem_file_write", skin = !fh && (/^tiles(style)?\.(js|css)$/i.test(a.name || "") || (a.name || "") == $("script[src*='/pgm2/']").last().attr("src"));
+      var h = '<div class="tl-aicard" data-id="'+esc(b.id)+'"><div class="tl-aicard-h">'+ic("m-code")+' Datei schreiben: '+esc((fh ? "/opt/fhem/" : "")+(a.name || "?"))+
+              ' <small>('+kb+' KB)</small></div><div class="tl-aicard-r">'+esc(a.reason || "")+'</div>'+
+              (skin ? '<div class="tl-aicard-r tl-warn">Skin-Datei! Vorher wird gesichert - zur\u00fcck \u00fcber \u201eDebug &amp; Sicherungen\u201c.</div>' : "")+
+              '<details><summary>Inhalt anzeigen ('+c.split("\n").length+' Zeilen)</summary><pre>'+esc(c)+'</pre></details>';
+      if(res === undefined && st.wait && st.wait.b.id == b.id && st.wait.running) h += '<div class="tl-aicard-s tl-run"><span class="tl-aispin"></span> Schreibe \u2026</div>';
+      else if(res === undefined) h += '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-ok>Schreiben</button>'+
+                                      '<button type="button" class="tl-btn" data-no>Ablehnen</button></div>';
+      else h += '<div class="tl-aicard-s '+(/^abgelehnt|^gesperrt|^abgebrochen|^FEHLER|^Ungueltig/i.test(res) ? "tl-no" : "tl-ok")+'">'+esc(clip(res, 400))+'</div>'+
+                (/^Geschrieben/.test(res) && /Neue Datei/.test(res) && /^fhemweb_.*\.js$/i.test(a.name || "")
+                  ? '<div class="tl-aicard-r tl-note">Neues Widget: FHEMWEB l\u00e4dt es erst nach einem FHEM-Neustart.</div>'
+                  : /^Geschrieben/.test(res) ? '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-mini" data-reload>Seite neu laden</button></div>' : "");
+      return h+'</div>';
+    };
+    var results = function(){                    // tool_use_id -> Ergebnistext
+      var m = {};
+      st.msgs.forEach(function(x){ if(x.role == "user" && $.isArray(x.content)) x.content.forEach(function(c){ if(c.type == "tool_result") m[c.tool_use_id] = typeof c.content == "string" ? c.content : ""; }); });
+      return m;
+    };
+    var render = function(){
+      if(!st.ui) return;
+      var R = results(), h = "", PRE = "[Ich habe deinen Befehlsblock ausgefuehrt]\n";
+      md.ran = {};                                                     // schon per Knopf ausgefuehrte Codebloecke
+      st.msgs.forEach(function(x){
+        if(x.role == "user" && typeof x.content == "string" && x.content.indexOf(PRE) === 0) {
+          var body = x.content.slice(PRE.length), i = body.lastIndexOf("\n\nErgebnis: ");
+          if(i > 0) md.ran[$.trim(body.slice(0, i))] = body.slice(i + 12);
+        }
+      });
+      if(!st.msgs.length) h = '<div class="tl-aiempty"><b>Frag mich etwas zu deinem FHEM.</b><br>z.B. <i>\u201eWie viele notify steuern Licht?\u201c</i>, '+
+                              '<i>\u201eBrauche ich daf\u00fcr ein DOIF?\u201c</i> oder <i>\u201eWarum zappelt die Kachel X?\u201c</i><br><br>'+
+                              '<small>Lesen darf ich selbst. Jede \u00c4nderung zeige ich dir vorher - sie l\u00e4uft erst nach deinem OK.</small></div>';
+      st.msgs.forEach(function(x){
+        if(x.role == "user") {
+          if(typeof x.content == "string") h += '<div class="tl-aimsg tl-aiu">'+esc(x.content).replace(/\n/g, "<br>")+'</div>';
+          else {
+            var chips = "", txt = "", an = "";
+            x.content.forEach(function(c){
+              if(c.type == "image" && c.source) chips += '<img class="tl-aiimg" src="data:'+c.source.media_type+';base64,'+c.source.data+'" alt="">';
+              else if(c.type == "document") chips += '<span class="tl-aichip">'+ic("m-file")+'<span>'+esc(an || "PDF")+'</span></span>';
+              else if(c.type == "text") {
+                var m0 = /^\[(Anhang|Datei): ([^\]\n]+)\]/.exec(c.text);
+                if(m0) { an = m0[2]; if(m0[1] == "Datei") chips += '<span class="tl-aichip">'+ic("m-file")+'<span>'+esc(m0[2])+'</span></span>'; }
+                else if(c.text == GONE) chips += '<span class="tl-aichip tl-gone">'+ic("m-file")+'<span>Anhang (nach Neuladen weg)</span></span>';
+                else txt += (txt ? "<br>" : "")+esc(c.text).replace(/\n/g, "<br>");
+              }
+            });
+            if(chips) h += '<div class="tl-aiatts">'+chips+'</div>';
+            if(txt) h += '<div class="tl-aimsg tl-aiu">'+txt+'</div>';
+          }
+          return;
+        }
+        (x.content || []).forEach(function(c){
+          if(c.type == "text" && $.trim(c.text)) { md.cmds = true; h += '<div class="tl-aimsg tl-aia">'+md(c.text)+'</div>'; md.cmds = false; }
+          else if(c.type == "tool_use") {
+            var r0 = R[c.id];
+            if(WRITE[c.name] && r0 === undefined && !(st.wait && st.wait.b.id == c.id)) r0 = "abgebrochen (nicht best\u00e4tigt)";
+            h += WRITE[c.name] ? card(c, r0) : toolLine(c);
+          }
+        });
+      });
+      if(st.live) (st.live.content || []).forEach(function(c){
+        if(!c) return;
+        if(c.type == "text" && c.text) h += '<div class="tl-aimsg tl-aia tl-ailive">'+md(c.text)+'</div>';
+        else if(c.type == "tool_use") h += '<div class="tl-aitool">'+ic("m-code")+'<span>'+esc(TL[c.name] || c.name)+' \u2026</span></div>';
+      });
+      if(st.busy && !(st.live && st.live.content.some(function(c){ return c && c.type == "text" && c.text; })))
+        h += '<div class="tl-aimsg tl-aia tl-aibusy"><span></span><span></span><span></span></div>';
+      var lastM = st.msgs[st.msgs.length - 1];
+      var orphan = !st.busy && !st.wait && lastM && lastM.role == "user";
+      if(st.err || orphan) h += '<div class="tl-aierr">'+esc(st.err || "Die Antwort fehlt (Verbindung unterbrochen oder Seite neu geladen).")+
+                                (orphan ? ' <button type="button" class="tl-btn tl-mini" data-retry>Nochmal versuchen</button>' : "")+'</div>';
+      var box = st.ui.find(".tl-ailog"), atEnd = box[0].scrollHeight - box[0].scrollTop - box[0].clientHeight < 80;
+      box.html(h);
+      if(atEnd || st.busy) box[0].scrollTop = box[0].scrollHeight;
+      st.ui.find("[data-send]").prop("disabled", st.busy || !!st.wait);
+      stat();
+      st.ui.find("textarea").attr("placeholder", st.wait ? "Erst die Karte best\u00e4tigen/ablehnen" : "Nachricht an Claude \u2026");
+    };
+
+    // ------------------------------------------------ Ablauf
+    // Antwort wird gestreamt (Text erscheint live). Statuszeile zeigt, was gerade passiert;
+    // 90 s ohne Daten = abgebrochen, mit "Nochmal versuchen".
+    var STALL = +lsg2("tl_ai_stall", 90000) || 90000;
+    var phase = function(t){ st.phase = t; st.p0 = st.p0 || Date.now(); stat(); };
+    // Verlauf API-tauglich halten: unvollstaendige Denk-Bloecke (ohne Text/Signatur) und Hilfsfelder raus
+    var clean = function(){
+      st.msgs.forEach(function(m){
+        if(m.role != "assistant" || !$.isArray(m.content)) return;
+        m.content = m.content.filter(function(c){
+          if(!c) return false;
+          if(c.type == "thinking") return !!(c.thinking && c.signature);
+          if(c.type == "text") return $.trim(c.text || "") !== "";
+          return true;
+        });
+        m.content.forEach(function(c){ delete c._j; });
+        if(!m.content.length) m.content = [{ type:"text", text:"(keine Antwort)" }];
+      });
+    };
+    // alte Werkzeug-Ergebnisse werden in der Anfrage gekuerzt (gespeichert bleiben sie vollstaendig)
+    var slim = function(ms){
+      return ms.map(function(m){
+        if(!m || !Array.isArray(m.content)) return m;
+        return $.extend({}, m, { content: m.content.map(function(c){
+          return (c && c.type == "tool_result" && typeof c.content == "string" && c.content.length > 1500)
+            ? $.extend({}, c, { content: c.content.slice(0, 1500)+"\n… (gekürzt)" }) : c;
+        }) });
+      });
+    };
+    var call = function(onMsg){
+      clean();
+      var key = lsg2("tl_ai_key", "");
+      var ctl = st.ctl = (typeof AbortController == "function") ? new AbortController() : null;
+      st.lastByte = Date.now();
+      return fetch(API, { method:"POST", signal:ctl ? ctl.signal : undefined,
+        headers:{ "content-type":"application/json", "x-api-key":key, "anthropic-version":"2023-06-01", "anthropic-dangerous-direct-browser-access":"true" },
+        body:JSON.stringify({ model:lsg2("tl_ai_model", MODELS[0][0]), max_tokens:+lsg2("tl_ai_max", 4096), stream:true,
+                              system:system(), tools:tools(), messages:slim(st.msgs) })
+      }).then(function(r){
+        st.lastByte = Date.now();
+        if(!r.ok) return r.text().then(function(t){
+          var j = null; try { j = JSON.parse(t); } catch(e) {}
+          var m = (j && j.error && j.error.message) || t.slice(0, 200);
+          if(r.status == 400 && /^messages\./.test(m)) { var e4 = new Error(m); e4.hist = true; throw e4; }   // Verlauf-Format
+          throw new Error(r.status == 401 ? "API-Key ung\u00fcltig ("+m+")" : r.status == 429 ? "Zu viele Anfragen / Limit erreicht: "+m :
+                          r.status == 529 ? "Claude ist gerade \u00fcberlastet - bitte gleich nochmal." : "Fehler "+r.status+": "+m);
+        });
+        var msg = { content:[], stop:null };
+        var handle = function(j){
+          var c;
+          switch(j.type) {
+          case "content_block_start":
+            c = $.extend({}, j.content_block);
+            if(c.type == "tool_use") { c._j = ""; c.input = {}; phase("Claude bereitet vor: "+(TL[c.name] || c.name)+" \u2026"); }
+            if(c.type == "text") { c.text = c.text || ""; phase("Claude schreibt \u2026"); }
+            if(c.type == "thinking") { c.thinking = c.thinking || ""; c.signature = c.signature || ""; phase("Claude \u00fcberlegt \u2026"); }
+            msg.content[j.index] = c; break;
+          case "content_block_delta":
+            c = msg.content[j.index]; if(!c) break;
+            if(j.delta.type == "text_delta") c.text += j.delta.text;
+            else if(j.delta.type == "input_json_delta") c._j += j.delta.partial_json;
+            else if(j.delta.type == "thinking_delta") c.thinking = (c.thinking || "")+j.delta.thinking;   // Denk-Block muss
+            else if(j.delta.type == "signature_delta") c.signature = (c.signature || "")+j.delta.signature; // vollstaendig zurueck
+            break;
+          case "content_block_stop":
+            c = msg.content[j.index];
+            if(c && c.type == "tool_use") { try { c.input = c._j ? JSON.parse(c._j) : {}; } catch(e) { c.input = {}; } delete c._j; }
+            break;
+          case "message_delta": msg.stop = j.delta && j.delta.stop_reason; break;
+          case "error": throw new Error((j.error && j.error.message) || "Fehler im Datenstrom");
+          }
+          onMsg(msg);
+        };
+        if(/json/i.test(r.headers.get("content-type") || "")) return r.json().then(function(j){   // ohne Streaming (z.B. Proxy)
+          msg.content = j.content || []; msg.stop = j.stop_reason; onMsg(msg); return msg;
+        });
+        if(!r.body || !r.body.getReader) return r.text().then(function(t){ parse(t, handle); return msg; });
+        var rd = r.body.getReader(), dec = new TextDecoder(), buf = "";
+        var pump = function(){
+          return rd.read().then(function(x){
+            st.lastByte = Date.now();
+            if(x.done) { parse(buf+"\n\n", handle); return msg; }
+            buf += dec.decode(x.value, { stream:true });
+            var i = buf.lastIndexOf("\n\n");
+            if(i >= 0) { parse(buf.slice(0, i+2), handle); buf = buf.slice(i+2); }
+            return pump();
+          });
+        };
+        return pump();
+      });
+    };
+    var parse = function(txt, handle){                  // Server-Sent Events -> JSON
+      txt.replace(/\r/g, "").split("\n\n").forEach(function(ev){
+        var d = ev.split("\n").filter(function(l){ return l.indexOf("data:") === 0; }).map(function(l){ return l.slice(5).replace(/^ /, ""); }).join("");
+        if(!d) return;
+        var j; try { j = JSON.parse(d); } catch(e) { return; }
+        handle(j);
+      });
+    };
+    var finish = function(err){                          // Lauf beenden (fertig, Fehler, Stopp)
+      st.busy = false; st.live = null; st.ctl = null; st.phase = ""; st.p0 = 0; st.cancel = false;
+      if(err) { st.err = err; DBG.add("ai", { a:"err", e:err }); }
+      render();
+    };
+    var step = function(retry){
+      if(!retry) st.repaired = false;
+      st.busy = true; st.err = ""; st.cancel = false; st.p0 = Date.now();
+      phase("Claude denkt nach \u2026");
+      render();
+      DBG.add("ai", { a:"call", n:st.msgs.length });
+      call(function(m){ st.live = m; renderSoon(); }).then(function(m){
+        st.live = null;
+        var content = m.content.filter(function(c){
+          return c && !(c.type == "text" && !$.trim(c.text)) && !(c.type == "thinking" && !(c.thinking && c.signature));
+        });
+        if(!content.length) return finish("Leere Antwort von Claude.");
+        st.msgs.push({ role:"assistant", content:content }); keep();
+        var uses = content.filter(function(c){ return c.type == "tool_use"; });
+        if(m.stop == "max_tokens") st.err = "Antwort war zu lang und wurde abgeschnitten. Antwortlänge in den Chat-Einstellungen (Zahnrad) erhöhen.";
+        if(!uses.length) { var e0 = st.err; finish(); st.err = e0; render(); return; }
+        var res = [], i = 0;
+        var abort = function(){                          // Stopp waehrend Werkzeugen: Rest als abgebrochen
+          uses.slice(i).forEach(function(u){ res.push({ type:"tool_result", tool_use_id:u.id, content:"abgebrochen vom Benutzer" }); });
+          st.msgs.push({ role:"user", content:res }); keep(); finish("Gestoppt.");
+        };
+        var next = function(){
+          if(st.cancel) return abort();
+          if(i >= uses.length) { st.msgs.push({ role:"user", content:res }); keep(); step(); return; }
+          var b = uses[i++];
+          var done = function(out){ res.push({ type:"tool_result", tool_use_id:b.id, content:String(out) }); next(); };
+          if(!WRITE[b.name]) {
+            var a0 = b.input || {}, arg = a0.devspec || a0.name || a0.pattern || a0.dev || a0.filter || "";
+            phase("Liest: "+(TL[b.name] || b.name)+(arg ? " \u201e"+String(arg).slice(0, 40)+"\u201c" : "")+" \u2026");
+            render(); return run(b.name, b.input, done);
+          }
+          if(b.name == "fhem_define" && (!/^[\w.\-]+$/.test((b.input || {}).name || "") || !/^\w+$/.test((b.input || {}).type || "")))
+            return done("Ungueltiger Name oder Typ.");
+          if(/^fhem_(command|define)$/.test(b.name) && BLOCK.test(cmdOf(b))) return done("Gesperrt: shutdown/restart/rereadcfg sind im Chat nicht erlaubt.");
+          st.busy = false; st.phase = "Wartet auf dein OK"; st.p0 = Date.now();
+          st.wait = { b:b, done:function(out){ st.wait = null; st.busy = true; done(out); } };
+          render();
+        };
+        next();
+      }).catch(function(e){
+        // Formatfehler im Verlauf: Denk-Bloecke alter Antworten entfernen (erlaubt) und still einmal wiederholen
+        if(e && e.hist && !st.repaired) {
+          st.repaired = true;
+          DBG.add("ai", { a:"repair", e:e.message });
+          st.msgs.forEach(function(m){ if(m.role == "assistant" && $.isArray(m.content)) m.content = m.content.filter(function(c){ return c.type != "thinking" && c.type != "redacted_thinking"; }); });
+          clean(); keep();
+          return step(true);
+        }
+        var msg = e && e.name == "AbortError" ? (st.stalled ? "Keine Antwort mehr seit "+Math.round(STALL/1000)+" s - Verbindung abgebrochen?" : "Gestoppt.")
+                                              : (e && e.message == "Failed to fetch" ? "Keine Verbindung zu Claude (Internet/Netzwerk?)." : (e.message || String(e)));
+        st.stalled = false;
+        finish(msg);
+      });
+    };
+    var stop = function(){
+      if(!st.busy) return;
+      st.cancel = true;
+      if(st.ctl) try { st.ctl.abort(); } catch(e) {}
+      phase("Stoppe \u2026");
+    };
+    // Statuszeile + Waechter (laeuft nur, solange gearbeitet wird)
+    var stat = function(){
+      var on = st.busy || st.wait;
+      $("#tl-ai").toggleClass("tl-busy", !!st.busy).toggleClass("tl-waitok", !!st.wait);
+      if(!st.ui) return;
+      var el = st.ui.find(".tl-aistat");
+      if(!on) { el.prop("hidden", true); return; }
+      var sec = Math.max(0, Math.round((Date.now() - (st.p0 || Date.now()))/1000));
+      var idle = st.busy && st.ctl ? Math.round((Date.now() - st.lastByte)/1000) : 0;
+      el.prop("hidden", false).toggleClass("tl-aiwaitok", !!st.wait);
+      el.find(".tl-aistat-t").text(st.phase || "");
+      el.find(".tl-aistat-s").text(sec+" s"+(idle >= 15 ? " \u00b7 seit "+idle+" s keine Daten" : ""));
+      el.find("[data-stop]").prop("hidden", !st.busy || !!(st.wait && st.wait.running));
+      if(st.wait && st.wait.running) st.ui.find(".tl-aicard .tl-run").html('<span class="tl-aispin"></span> '+esc(st.phase || ""));
+    };
+    setInterval(function(){
+      if(!st.busy && !st.wait) return;
+      if(st.busy && st.ctl && Date.now() - st.lastByte > STALL) { st.stalled = true; try { st.ctl.abort(); } catch(e) {} }
+      stat();
+    }, 1000);
+    var rsT = 0;
+    var renderSoon = function(){ if(!rsT) rsT = setTimeout(function(){ rsT = 0; render(); }, 90); };
+    var send = function(text){
+      text = $.trim(text);
+      var att = st.att.splice(0);
+      if((!text && !att.length) || st.busy || st.wait) { st.att = att.concat(st.att); return; }
+      if(!text) text = att.length > 1 ? "Siehe Anh\u00e4nge." : "Siehe Anhang.";
+      var blocks = [];
+      att.forEach(function(a){
+        if(a.kind == "text") { blocks.push({ type:"text", text:"[Datei: "+a.name+"]\n```\n"+a.data+"\n```" }); return; }
+        blocks.push({ type:"text", text:"[Anhang: "+a.name+"]" });
+        blocks.push(a.kind == "image" ? { type:"image", source:{ type:"base64", media_type:a.media, data:a.data } }
+                                      : { type:"document", source:{ type:"base64", media_type:"application/pdf", data:a.data } });
+      });
+      renderAtt();
+      if(!lsg2("tl_ai_key", "")) { settings(true); return; }
+      // offene Werkzeug-Aufrufe (z.B. Seite neu geladen) abschliessen, sonst lehnt die API ab
+      var last = st.msgs[st.msgs.length - 1], R = results(), pend = [];
+      if(last && last.role == "assistant") (last.content || []).forEach(function(c){ if(c.type == "tool_use" && R[c.id] === undefined) pend.push({ type:"tool_result", tool_use_id:c.id, content:"abgebrochen (nicht bestaetigt)" }); });
+      if(last && last.role == "user") {                  // letzte Anfrage ohne Antwort: anhaengen statt doppelt
+        if(typeof last.content == "string") last.content = [{ type:"text", text:last.content }];
+        last.content = last.content.concat(blocks, [{ type:"text", text:text }]);
+      } else st.msgs.push({ role:"user", content:(pend.length || blocks.length) ? pend.concat(blocks, [{ type:"text", text:text }]) : text });
+      keep(); step();
+    };
+    // ------------------------------------------------ Anhaenge (Foto, PDF, Textdatei)
+    st.att = [];
+    var TXT = /\.(txt|log|js|css|json|cfg|conf|pm|pl|html?|svg|md|csv|xml|ya?ml|ini|sh|py)$/i;
+    var b64 = function(buf){
+      var b = new Uint8Array(buf), s0 = "", i;
+      for(i = 0; i < b.length; i += 0x8000) s0 += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+      return btoa(s0);
+    };
+    var addFile = function(f){
+      if(st.att.length >= 6) return attErr("H\u00f6chstens 6 Anh\u00e4nge pro Nachricht.");
+      var name = f.name || "bild.png";
+      if(/^image\/(jpeg|png|gif|webp)$/.test(f.type) || (/^image\//.test(f.type) && !/svg/.test(f.type))) return addImage(f, name);
+      if(f.type == "application/pdf" || /\.pdf$/i.test(name)) {
+        if(f.size > 10e6) return attErr(name+": PDF zu gro\u00df (max. 10 MB).");
+        return f.arrayBuffer().then(function(buf){ st.att.push({ kind:"pdf", name:name, size:f.size, data:b64(buf) }); renderAtt(); });
+      }
+      if(TXT.test(name) || /^text\//.test(f.type) || /svg|json|xml|javascript/.test(f.type)) {
+        if(f.size > 2e6) return attErr(name+": Datei zu gro\u00df (max. 2 MB).");
+        return f.text().then(function(t){
+          var MAX = 150000;
+          st.att.push({ kind:"text", name:name, size:f.size, data:t.length > MAX ? t.slice(0, MAX)+"\n\u2026 (gek\u00fcrzt, "+t.length+" Zeichen)" : t });
+          renderAtt();
+        });
+      }
+      attErr(name+": Dieses Format kann ich nicht lesen (Bilder, PDF und Textdateien gehen).");
+    };
+    // Fotos verkleinern: lange Seite max. 1568 px (mehr nutzt Claude nicht), JPEG
+    var addImage = function(f, name){
+      var url = URL.createObjectURL(f), img = new Image();
+      img.onload = function(){
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 1568 / Math.max(w, h));
+        var keepOrig = k == 1 && f.size < 1.5e6 && /^image\/(jpeg|png|gif|webp)$/.test(f.type);
+        var done = function(data, media){
+          URL.revokeObjectURL(url);
+          st.att.push({ kind:"image", name:name, size:Math.round(data.length*0.75), media:media, data:data, thumb:"data:"+media+";base64,"+data });
+          renderAtt();
+        };
+        if(keepOrig) return f.arrayBuffer().then(function(buf){ done(b64(buf), f.type); });
+        var c = document.createElement("canvas"); c.width = Math.round(w*k); c.height = Math.round(h*k);
+        var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        done(c.toDataURL("image/jpeg", 0.85).split(",")[1], "image/jpeg");
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); attErr(name+": Bild l\u00e4sst sich nicht lesen."); };
+      img.src = url;
+    };
+    var attErr = function(m){ st.attMsg = m; renderAtt(); setTimeout(function(){ if(st.attMsg == m) { st.attMsg = ""; renderAtt(); } }, 5000); };
+    var kb = function(n){ return n > 1e6 ? (n/1e6).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB"; };
+    var renderAtt = function(){
+      if(!st.ui) return;
+      var box = st.ui.find(".tl-aiatt");
+      box.html(st.att.map(function(a, i){
+        return '<span class="tl-aichip">'+(a.kind == "image" ? '<img src="'+a.thumb+'" alt="">' : ic("m-file"))+
+               '<span>'+esc(a.name)+' <small>'+kb(a.size)+'</small></span>'+
+               '<button type="button" data-attx="'+i+'" aria-label="Entfernen">'+ic("x")+'</button></span>';
+      }).join("")+(st.attMsg ? '<span class="tl-aiatterr">'+esc(st.attMsg)+'</span>' : "")).prop("hidden", !st.att.length && !st.attMsg);
+      st.ui.find("[data-send]").prop("disabled", st.busy || !!st.wait);
+    };
+    var addFiles = function(list){ [].slice.call(list || []).forEach(function(f){ try { addFile(f); } catch(e) { attErr(String(e)); } }); };
+
+    var decide = function(id, ok){
+      var w = st.wait;
+      if(!w || w.b.id != id || w.running) return;
+      var b = w.b, a = b.input || {};
+      if(b.name == "fhem_define") a = $.extend({}, a, { command:buildDefine(a) });
+      st.p0 = Date.now();
+      if(ok) { w.running = true; st.busy = true; st.phase = "F\u00fchrt aus \u2026"; render(); }
+      if(!ok) { DBG.add("ai", { a:"abgelehnt", c:DBG.cut(a.command || a.css, 200) }); return w.done("Abgelehnt vom Benutzer."); }
+      if(b.name == "fhem_file_write") {
+        if(!FHEMOK()) return w.done("Abgebrochen: Zugriff auf /opt/fhem ist aus.");
+        var nm = HPATH(a.name || "", true);
+        if(nm === null) return w.done("Ungueltiger Pfad (nur relativer Dateipfad unter /opt/fhem, keine .. und keine versteckten Ordner).");
+        DBG.add("ai", { a:"fhemdatei", n:nm, len:(a.content || "").length });
+        return fhemWrite(nm, String(a.content || ""), function(r){
+          var m = /^OK (\d+) (.*)$/.exec(r);
+          w.done(m ? "Geschrieben: /opt/fhem/"+nm+" ("+m[1]+" Bytes). "+(m[2] == "neu" ? "Neue Datei." : "Vorherige Version gesichert (.tiles/backup-fhem).")
+                   : "FEHLER: "+(r || "keine Antwort von FHEM"));
+        });
+      }
+      if(b.name == "file_write") {
+        if(!FILES()) return w.done("Abgebrochen: Dateizugriff ist aus.");
+        if(!FNAME.test(a.name || "")) return w.done("Ungueltiger Dateiname (nur Name ohne Pfad, Textdatei).");
+        DBG.add("ai", { a:"datei", n:a.name, len:(a.content || "").length });
+        return Bak.write(a.name, String(a.content || ""), function(r){
+          var m = /^OK (\d+) (.*)$/.exec(r);
+          w.done(m ? "Geschrieben: "+a.name+" ("+m[1]+" Bytes). "+(m[2] == "neu" ? "Neue Datei." : "Vorherige Version gesichert ("+m[2].split(" ")[0]+").")
+                   : "FEHLER: "+(r || "keine Antwort von FHEM"));
+        });
+      }
+      if(b.name == "skin_css_try") {
+        $('<style class="tl-aicss" data-id="'+esc(b.id)+'"></style>').text(a.css || "").appendTo("head");
+        st.css[b.id] = 1; relayout(true);
+        DBG.add("ai", { a:"css", c:DBG.cut(a.css, 200) });
+        return w.done("CSS ist jetzt live aktiv (nur bis zum Neuladen). Der Benutzer sieht das Ergebnis.");
+      }
+      DBG.add("ai", { a:"befehl", c:DBG.cut(a.command, 200) });
+      var L = rawLines(a.command), k = 0, log = [];
+      var nxt = function(){
+        if(k >= L.length) return w.done(L.length > 1 ? "Alle "+L.length+" Befehle ausgefuehrt, keine Fehler." : "Ausgefuehrt (keine Ausgabe = OK).");
+        var c = L[k++];
+        st.phase = "F\u00fchrt aus"+(L.length > 1 ? " "+k+"/"+L.length : "")+": "+c.slice(0, 50)+" \u2026"; stat();
+        fhemPost(c, function(r){
+          r = r == null ? "FEHLER: keine Antwort von FHEM" : $.trim(r);
+          if(r === "") return nxt();
+          // wie der Raw-Editor: bei Ausgabe anhalten (meist eine Fehlermeldung)
+          w.done((L.length > 1 ? "Befehl "+k+" von "+L.length+" lieferte eine Ausgabe - danach abgebrochen"+(k < L.length ? " ("+(L.length - k)+" nicht ausgefuehrt)" : "")+".\n"+
+                  "Befehl: "+c+"\n" : "Ausgefuehrt. ")+"Ausgabe:\n"+clip(r, 4000));
+        });
+      };
+      nxt();
+    };
+
+    // ------------------------------------------------ Fenster
+    var settings = function(needKey){
+      var box = st.ui.find(".tl-aiset");
+      box.html(
+        (needKey ? '<p class="tl-note"><b>Einmalig:</b> Damit ich antworten kann, brauche ich einen API-Key aus der Claude Console. '+
+                   'Er bleibt nur in diesem Browser auf diesem Ger\u00e4t - nicht in FHEM. Setz dort am besten ein Ausgabenlimit.</p>' : "")+
+        '<label>API-Key<input type="password" name="key" autocomplete="off" placeholder="sk-ant-\u2026" value="'+esc(lsg2("tl_ai_key", ""))+'"></label>'+
+        '<label>Modell<select name="model">'+MODELS.map(function(m){ return '<option value="'+m[0]+'"'+(lsg2("tl_ai_model", MODELS[0][0]) == m[0] ? " selected" : "")+'>'+m[1]+'</option>'; }).join("")+
+          '</select></label>'+
+        '<label>Antwortlänge<select name="max">'+[[1024,"Kurz (sparsam)"],[2048,"Mittel"],[4096,"Lang (Standard)"],[8192,"Sehr lang"]]
+          .map(function(o){ return '<option value="'+o[0]+'"'+(String(lsg2("tl_ai_max", 4096)) == String(o[0]) ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+
+          '</select> <small>(begrenzt die Tokens pro Antwort; zu knapp = Satz wird abgeschnitten)</small></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="files"'+(FILES() ? " checked" : "")+'> Zugriff auf <code>www/pgm2</code> '+
+          '<small>(Widgets und Dateien lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)</small></label>'+
+        '<label class="tl-chk"><input type="checkbox" name="fhem"'+(FHEMOK() ? " checked" : "")+'> Zugriff auf <code>/opt/fhem</code> '+
+          '<small>(Konfiguration und Module lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)</small></label>'+
+        '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-setok>\u00dcbernehmen</button>'+
+          '<button type="button" class="tl-btn" data-setx>Schlie\u00dfen</button>'+
+          (lsg2("tl_ai_key", "") ? '<button type="button" class="tl-btn tl-danger" data-setdel>Key l\u00f6schen</button>' : "")+'</div>'
+      ).show();
+      box.find("[name=key]").trigger("focus");
+    };
+    var open = function(){
+      if(!keepOn() && !st.busy && !st.wait) { st.msgs = []; st.err = ""; }
+      var d = openDlg(
+        '<form method="dialog" class="tl-form tl-chat" onsubmit="return false">'+
+          '<header><div><h3>Claude</h3><div class="tl-sub">'+esc((MODELS.filter(function(m){ return m[0] == lsg2("tl_ai_model", MODELS[0][0]); })[0] || [0, lsg2("tl_ai_model", "")])[1])+'</div></div>'+
+            '<button type="button" class="tl-x" data-big title="Gro\u00df / kompakt" aria-label="Fenster gro\u00df oder kompakt">'+ic(lsg2("tl_ai_big", "") ? "m-min" : "m-max")+'</button>'+
+            '<button type="button" class="tl-x" data-new title="Neuer Chat" aria-label="Neuer Chat">'+ic("m-newchat")+'</button>'+
+            '<button type="button" class="tl-x" data-set title="Einstellungen" aria-label="Einstellungen">'+ic("m-gear")+'</button>'+
+            '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+          '<div class="tl-aiset" hidden></div>'+
+          '<div class="tl-ailog" aria-live="polite"></div>'+
+          '<footer>'+
+            '<div class="tl-aistat" hidden role="status"><span class="tl-aispin"></span><span class="tl-aistat-t"></span>'+
+              '<span class="tl-aistat-s"></span><span class="tl-sp"></span><button type="button" class="tl-btn tl-mini" data-stop>Stopp</button></div>'+
+            '<div class="tl-aiatt" hidden></div>'+
+            '<div class="tl-aiin"><button type="button" class="tl-btn tl-aiplus" data-att title="Foto oder Datei anh\u00e4ngen" aria-label="Foto oder Datei anh\u00e4ngen">'+ic("m-clip")+'</button>'+
+              '<input type="file" multiple hidden accept="image/*,application/pdf,.pdf,.txt,.log,.js,.css,.json,.cfg,.conf,.pm,.pl,.html,.htm,.svg,.md,.csv,.xml,.yaml,.yml,.ini,.sh,.py">'+
+              '<textarea rows="1" placeholder="Nachricht an Claude \u2026" aria-label="Nachricht"></textarea>'+
+              '<button type="button" class="tl-btn tl-primary" data-send aria-label="Senden">'+ic("m-send")+'</button></div>'+
+            '<div class="tl-aifoot"><button type="button" class="tl-btn tl-mini" data-dbg>'+(DBG.on() ? '<span class="tl-recdot"></span>' : "")+'Debug &amp; Sicherungen</button>'+
+              '<span class="tl-sp"></span><label class="tl-aikeep" title="An: Verlauf bleibt erhalten (auch nach Neustart des Browsers). Aus: jedes \u00d6ffnen startet einen neuen Chat.">'+
+              '<input type="checkbox" data-keep'+(keepOn() ? " checked" : "")+'> Chat merken</label></div>'+
+          '</footer>'+
+        '</form>',
+        function(){ st.ui = null; }, { panel:true, side:"right" });
+      $(d).addClass("tl-chatdlg").toggleClass("tl-chatbig", !!lsg2("tl_ai_big", ""));
+      st.ui = $(d);
+      var ta = st.ui.find("textarea");
+      var grow = function(){ ta[0].style.height = "auto"; ta[0].style.height = Math.min(160, ta[0].scrollHeight)+"px"; };
+      ta.on("input", grow).on("keydown", function(e){
+        if(e.key == "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); var v = ta.val(); if((v.trim() || st.att.length) && !st.busy && !st.wait) { ta.val(""); grow(); send(v); } }
+      });
+      st.ui.on("click", "[data-send]", function(){ var v = ta.val(); if((v.trim() || st.att.length) && !st.busy && !st.wait) { ta.val(""); grow(); send(v); } ta.trigger("focus"); });
+      st.ui.on("click", "[data-new]", function(){
+        if(st.busy) return;
+        st.msgs = []; st.wait = null; st.err = ""; keep(); render(); ta.trigger("focus");
+      });
+      st.ui.on("click", "[data-set]", function(){ var b = st.ui.find(".tl-aiset"); if(b.is(":visible")) b.hide(); else settings(false); });
+      st.ui.on("click", "[data-setx]", function(){ st.ui.find(".tl-aiset").hide(); });
+      st.ui.on("click", "[data-setdel]", function(){ lss2("tl_ai_key", null); st.ui.find(".tl-aiset").hide(); });
+      st.ui.on("click", "[data-setok]", function(){
+        var b = st.ui.find(".tl-aiset");
+        lss2("tl_ai_key", $.trim(b.find("[name=key]").val()));
+        lss2("tl_ai_model", b.find("[name=model]").val());
+        lss2("tl_ai_max", b.find("[name=max]").val());
+        lss2("tl_ai_files", b.find("[name=files]").prop("checked") ? "1" : null);
+        lss2("tl_ai_fhem", b.find("[name=fhem]").prop("checked") ? "1" : null);
+        $("dialog.tl-chatdlg").toggleClass("tl-aifiles", FILES());
+        st.ui.find(".tl-sub").text(b.find("[name=model] option:selected").text());
+        b.hide(); ta.trigger("focus");
+      });
+      st.ui.on("click", "[data-ok],[data-no]", function(){ decide($(this).closest(".tl-aicard").attr("data-id"), this.hasAttribute("data-ok")); });
+      st.ui.on("click", "[data-undo]", function(){
+        var id = $(this).closest(".tl-aicard").attr("data-id");
+        $('style.tl-aicss').filter(function(){ return this.getAttribute("data-id") == id; }).remove();
+        delete st.css[id]; relayout(true); render();
+      });
+      st.ui.on("click", "[data-dbg]", function(){ dbgPanel(); });
+      st.ui.on("click", "[data-stop]", function(){ stop(); });
+      st.ui.on("click", "[data-att]", function(){ st.ui.find("input[type=file]").val("").trigger("click"); });
+      st.ui.on("change", "input[type=file]", function(){ addFiles(this.files); });
+      st.ui.on("click", "[data-attx]", function(){ st.att.splice(+this.getAttribute("data-attx"), 1); renderAtt(); });
+      ta.on("paste", function(e){                         // Screenshot mit Strg+V
+        var fs = (e.originalEvent.clipboardData || {}).files;
+        if(fs && fs.length) { e.preventDefault(); addFiles(fs); }
+      });
+      st.ui.on("dragover", function(e){ e.preventDefault(); st.ui.addClass("tl-aidrop"); })
+           .on("dragleave drop", function(e){ if(e.type == "drop" || e.target === this) st.ui.removeClass("tl-aidrop"); })
+           .on("drop", function(e){ e.preventDefault(); addFiles((e.originalEvent.dataTransfer || {}).files); });
+      st.ui.on("click", "[data-copy]", function(){
+        var bt = $(this), txt = bt.closest(".tl-aicodeb").prev("pre").text();
+        var ok = function(){ bt.text("Kopiert"); setTimeout(function(){ bt.text("Kopieren"); }, 1500); };
+        if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, function(){});
+        else { var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); ok(); } catch(e) {} ta.remove(); }
+      });
+      st.ui.on("click", "[data-runcode]", function(){
+        var bt = $(this), code = bt.closest(".tl-aicodeb").prev("pre").text(), L = rawLines(code);
+        if(st.busy || st.wait) return;
+        if(BLOCK.test(code)) { bt.replaceWith('<span class="tl-note">Gesperrter Befehl - nicht ausgef\u00fchrt.</span>'); return; }
+        if(!bt.hasClass("tl-armed")) {
+          bt.addClass("tl-armed tl-primary").html("Wirklich "+L.length+" Befehl"+(L.length > 1 ? "e" : "")+" ausf\u00fchren?");
+          setTimeout(function(){ if(bt.hasClass("tl-armed")) bt.removeClass("tl-armed tl-primary").html(ic("m-code")+" Ausf\u00fchren ("+L.length+")"); }, 5000);
+          return;
+        }
+        bt.prop("disabled", true).removeClass("tl-armed").html('<span class="tl-aispin"></span> L\u00e4uft \u2026');
+        DBG.add("ai", { a:"codeblock", c:DBG.cut(code, 200) });
+        var k = 0, nxt = function(){
+          if(k >= L.length) return fin("Alle "+L.length+" Befehle ausgefuehrt, keine Fehler.");
+          var c = L[k++];
+          fhemPost(c, function(r){
+            r = r == null ? "FEHLER: keine Antwort von FHEM" : $.trim(r);
+            if(r === "") return nxt();
+            fin("Befehl "+k+" von "+L.length+" lieferte eine Ausgabe - danach abgebrochen.\nBefehl: "+c+"\nAusgabe:\n"+clip(r, 3000));
+          });
+        };
+        var fin = function(res){
+          bt.closest(".tl-aicodeb").html('<div class="tl-aicard-s '+(/^Alle/.test(res) ? "tl-ok" : "tl-no")+'">'+esc(res)+'</div>');
+          // Claude Bescheid geben und weitermachen lassen
+          st.msgs.push({ role:"user", content:"[Ich habe deinen Befehlsblock ausgefuehrt]\n"+code+"\n\nErgebnis: "+res });
+          keep(); step();
+        };
+        nxt();
+      });
+      st.ui.on("click", "[data-reload]", function(){ reloadFresh(); });
+      st.ui.on("click", "[data-retry]", function(){ if(!st.busy && !st.wait) { st.err = ""; step(); } });
+      st.ui.on("click", "[data-big]", function(){
+        var big = !st.ui.hasClass("tl-chatbig");
+        lss2("tl_ai_big", big ? "1" : null);
+        st.ui.toggleClass("tl-chatbig", big);
+        $(this).html(ic(big ? "m-min" : "m-max"));
+        var box = st.ui.find(".tl-ailog")[0]; box.scrollTop = box.scrollHeight;
+      });
+      st.ui.on("change", "[data-keep]", function(){ lss2("tl_ai_keep", this.checked ? "1" : "0"); keep(); });
+      render(); renderAtt();
+      if(!lsg2("tl_ai_key", "")) settings(true); else ta.trigger("focus");
+      return d;
+    };
+    // Werkzeugergebnisse nach dem Neuladen: offene Bestaetigungen gelten als abgebrochen (siehe send)
+    return { open:open, send:send, state:st, run:run, tools:TOOLS };
+  })();
+  function chatPanel() { return AI.open(); }
+
+  function aiButton() {
+    if(!lsb("tl_ai", false) || $("#tl-ai").length) return;   // standardmaessig aus, an in den Einstellungen
+    var b = $('<a id="tl-ai" href="#" role="button" title="Claude-Assistent" aria-label="Claude-Assistent">'+ic("m-chat")+'</a>')
+      .on("click", function(e){ e.preventDefault(); chatPanel(); });
+    var sc = $("#saveCheck");
+    if(sc.length) b.insertAfter(sc); else b.appendTo("#tl-actions");
+    b.toggleClass("tl-rec", DBG.on());
+  }
+
+  return { ver: "2026-12-20a", edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
+})(jQuery);
