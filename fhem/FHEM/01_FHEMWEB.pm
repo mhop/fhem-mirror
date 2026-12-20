@@ -2688,8 +2688,8 @@ FW_style($$)
       FW_pO "attribute, but read the documentation first for the side effects.";
       FW_pO "<br><br>";
     } else {
-      FW_pO FW_submit("save", "Save $fileName");
-      FW_pO "&nbsp;&nbsp;";
+      FW_pO FW_submit("update", "Update"); FW_pO "&nbsp;&nbsp;";
+      FW_pO FW_submit("save", "Save $fileName"); FW_pO "&nbsp;&nbsp;";
       FW_pO FW_submit("saveAs", "Save as");
       FW_pO FW_textfieldv("saveName", 30, "saveName", $fileName);
       FW_pO "<br><br>";
@@ -2736,6 +2736,8 @@ FW_style($$)
     $ret = FW_Set("","","rereadicons") if($isImg);
     DoTrigger("global", "FILEWRITE $filePath", 1) if(!$ret); # Forum #32592
     my $sfx = ($forceType eq "configDB" ? " to configDB" : "");
+    return FW_pO "<xhr>".($ret || "Saved $fileName$sfx")."</xhr>"
+                if($FW_webArgs{xhr});  # update
     $ret = ($ret ? "<h3>ERROR:</h3><b>$ret</b>" : "Saved $fileName$sfx");
     FW_style("style list", $ret);
     $ret = "";

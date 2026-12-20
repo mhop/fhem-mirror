@@ -101,6 +101,7 @@ FW_jqueryReadyFn()
   FW_csrfToken = $("body").attr('fwcsrf');
 
   $("a").each(function() { FW_replaceLink(this); })
+  $("#content>form>input[type=submit][name=update]").click(FW_updateFile);
   $("head script").each(function() {
     var sname = $(this).attr("src"),
         p = FW_scripts[sname];
@@ -860,6 +861,22 @@ FW_replaceLink(el)
     });
   });
   $(el).css("cursor", "pointer");
+}
+
+function
+FW_updateFile()
+{
+  var p = $(this).parent();
+  var fName = $(p).find("[name=saveName]").val();
+  var data = $(p).find("[name=data]").val();
+  FW_cmd(FW_root+"?cmd="+encodeURIComponent("style save "+fName)+
+                 "&data="+encodeURIComponent(data)+"&xhr=1",
+  function(resp){
+    var m = resp.match(/<xhr>(.*)<\/xhr>/);
+    if(m)
+      FW_errmsg(m[1], 5000);
+  });
+  return false;
 }
 
 function
