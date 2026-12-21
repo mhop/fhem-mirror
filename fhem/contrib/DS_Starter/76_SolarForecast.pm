@@ -72,7 +72,7 @@ use MIME::Base64;
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.15.2" => "20.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.15.3" => "21.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "0.1.0"  => "09.12.2020  initiale Version "
 );
 
@@ -17615,6 +17615,10 @@ sub _createSummaries {
   # --- Werte aus pvHistory
   ###########################
   my $dayslot = $data{$name}{pvhist}{$day} // {};
+  
+  my $conReExUp2Now = 0;
+  my @csmkeys       = keys %{$data{$name}{consumers} // {}};
+  my $exclact       = CurrentVal ($name, 'conFcExclActive', 0);
 
   for my $th (1..24) {
       $th       = sprintf "%02d", $th;
@@ -17629,6 +17633,17 @@ sub _createSummaries {
       $todaySumRe->{PV}          += $pvrl;
       $todaySumFc->{Consumption} += $confc;
       $todaySumRe->{Consumption} += $con;
+	 
+      my $conex = $con;
+	  
+      if ($exclact && !defined $slot->{conaifc}) {
+          for my $c (@csmkeys) {
+              next if(($slot->{'exconfc'.$c} // 0) != 1);
+              $conex -= $slot->{'csme'.$c} // 0;
+          }
+      }
+	  
+      $conReExUp2Now += max (0, $conex);
 
       if ($th <= $chour) {                                                                              # Werte bis 1 Stunde vor aktueller Stunde (pvHistory nutzt hod)
           if ($th <= $chour) {
@@ -17738,6 +17753,7 @@ sub _createSummaries {
   $data{$name}{current}{dayAfterTomorrowPVfc}  = $daftertomSum->{PV};
   $data{$name}{current}{tdPvFcUp2Now}          = round0 ($todayUp2NowPvFc);
   $data{$name}{current}{tdConFcUp2Now}         = round0 ($todayUp2NowConFc);
+  $data{$name}{current}{tdConReExUp2Now}       = round0 ($conReExUp2Now);
   $data{$name}{current}{dayAfterTomorrowConfc} = $daftertomSum->{Consumption};
   $data{$name}{current}{dayPlus3PVfc}          = $dayPlus3Sum->{PV};
   $data{$name}{current}{dayPlus3Confc}         = $dayPlus3Sum->{Consumption};
@@ -20429,6 +20445,8 @@ sub _calcConsForecast_legacy {
 
   ## Excludes / Includes vornehmen
   ##################################
+  $data{$name}{current}{conFcExclActive} = $ncds + 1 <= $nhist ? 1 : 0;
+  
   if ($ncds + 1 <= $nhist) {                                                                           # Anzahl hist. Tage + aktuellen Tag
       __exincl_from_pvHistory ( { name       => $name,
                                   day        => $day,
@@ -20664,7 +20682,16 @@ sub __exincl_from_pvHistory {
       my @days_after = sort { $a <=> $b } grep { $_ > $mday } keys %$ph;                                    # Tage sortieren (Vormonat + aktueller Monat) ohne aktuellen Tag
       my @days_upto  = sort { $a <=> $b } grep { $_ < $mday } keys %$ph;
       @days          = (@days_after, @days_upto);
-      @days          = @days[-$fcld .. -1];
+	  
+      if ($cofciwd) {                                                                                       # je Wochentag die letzten fcld Tage
+          my %seen;
+          @days = reverse grep { my $dn = HistoryVal ($name, $_, 99, 'dayname', '');
+                                 ($dn eq $todayname || $dn eq $tomdayname) && $seen{$dn}++ < $fcld
+                               } reverse @days;
+      }
+      else {
+          @days = @days[-$fcld .. -1];
+      }
   }
 
   my $lap = 1;                                                                                              # V2.5.1
@@ -21159,8 +21186,8 @@ sub _calcTodayDeviation {
   # Basis: typischer Haushalt ~3.000–5.000 kWh/Jahr → ~350–580 Wh/h
   # 50 Wh als konservativer floor, damit auch Niedrigverbraucher abgedeckt sind
   my $min_wh_con = 50;
-  my $confc      = CurrentVal  ($name, 'tdConFcUp2Now', 0);
-  my $conre      = ReadingsNum ($name, 'Today_CONreal', 0);
+  my $confc      = CurrentVal ($name, 'tdConFcUp2Now',   0);
+  my $conre      = CurrentVal ($name, 'tdConReExUp2Now', 0);
 
   # --- Tagesfortschritt Consumption: volle Gewichtung nach X Stunden ab Mitternacht
   my $midnight_ts  = timestringToTimestamp ($hash, $date.' 00:00:00');
