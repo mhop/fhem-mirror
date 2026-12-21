@@ -1,6 +1,6 @@
-﻿##########################################################################################################
-# $Id: 93_DbRep.pm 30153 2025-07-27 15:36:37Z DS_Starter $
-##########################################################################################################
+﻿##################################################################################################################
+# $Id: 93_DbRep.pm 31790 2026-10-15 18:59:58Z DS_Starter $
+##################################################################################################################
 #       93_DbRep.pm
 #
 #       (c) 2016-2026 by Heiko Maaz
@@ -30,11 +30,11 @@
 #  - function reduceLog created by Claudiu Schuster (rapster) was copied from DbLog (Version 3.12.3 08.10.2018)
 #    and changed to meet the requirements of DbRep
 #
-###########################################################################################################################
+##################################################################################################################
 #
 #  Leerzeichen entfernen: sed -i 's/[[:space:]]*$//' 93_DbRep.pm
 #
-###########################################################################################################################
+##################################################################################################################
 package main;
 
 use strict;
@@ -58,34 +58,8 @@ use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 
 # Version History intern
 my %DbRep_vNotesIntern = (
-  "8.54.20" => "25.03.2026  consider attr limit lines for output in all relevant *_Done Subs ",
-  "8.54.19" => "27.07.2025  DbReadingsVal: Code change Forum:https://forum.fhem.de/index.php?msg=1345204, remove obsolete att allowDeletion ".
-                            "new sub DbRep_convert2oneLine: attr device/reading can now be entered in multiple lines ",
-  "8.54.18" => "21.06.2025  DbRep_reduceLog: fix bug in INCLUDE Regex, forum:#141912.0 ",
-  "8.54.17" => "03.05.2025  DbRep_optimizeTables: fix resolution of symbolic links in Optimize Tables for SQLite ".
-                            "DbRep_sqlCmd / DbRep_sqlCmdBlocking: add commands analyze, check ",
-  "8.53.16" => "01.12.2024  fix check changeValue Forum: #139950.0, Role Agent can use executeBeforeProc, executeAfterProc ",
-  "8.53.15" => "18.08.2024  DbRep_diffvalDone: change loglevel to 2, Forum:#138986 ",
-  "8.53.14" => "29.05.2024  _DbRep_avgTimeWeightMean: accept if \$val1=0 (use looks_like_number) ",
-  "8.53.13" => "25.05.2024  replace Smartmatch Forum:#137776 ",
-  "8.53.12" => "09.05.2024  DbRep_dbConnect: change PRAGMA temp_store=MEMORY to FILE, Forum: https://forum.fhem.de/index.php?msg=1312722 ",
-  "8.53.11" => "08.05.2024  reduceLog: fix bug if EXCL/INCL-devices end with a digit ",  
-  "8.53.10" => "27.03.2024  multicmd: add attr seqDoubletsVariance ",            
-  "8.53.9"  => "18.03.2024  multicmd: add nextHop Keyword ",
-  "8.53.8"  => "17.03.2024  sqlCmdBlocking able to use sql Keywords (§timestamp_end§ etc.) ",
-  "8.53.7"  => "16.03.2024  prevent some attribute evaluation as long as init_done is not set ",
-  "8.53.6"  => "15.03.2024  change verbose level of DbRep_beforeproc, DbRep_afterproc to 3 ",
-  "8.53.5"  => "11.03.2024  some changes for MariaDB Perl driver usage, change DbRep_dbConnect".
-                            "support compression between client and server ",
-  "8.53.4"  => "09.03.2024  Ready for support of MariaDB Perl driver ",
-  "8.53.3"  => "06.03.2024  delete attribute allowDeletion, multiCmd: executeBeforeProc, executeAfterProc as attributes ".
-                            "Set: all commands are executable even if \$dbloghash->{HELPER}{REOPEN_RUNS_UNTIL}is set ".
-                            "prepare support of MariaDB ",
-  "8.53.2"  => "02.03.2024  delEntries, reduceLog: execute next DbRep_nextMultiCmd even if time check got failed ".
-                            "Forum:https://forum.fhem.de/index.php?msg=1305266 ",
-  "8.53.1"  => "16.02.2024  sqlCmd: executing ckey:latest possible ",
-  "8.53.0"  => "10.01.2024  new setter multiCmd, change DbRep_autoForward, fix reducelog problem Forum:#136581 ",
-  "1.0.0"   => "19.05.2016  Initial"
+  "8.54.24" => "21.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "1.0.0"   => "19.05.2016 Initial"
 );
 
 # Version History extern:
@@ -1248,7 +1222,6 @@ sub DbRep_Get {
   my $name        = $a[0];
   my $opt         = $a[1];
   my $prop        = $a[2];
-  my $dbh         = $hash->{DBH};
   my $dblogdevice = $hash->{HELPER}{DBLOGDEVICE};
   my $dbloghash   = $defs{$hash->{HELPER}{DBLOGDEVICE}};
   my $dbmodel     = $dbloghash->{MODEL};
@@ -1514,14 +1487,13 @@ sub DbRep_Attr {
           $do = ($aVal) ? 1 : 0;
       }
 
-      $do     = 0 if($cmd eq "del");
-      my $val = ($do == 1 ?  "disabled" : "initialized");
+      $do     = 0 if($cmd eq 'del');
+      my $val = ($do == 1 ?  'disabled' : 'initialized');
 
-      ReadingsSingleUpdateValue ($hash, "state", $val, 1);
+      ReadingsSingleUpdateValue ($hash, 'state', $val, 1);
 
       if ($do == 1) {
-          my $dbh = $hash->{DBH};
-          DbRep_clearConn ($dbh);
+
       }
   }
 
@@ -1913,15 +1885,30 @@ sub DbRep_Undef {
 
  RemoveInternalTimer($hash);
 
- my $dbh = $hash->{DBH};
- DbRep_clearConn ($dbh);
-
- BlockingKill($hash->{HELPER}{RUNNING_PID}) if (exists($hash->{HELPER}{RUNNING_PID}));
- BlockingKill($hash->{HELPER}{RUNNING_BACKUP_CLIENT}) if (exists($hash->{HELPER}{RUNNING_BACKUP_CLIENT}));
- BlockingKill($hash->{HELPER}{RUNNING_RESTORE}) if (exists($hash->{HELPER}{RUNNING_RESTORE}));
- BlockingKill($hash->{HELPER}{RUNNING_BCKPREST_SERVER}) if (exists($hash->{HELPER}{RUNNING_BCKPREST_SERVER}));
- BlockingKill($hash->{HELPER}{RUNNING_OPTIMIZE}) if (exists($hash->{HELPER}{RUNNING_OPTIMIZE}));
- BlockingKill($hash->{HELPER}{RUNNING_REPAIR}) if (exists($hash->{HELPER}{RUNNING_REPAIR}));
+ if (exists($hash->{HELPER}{RUNNING_PID})) {
+     BlockingKill($hash->{HELPER}{RUNNING_PID});
+     delete $hash->{HELPER}{RUNNING_PID};
+ }
+ if (exists($hash->{HELPER}{RUNNING_BACKUP_CLIENT})) {
+     BlockingKill($hash->{HELPER}{RUNNING_BACKUP_CLIENT});
+     delete $hash->{HELPER}{RUNNING_BACKUP_CLIENT};
+ }
+ if (exists($hash->{HELPER}{RUNNING_RESTORE})) {
+     BlockingKill($hash->{HELPER}{RUNNING_RESTORE});
+     delete $hash->{HELPER}{RUNNING_RESTORE};
+ }
+ if (exists($hash->{HELPER}{RUNNING_BCKPREST_SERVER})) {
+     BlockingKill($hash->{HELPER}{RUNNING_BCKPREST_SERVER});
+     delete $hash->{HELPER}{RUNNING_BCKPREST_SERVER};
+ }
+ if (exists($hash->{HELPER}{RUNNING_OPTIMIZE})) {
+     BlockingKill($hash->{HELPER}{RUNNING_OPTIMIZE});
+     delete $hash->{HELPER}{RUNNING_OPTIMIZE};
+ }
+ if (exists($hash->{HELPER}{RUNNING_REPAIR})) {
+     BlockingKill($hash->{HELPER}{RUNNING_REPAIR});
+     delete $hash->{HELPER}{RUNNING_REPAIR};
+ }
 
  DbRep_delread($hash,1);
 
@@ -1959,9 +1946,6 @@ return;
 ###################################################################################
 sub DbRep_Shutdown {
   my $hash = shift;
-
-  my $dbh = $hash->{DBH};
-  DbRep_clearConn ($dbh);
 
   DbRep_delread          ($hash,1);
   RemoveInternalTimer    ($hash);
@@ -5942,7 +5926,9 @@ sub DbRep_fetchrows {
   else {
       $rowlist = join('|', @row_array);
   }
-
+  
+  undef @row_array;
+  
   Log3 ($name, 5, "DbRep $name -> row result list:\n$rowlist");
 
   my $rt = tv_interval($st);                                                            # SQL-Laufzeit ermitteln
@@ -7221,10 +7207,12 @@ sub DbRep_sqlCmdBlocking {
   my $nrows = 0;
   if ($sql =~ m/^\s*(call|explain|select|pragma|show|describe|analyze|check)/is) {
       while (my @line = $sth->fetchrow_array()) {
-          Log3 ($name, 4, "DbRep $name - SQL result: @line");
-          $ret .= "\n" if($nrows);                                              # Forum: #103295
-          $ret .= join "$srs", @line;
-          $nrows++;                                                             # Anzahl der Datensätze
+		  my $has_value = grep { defined $_ } @line;
+		  @line         = map { defined $_ ? $_ : q{} } @line;                	# SQL NULL als leeres Feld behandeln          
+		  $ret         .= "\n" if($nrows);                                      # Forum: #103295
+		  $ret         .= join "$srs", @line;            	          
+		  $nrows++ if($has_value);                                             	# NULL-Aggregatzeile nicht als Eintrag zählen 
+		  Log3 ($name, 4, "DbRep $name - SQL result: @line");
       }
   }
   else {
@@ -7864,29 +7852,29 @@ sub DbRep_Index {
   my $database   = $hash->{DATABASE};
   my $dbuser     = $dbloghash->{dbuser};
 
-  my ($sqldel,$sqlcre,$sqlava,$sqlallidx,$ret) = ("","","","","");
+  my ($sqldel,$sqlcre,$sqlava,$sqlallidx,$sqlanlz,$ret) = ("","","","","","");
   my $p = 0;
 
   my ($sth,$rows,@six);
 
-  my $bst = [gettimeofday];                                         # Background-Startzeit
+  my $bst = [gettimeofday];                                                 # Background-Startzeit
 
   my ($err,$dbh,$dbmodel) = DbRep_dbConnect($name, $p);
   return "$name|$err" if ($err);
 
   # Userrechte ermitteln
-  #######################
+  # ----------------------
   $paref->{dbmodel}  = $dbmodel;
   $paref->{dbh}      = $dbh;
   $paref->{database} = $database;
   my $grants         = _DbRep_getInitData_grants ($paref);
 
-  if($cmdidx ne "list_all" && $dbmodel =~ /MYSQL|MARIADB/xs) {      # Rechte Check MYSQL
-      if($grants && $grants ne "ALL PRIVILEGES") {                  # Rechte INDEX und ALTER benötigt
-          my $i = index($grants, "INDEX");
-          my $a = index($grants, "ALTER");
+  if ($cmdidx ne "list_all" && $dbmodel =~ /MYSQL|MARIADB/xs) {             # Rechte Check MYSQL
+      if ($grants && $grants ne "ALL PRIVILEGES") {                         # Rechte INDEX und ALTER benötigt
+          my $i = ($grants =~ /\bINDEX\b/) ? 1 : 0;
+          my $a = ($grants =~ /\bALTER\b/) ? 1 : 0;
 
-          if($i == -1 || $a == -1) {
+          if (!$i || !$a) {
               $p = 1;
           }
       }
@@ -7904,53 +7892,36 @@ sub DbRep_Index {
       return "$name|$err" if ($err);
   }
 
-  my ($cmd,$idx) = split "_", $cmdidx, 2;
+  my ($cmd,$idx) = split '_', $cmdidx, 2;
+  $idx //= '';                                                              # undef vermeiden
 
-  my $st = [gettimeofday];                                             # SQL-Startzeit
+  # ------------------------------------------------------------------------------------------------
+  # Zentrale Index-Definitionen
+  #   - Search_Idx : DEVICE + READING, sortiert nach TIMESTAMP
+  #   - Report_Idx : READING + TIMESTAMP (alle Devices)
+  #
+  #   MySQL/MariaDB  : online DDL via ALGORITHM=INPLACE, LOCK=NONE
+  #   SQLite         : kein Online-DDL, aber unkritisch bei kleinen DBs
+  #   PostgreSQL     : KEIN CONCURRENTLY, da DbRep in Transaktionen arbeitet
+  # ------------------------------------------------------------------------------------------------
+  my %index_def = (
+      Search_Idx => {
+          mysql   => "ADD INDEX `Search_Idx` (DEVICE, READING, TIMESTAMP) USING BTREE, ALGORITHM=INPLACE, LOCK=NONE",
+          sqlite  => "CREATE INDEX IF NOT EXISTS \"Search_Idx\" ON \"history\" (DEVICE, READING, TIMESTAMP)",
+          pg      => "CREATE INDEX IF NOT EXISTS \"Search_Idx\" ON history USING btree (device, reading, \"timestamp\")",
+      },
+      Report_Idx => {
+          mysql   => "ADD INDEX `Report_Idx` (READING, TIMESTAMP) USING BTREE, ALGORITHM=INPLACE, LOCK=NONE",
+          sqlite  => "CREATE INDEX IF NOT EXISTS \"Report_Idx\" ON \"history\" (READING, TIMESTAMP)",
+          pg      => "CREATE INDEX IF NOT EXISTS \"Report_Idx\" ON history USING btree (reading, \"timestamp\")",
+      },
+  );
 
-  if($dbmodel =~ /MYSQL|MARIADB/xs) {
-      $sqlallidx = "SELECT TABLE_NAME,INDEX_NAME,COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = '$database';";
-      $sqlava    = "SHOW INDEX FROM history where Key_name='$idx';";
-
-      if($cmd =~ /recreate/) {
-          $sqldel = "ALTER TABLE `history` DROP INDEX `$idx`;";
-          $sqlcre = "ALTER TABLE `history` ADD INDEX `Search_Idx` (DEVICE, READING, TIMESTAMP) USING BTREE;" if($idx eq "Search_Idx");
-          $sqlcre = "ALTER TABLE `history` ADD INDEX `Report_Idx` (TIMESTAMP, READING) USING BTREE;"         if($idx eq "Report_Idx");
-      }
-
-      if($cmd =~ /drop/) {
-          $sqldel = "ALTER TABLE `history` DROP INDEX `$idx`;";
-      }
-  }
-  elsif($dbmodel =~ /SQLITE/) {
-      $sqlallidx = "SELECT tbl_name,name,sql FROM sqlite_master WHERE type='index' ORDER BY tbl_name,name DESC;";
-      $sqlava    = "SELECT tbl_name,name FROM sqlite_master WHERE type='index' AND name='$idx';";
-
-      if($cmd =~ /recreate/) {
-          $sqldel = "DROP INDEX '$idx';";
-          $sqlcre = "CREATE INDEX Search_Idx ON `history` (DEVICE, READING, TIMESTAMP);" if($idx eq "Search_Idx");
-          $sqlcre = "CREATE INDEX Report_Idx ON `history` (TIMESTAMP,READING);"          if($idx eq "Report_Idx");
-      }
-
-      if($cmd =~ /drop/) {
-          $sqldel = "DROP INDEX '$idx';";
-      }
-  }
-  elsif($dbmodel =~ /POSTGRESQL/) {
-      $sqlallidx = "SELECT tablename,indexname,indexdef FROM pg_indexes WHERE tablename NOT LIKE 'pg%' ORDER BY tablename,indexname DESC;";
-      $sqlava    = "SELECT * FROM pg_indexes WHERE tablename='history' and indexname ='$idx';";
-
-      if($cmd =~ /recreate/) {
-          $sqldel = "DROP INDEX \"$idx\";";
-          $sqlcre = "CREATE INDEX \"Search_Idx\" ON history USING btree (device, reading, \"timestamp\");" if($idx eq "Search_Idx");
-          $sqlcre = "CREATE INDEX \"Report_Idx\" ON history USING btree (\"timestamp\", reading);" if($idx eq "Report_Idx");
-      }
-
-      if($cmd =~ /drop/) {
-          $sqldel = "DROP INDEX \"$idx\";";
-      }
-  }
-  else {
+  my $dbm_key;
+  if    ($dbmodel =~ /MYSQL|MARIADB/xs) { $dbm_key = "mysql";  }
+  elsif ($dbmodel =~ /SQLITE/xs)        { $dbm_key = "sqlite"; }
+  elsif ($dbmodel =~ /POSTGRESQL/xs)    { $dbm_key = "pg";     }
+  else  {
       $err = "database model unknown";
       Log3 ($name, 2, "DbRep $name - DbRep_Index - $err");
       $err = encode_base64($err,"");
@@ -7958,26 +7929,84 @@ sub DbRep_Index {
       return "$name|$err";
   }
 
+  # ------------------------------------------------------------------------------------------------
+  # DBM-spezifische Statements vorbereiten
+  # ------------------------------------------------------------------------------------------------
+  my $st = [gettimeofday];                                          # SQL-Startzeit
+
+  if ($dbm_key eq "mysql") {
+      $sqlallidx = "SELECT TABLE_NAME,INDEX_NAME,COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = '$database';";
+      $sqlava    = "SHOW INDEX FROM history WHERE Key_name='$idx';";
+      $sqlanlz   = "ANALYZE TABLE `history`;";
+
+      if ($cmd =~ /recreate|drop/) {
+          $sqldel = "ALTER TABLE `history` DROP INDEX `$idx`;";
+      }
+      
+      if ($cmd =~ /recreate/ && $index_def{$idx}{$dbm_key}) {
+          $sqlcre = "ALTER TABLE `history` " . $index_def{$idx}{$dbm_key} . ";";
+      }
+  }
+  elsif ($dbm_key eq "sqlite") {
+      $sqlallidx = "SELECT tbl_name,name,sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY tbl_name,name DESC;";
+      $sqlava    = "SELECT tbl_name,name FROM sqlite_master WHERE type='index' AND name='$idx';";
+      $sqlanlz   = "ANALYZE;";
+
+      if ($cmd =~ /recreate|drop/) {
+          $sqldel = "DROP INDEX IF EXISTS \"$idx\";";
+      }
+      
+      if ($cmd =~ /recreate/ && $index_def{$idx}{$dbm_key}) {
+          $sqlcre = $index_def{$idx}{$dbm_key} . ";";
+      }
+  }
+  elsif ($dbm_key eq "pg") {
+      $sqlallidx = "SELECT tablename,indexname,indexdef FROM pg_indexes WHERE tablename NOT LIKE 'pg%' ORDER BY tablename,indexname DESC;";
+      $sqlava    = "SELECT * FROM pg_indexes WHERE tablename='history' AND indexname='$idx';";
+      $sqlanlz   = "ANALYZE history;";
+
+      if ($cmd =~ /recreate|drop/) {
+          $sqldel = "DROP INDEX IF EXISTS \"$idx\";";
+      }
+      
+      if ($cmd =~ /recreate/ && $index_def{$idx}{$dbm_key}) {
+          $sqlcre = $index_def{$idx}{$dbm_key} . ";";
+      }
+  }
+
+  # ------------------------------------------------------------------------------------------------
   # alle Indizes auflisten
-  Log3($name, 4, "DbRep $name - List all indexes: $sqlallidx");
+  # ------------------------------------------------------------------------------------------------
+  Log3 ($name, 4, "DbRep $name - List all indexes: $sqlallidx");
 
   my ($sql_table,$sql_idx,$sql_column);
+  
   eval {$sth = $dbh->prepare($sqlallidx);
         $sth->execute();
         $sth->bind_columns(\$sql_table, \$sql_idx, \$sql_column);
        };
+       
+  if ($@) {
+      my $emsg = encode_base64($@,"");
+      Log3 ($name, 2, "DbRep $name - DbRep_Index list - $@");
+      DbRep_clearConn ($dbh, $sth);
+      return "$name|$emsg";
+  }
 
   $ret = "";
 
   my ($lt,$li) = ("",""); my $i = 0;
+  
   while ($sth->fetch()) {
-      if($lt ne $sql_table || $li ne $sql_idx) {
+      if ($lt ne $sql_table || $li ne $sql_idx) {
           $ret .= "\n" if($i>0);
-          if($dbmodel =~ /SQLITE/ or $dbmodel =~ /POSTGRESQL/) {
+          
+          if ($dbm_key eq "sqlite" or $dbm_key eq "pg") {
               $sql_column =~ /.*\((.*)\).*/;
               $sql_column = uc($1);
               $sql_column =~ s/"//g;
           }
+          
           $ret .= "Table: $sql_table, Idx: $sql_idx, Col: $sql_column";
       }
       else {
@@ -7988,26 +8017,51 @@ sub DbRep_Index {
       $li = $sql_idx;
       $i++;
   }
+  
+  $sth->finish() if($sth);
 
-  Log3($name, 3, "DbRep $name - Index found in database:\n$ret");
+  Log3 ($name, 3, "DbRep $name - Index found in database:\n$ret");
 
   $ret = "Index found in database:\n========================\n".$ret;
 
-  if($cmd !~ /list/) {
-      Log3($name, 4, "DbRep $name - SQL execute: $sqlava $sqldel $sqlcre");
+  # ------------------------------------------------------------------------------------------------
+  # Index-Operationen ausführen
+  # ------------------------------------------------------------------------------------------------
+  if ($cmd !~ /list/) {                                                                         # Hinweis: unbekannter Indexname
+      if ($cmd =~ /recreate/ && !$index_def{$idx}) {
+          my $emsg = "Index '$idx' unknown - allowed: " . join(", ", sort keys %index_def);
+          Log3 ($name, 2, "DbRep $name - DbRep_Index - $emsg");
+          DbRep_clearConn ($dbh);
+          $emsg = encode_base64($emsg,"");
+          return "$name|$emsg";
+      }
 
-      if($sqldel) {
+      Log3 ($name, 4, "DbRep $name - SQL execute: $sqlava | $sqldel | $sqlcre | $sqlanlz");
+
+      # --- DROP ---
+      if ($sqldel) {
           eval {@six = $dbh->selectrow_array($sqlava);};
-          if (@six) {
+          
+          if ($@) {
+              Log3 ($name, 2, "DbRep $name - DbRep_Index check index existence - $@");
+          }
+          
+          my $exists = (@six) ? 1 : 0;
+
+          if ($exists) {
               Log3 ($name, 3, "DbRep $name - dropping index $idx ... ");
 
               eval {$rows = $dbh->do($sqldel);};
-              if ($@) {
-                  if($cmd !~ /recreate/) {
-                      $err = encode_base64($@,"");
+              
+              if ($@) {                                                                         # Bei recreate: Fehler tolerieren (Index sollte danach weg sein)
+                  if ($cmd !~ /recreate/) {
+                      my $emsg = encode_base64($@,"");
                       Log3 ($name, 2, "DbRep $name - DbRep_Index - $@");
                       DbRep_clearConn ($dbh);
-                      return "$name|$err";
+                      return "$name|$emsg";
+                  }
+                  else {
+                      Log3 ($name, 3, "DbRep $name - drop index returned: $@ (ignored for recreate)");
                   }
               }
               else {
@@ -8021,31 +8075,47 @@ sub DbRep_Index {
           }
       }
 
-      if($sqlcre) {
+      # --- CREATE ---
+      if ($sqlcre) {
           Log3 ($name, 3, "DbRep $name - creating index $idx ... ");
 
           eval {$rows = $dbh->do($sqlcre);};
+          
           if ($@) {
-              $err = encode_base64($@,"");
+              my $emsg = encode_base64($@,"");
               Log3 ($name, 2, "DbRep $name - DbRep_Index - $@");
               DbRep_clearConn ($dbh);
-              return "$name|$err";
+              return "$name|$emsg";
           }
           else {
               $ret = "Index $idx created";
               Log3 ($name, 3, "DbRep $name - $ret");
+
+              # --- ANALYZE nach erfolgreichem CREATE ---
+              if ($sqlanlz) {
+                  Log3 ($name, 3, "DbRep $name - analyzing table history ... ");
+                  
+                  eval {$dbh->do($sqlanlz);};
+                  
+                  if ($@) {
+                      Log3 ($name, 2, "DbRep $name - ANALYZE failed (ignored): $@");
+                  }
+                  else {
+                      Log3 ($name, 3, "DbRep $name - table history analyzed");
+                  }
+              }
           }
       }
 
-      $rows = $rows eq "0E0" ? 0 : $rows if(defined $rows);                        # always return true if no error
+      $rows = $rows eq "0E0" ? 0 : $rows if(defined $rows);         # always return true if no error
   }
 
-  my $rt = tv_interval($st);                                                       # SQL-Laufzeit ermitteln
+  my $rt = tv_interval($st);                                        # SQL-Laufzeit ermitteln
 
   DbRep_clearConn ($dbh, $sth);
 
   $ret    = encode_base64($ret,"");
-  my $brt = tv_interval($bst);                                                     # Background-Laufzeit ermitteln
+  my $brt = tv_interval($bst);                                      # Background-Laufzeit ermitteln
   $rt     = $rt.",".$brt;
   $err    = q{};
 
@@ -8100,7 +8170,6 @@ sub DbRep_IndexAborted {
   my $cause  = shift // "Timeout: process terminated";
 
   my $name   = $hash->{NAME};
-  my $dbh    = $hash->{DBH};
 
   Log3 ($name, 1, "DbRep $name -> BlockingCall $hash->{HELPER}{RUNNING_INDEX}{fn} pid:$hash->{HELPER}{RUNNING_INDEX}{pid} $cause");
 
@@ -8109,8 +8178,6 @@ sub DbRep_IndexAborted {
   my $erread = DbRep_afterproc ($hash, "index");                                # Befehl nach Procedure ausführen
   $erread    = ", ".(split("but", $erread))[1] if($erread);
   my $state  = $cause.$erread;
-
-  DbRep_clearConn ($dbh);
 
   ReadingsSingleUpdateValue ($hash, "state", $state, 1);
 
@@ -10930,7 +10997,6 @@ sub DbRep_ParseAborted {
   my $cause  = shift // "Timeout: process terminated";
 
   my $name   = $hash->{NAME};
-  my $dbh    = $hash->{DBH};
 
   Log3 ($name, 5, qq{DbRep $name - BlockingCall PID "$hash->{HELPER}{RUNNING_PID}{pid}" finished});
   Log3 ($name, 1, "DbRep $name -> BlockingCall $hash->{HELPER}{RUNNING_PID}{fn} pid:$hash->{HELPER}{RUNNING_PID}{pid} $cause");
@@ -10944,7 +11010,6 @@ sub DbRep_ParseAborted {
 
   my $state  = $cause.$erread;
 
-  DbRep_clearConn ($dbh);
   ReadingsSingleUpdateValue ($hash, "state", $state, 1);
 
   Log3 ($name, 2, "DbRep $name - Database command aborted: \"$cause\" ");
@@ -10962,7 +11027,6 @@ sub DbRep_reduceLogAborted {
   my $cause = shift // "Timeout: process terminated";
 
   my $name  = $hash->{NAME};
-  my $dbh   = $hash->{DBH};
 
   Log3 ($name, 1, "DbRep $name - BlockingCall $hash->{HELPER}{RUNNING_REDUCELOG}{fn} pid:$hash->{HELPER}{RUNNING_REDUCELOG}{pid} $cause") if($hash->{HELPER}{RUNNING_REDUCELOG});
 
@@ -10972,7 +11036,6 @@ sub DbRep_reduceLogAborted {
   $erread    = ", ".(split("but", $erread))[1] if($erread);
 
   my $state = $cause.$erread;
-  DbRep_clearConn ($dbh);
 
   ReadingsSingleUpdateValue ($hash, "state", $state, 1);
 
@@ -10993,7 +11056,6 @@ sub DbRep_restoreAborted {
   my $cause = shift // "Timeout: process terminated";
 
   my $name  = $hash->{NAME};
-  my $dbh   = $hash->{DBH};
 
   Log3 ($name, 1, "DbRep $name - BlockingCall $hash->{HELPER}{RUNNING_RESTORE}{fn} pid:$hash->{HELPER}{RUNNING_RESTORE}{pid} $cause") if($hash->{HELPER}{RUNNING_RESTORE});
 
@@ -11004,7 +11066,6 @@ sub DbRep_restoreAborted {
 
   my $state = $cause.$erread;
 
-  DbRep_clearConn ($dbh);
   ReadingsSingleUpdateValue ($hash, "state", $state, 1);
 
   Log3 ($name, 2, "DbRep $name - Database restore aborted: \"$cause\" ");
@@ -11024,7 +11085,6 @@ sub DbRep_DumpAborted {
   my $cause = shift // "Timeout: process terminated";
 
   my $name  = $hash->{NAME};
-  my $dbh   = $hash->{DBH};
 
   Log3 ($name, 1, "DbRep $name - BlockingCall $hash->{HELPER}{RUNNING_BACKUP_CLIENT}{fn} pid:$hash->{HELPER}{RUNNING_BACKUP_CLIENT}{pid} $cause") if($hash->{HELPER}{RUNNING_BACKUP_CLIENT});
   Log3 ($name, 1, "DbRep $name - BlockingCall $hash->{HELPER}{RUNNING_BCKPREST_SERVER}{fn} pid:$hash->{HELPER}{RUNNING_BCKPREST_SERVER}{pid} $cause") if($hash->{HELPER}{RUNNING_BCKPREST_SERVER});
@@ -11036,7 +11096,6 @@ sub DbRep_DumpAborted {
 
   my $state = $cause.$erread;
 
-  DbRep_clearConn ($dbh);
   ReadingsSingleUpdateValue ($hash, "state", $state, 1);
 
   Log3 ($name, 2, "DbRep $name - Database dump aborted: \"$cause\" ");
@@ -11057,7 +11116,6 @@ sub DbRep_OptimizeAborted {
   my $cause = shift // "Timeout: process terminated";
 
   my $name  = $hash->{NAME};
-  my $dbh   = $hash->{DBH};
 
   Log3 ($name, 1, "DbRep $name -> BlockingCall $hash->{HELPER}{RUNNING_OPTIMIZE}}{fn} pid:$hash->{HELPER}{RUNNING_OPTIMIZE}{pid} $cause");
 
@@ -11068,7 +11126,6 @@ sub DbRep_OptimizeAborted {
 
   my $state = $cause.$erread;
 
-  DbRep_clearConn ($dbh);
   ReadingsSingleUpdateValue ($hash, "state", $state, 1);
 
   Log3 ($name, 2, "DbRep $name - Database optimize aborted: \"$cause\" ");
@@ -11088,7 +11145,6 @@ sub DbRep_RepairAborted {
   my $cause     = shift // "Timeout: process terminated";
 
   my $name      = $hash->{NAME};
-  my $dbh       = $hash->{DBH};
   my $dbloghash = $defs{$hash->{HELPER}{DBLOGDEVICE}};
 
   Log3 ($name, 1, "DbRep $name -> BlockingCall $hash->{HELPER}{RUNNING_REPAIR}{fn} pid:$hash->{HELPER}{RUNNING_REPAIR}{pid} $cause");
@@ -11104,7 +11160,6 @@ sub DbRep_RepairAborted {
 
   my $state = $cause.$erread;
 
-  DbRep_clearConn ($dbh);
   ReadingsSingleUpdateValue ($hash,"state",$state, 1);
 
   Log3 ($name, 2, "DbRep $name - Database repair aborted: \"$cause\" ");
@@ -13206,6 +13261,9 @@ sub DbRep_nextMultiCmd {
 
       last;                                                             # immer nur den ersten verbliebenen Eintrag abarbeiten
   }
+  
+  delete $data{DbRep}{$name}{multicmd} unless (defined $data{DbRep}{$name}{multicmd}{cmdhash} 
+                                               && scalar keys %{$data{DbRep}{$name}{multicmd}{cmdhash}});
 
   if ($ok) {
       CommandSet (undef, "$name $cmd");
@@ -14669,12 +14727,12 @@ sub DbRep_setVersionInfo {
   if($modules{$type}{META}{x_prereqs_src} && !$hash->{HELPER}{MODMETAABSENT}) {
       # META-Daten sind vorhanden
       $modules{$type}{META}{version} = "v".$v;              # Version aus META.json überschreiben, Anzeige mit {Dumper $modules{SMAPortal}{META}}
-      if($modules{$type}{META}{x_version}) {                                                                             # {x_version} ( nur gesetzt wenn $Id: 93_DbRep.pm 30153 2025-07-27 15:36:37Z DS_Starter $ im Kopf komplett! vorhanden )
+      if($modules{$type}{META}{x_version}) {                                                                             # {x_version} ( nur gesetzt wenn $Id: 93_DbRep.pm 31790 2026-10-15 18:59:58Z DS_Starter $ im Kopf komplett! vorhanden )
           $modules{$type}{META}{x_version} =~ s/1.1.1/$v/g;
       } else {
           $modules{$type}{META}{x_version} = $v;
       }
-      return $@ unless (FHEM::Meta::SetInternals($hash));                                                                # FVERSION wird gesetzt ( nur gesetzt wenn $Id: 93_DbRep.pm 30153 2025-07-27 15:36:37Z DS_Starter $ im Kopf komplett! vorhanden )
+      return $@ unless (FHEM::Meta::SetInternals($hash));                                                                # FVERSION wird gesetzt ( nur gesetzt wenn $Id: 93_DbRep.pm 31790 2026-10-15 18:59:58Z DS_Starter $ im Kopf komplett! vorhanden )
       if(__PACKAGE__ eq "FHEM::$type" || __PACKAGE__ eq $type) {
           # es wird mit Packages gearbeitet -> Perl übliche Modulversion setzen
           # mit {<Modul>->VERSION()} im FHEMWEB kann Modulversion abgefragt werden
@@ -17786,8 +17844,11 @@ sub bdump {
                                 </li>
 
   <a id="DbRep-attr-timeout"></a>
-  <li><b>timeout </b>         - set the timeout-value for Blocking-Call Routines in background in seconds (default 86400)  </li> <br>
-
+  <li><b>timeout </b>         - This attribute sets the timeout value for database operations in seconds. <br>
+                                For non-blocking routines, the default is 86400. <br>
+								For blocking routines (DbReadingsVal, sqlCmdBlocking), the default is 10.
+                                </li> <br>
+                                
   <a id="DbRep-attr-useAdminCredentials"></a>
   <li><b>useAdminCredentials </b>
                                 - If set, a before with "set &lt;aame&gt; adminCredentials" saved privileged user is used
@@ -20951,8 +21012,10 @@ sub bdump {
                                 </li>
 
   <a id="DbRep-attr-timeout"></a>
-  <li><b>timeout </b>         - das Attribut setzt den Timeout-Wert für die Blocking-Call Routinen in Sekunden
-                                (Default: 86400) </li> <br>
+  <li><b>timeout </b>         - Dieses Attribut legt den Timeout-Wert für Datenbankoperationen in Sekunden fest. <br>
+                                Bei nicht blockierenden Routinen beträgt der Standardwert 86400. <br>
+                                Für blockierende Routinen (DbReadingsVal, sqlCmdBlocking) beträgt der Standardwert 10.
+                                </li> <br>
 
   <a id="DbRep-attr-useAdminCredentials"></a>
   <li><b>useAdminCredentials </b>

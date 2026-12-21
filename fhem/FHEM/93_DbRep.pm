@@ -1,6 +1,6 @@
-﻿##########################################################################################################
+﻿##################################################################################################################
 # $Id$
-##########################################################################################################
+##################################################################################################################
 #       93_DbRep.pm
 #
 #       (c) 2016-2026 by Heiko Maaz
@@ -30,11 +30,11 @@
 #  - function reduceLog created by Claudiu Schuster (rapster) was copied from DbLog (Version 3.12.3 08.10.2018)
 #    and changed to meet the requirements of DbRep
 #
-###########################################################################################################################
+##################################################################################################################
 #
 #  Leerzeichen entfernen: sed -i 's/[[:space:]]*$//' 93_DbRep.pm
 #
-###########################################################################################################################
+##################################################################################################################
 package main;
 
 use strict;
@@ -58,7 +58,7 @@ use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 
 # Version History intern
 my %DbRep_vNotesIntern = (
-  "8.54.23" => "15.10.2026 Attribut timeout: Online-Hilfe um die unterschiedlichen Defaults bei blockierenden und nicht-blockierenden Routinen ergänzt ",
+  "8.54.24" => "21.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "1.0.0"   => "19.05.2016 Initial"
 );
 
@@ -7207,10 +7207,12 @@ sub DbRep_sqlCmdBlocking {
   my $nrows = 0;
   if ($sql =~ m/^\s*(call|explain|select|pragma|show|describe|analyze|check)/is) {
       while (my @line = $sth->fetchrow_array()) {
-          Log3 ($name, 4, "DbRep $name - SQL result: @line");
-          $ret .= "\n" if($nrows);                                              # Forum: #103295
-          $ret .= join "$srs", @line;
-          $nrows++;                                                             # Anzahl der Datensätze
+		  my $has_value = grep { defined $_ } @line;
+		  @line         = map { defined $_ ? $_ : q{} } @line;                	# SQL NULL als leeres Feld behandeln          
+		  $ret         .= "\n" if($nrows);                                      # Forum: #103295
+		  $ret         .= join "$srs", @line;            	          
+		  $nrows++ if($has_value);                                             	# NULL-Aggregatzeile nicht als Eintrag zählen 
+		  Log3 ($name, 4, "DbRep $name - SQL result: @line");
       }
   }
   else {
