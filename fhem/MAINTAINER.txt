@@ -538,7 +538,7 @@ FHEM/98_GOOGLECAST.pm        rudolfkoenig/orphan  Multimedia
 FHEM/98_help.pm              betateilchen         Sonstiges
 FHEM/98_HMinfo.pm            martinp876           HomeMatic
 FHEM/98_HMtemplate.pm        martinp876           HomeMatic
-FHEM/98_HourCounter.pm       rudolfkoenig/orphan  MAX
+FHEM/98_HourCounter.pm       rudolfkoenig/orphan  Sonstiges
 FHEM/98_HTTPMOD.pm           StefanStrobel        Sonstiges
 FHEM/98_Hyperion.pm          DeeSPe               Beleuchtung
 FHEM/98_IF.pm                damian-s             Automatisierung
