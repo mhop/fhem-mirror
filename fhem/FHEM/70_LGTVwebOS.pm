@@ -60,7 +60,7 @@ BEGIN {
 
 sub main::LGTVwebOS_Initialize { goto &LGTVwebOS_Initialize_Modul }
 # end handle package
-our $ModulVersion = "26.12.19";
+our $ModulVersion = "26.12.21";
 
 ###############################################################################
 # perl includes
@@ -112,8 +112,8 @@ sub LGTVwebOS_Define_Modul($$) {
       return "Attention - Cannot start Modul because Perl modul's ( $missingModul ) missing on this system.";
     }
 
-    $hash->{helper}{APP_MAP}    = {}; # Interner Speicher: Schöne_Name -> App_ID
-    $hash->{helper}{INPUTS}     = {}; # Interner Speicher: Schöne_Name -> App_ID
+    $hash->{helper}{APP_MAP}    = {};
+    $hash->{helper}{INPUTS}     = {};
     $hash->{helper}{BUFFER}     = "";
     $hash->{helper}{PrgEndTime} = 0;
 
@@ -272,7 +272,6 @@ sub LGTVwebOS_Connect($) {
     return if (main::ReadingsVal($name, "state", "") eq "connected" || main::ReadingsVal($name, "state", "") eq "connecting");
 
     main::Log3 $name, 4, "LGTVwebOS ($name): Starte ausfallsicheren Krypto-Handshake zu $hash->{IP}:$hash->{PORT}...";
-    $hash->{helper}{BUFFER} = "";
 
     my $socket = IO::Socket::SSL->new(
         PeerHost        => $hash->{IP},
@@ -347,9 +346,11 @@ sub LGTVwebOS_Disconnect($) {
     delete $hash->{helper}{PING_SENT};
 
     # Nur einmalig bei Statuswechsel auf disconnected mit Level 3 loggen!
-    if (main::ReadingsVal($name, "state", "") ne "disconnected") {
+    my $status = main::ReadingsVal($name, "state", "disconnected");
+
+    if ($status ne "disconnected") {
         main::readingsSingleUpdate($hash, "state", "disconnected", 1);
-        main::Log3 $name, 3, "LGTVwebOS ($name) - Verbindung zum Fernseher verloren.";
+        main::Log3 $name, 3, "LGTVwebOS ($name) - Verbindung zum Fernseher verloren: $status" if($status ne "connecting");
     }
 
     # Backoff-Intervall schrittweise bis max. 60 Sekunden erhöhen, wenn TV aus bleibt
@@ -391,9 +392,13 @@ sub LGTVwebOS_Write($$) {
     my $length = length($payload); 
     my $frame = pack('C', 0x81); 
     
-    if ($length <= 125) { $frame .= pack('C', $length | 0x80); } 
-    elsif ($length <= 65535) { $frame .= pack('C', 126 | 0x80) . pack('n', $length); } 
-    else { $frame .= pack('C', 127 | 0x80) . pack('Q>', $length); }
+    if ($length <= 125) {
+      $frame .= pack('C', $length | 0x80);
+    } elsif ($length <= 65535) {
+      $frame .= pack('C', 126 | 0x80) . pack('n', $length);
+    } else {
+      $frame .= pack('C', 127 | 0x80) . pack('Q>', $length);
+    }
     
     my @mask = (int(rand(256)), int(rand(256)), int(rand(256)), int(rand(256)));
     $frame .= pack('C4', @mask);
@@ -434,8 +439,9 @@ sub LGTVwebOS_Set_Modul($@) {
             my $magic_pkt = pack('C*', 0xff, 0xff, 0xff, 0xff, 0xff, 0xff) . ($raw_mac x 16);
             my $sock = IO::Socket::INET->new(Proto => 'udp', Broadcast => 1, Timeout => 3);
             if ($sock) {
-                my $dest = sockaddr_in(9, main::inet_aton('255.255.255.255'));
-                send($sock, $magic_pkt, 0, $dest); close($sock);
+                my $dest = main::sockaddr_in(9, main::inet_aton('255.255.255.255'));
+                $sock->send($magic_pkt, 0, $dest);
+                $sock->close();
             }
         }
         LGTVwebOS_Connect($hash);
@@ -448,7 +454,7 @@ sub LGTVwebOS_Set_Modul($@) {
         return undef;
       }
 
-      if( main::ReadingsVal($name, "hardwarePowerState", "none") eq "Active") {
+      if( main::ReadingsVal($name, "hardwarePowerState", "none") eq "Active"&& main::ReadingsVal($name, "state", "none") eq "connected") {
 
         # Dynamisches Befehls-Dropdown für das Fhem Web-UI generieren
         my $app_dropdown = "youtube,amazon,netflix,browser,livetv";
@@ -489,6 +495,7 @@ sub LGTVwebOS_Set_Modul($@) {
           $uri = "ssap://system/turnOff";
           LGTVwebOS_Write($hash, { type => "request", id => $id, uri => $uri, payload => $payload });
           $uri = "";
+          return undef;
 
         } elsif ($cmd eq "update") {
           $uri = "";
@@ -502,18 +509,12 @@ sub LGTVwebOS_Set_Modul($@) {
           # Gerätedaten für Modell und Label anfordern
           LGTVwebOS_Write($hash, { type => "request", id => "cmd_get_system_info", uri => "ssap://system/getSystemInfo" });
 
-          # gesperrt durch webOS
-          # LGTVwebOS_Write($hash, { type => "request", id => "cmd_get_sw_info", uri => "ssap://com.webos.service.update/getCurrentSWInformation" });
-
-          # NEU: Holt die installierten Apps vollautomatisch direkt nach dem Verbindungsaufbau
-          # LGTVwebOS_Write($hash, { type => "request", id => "cmd_get_apps", uri => "ssap://com.webos.applicationManager/listApps" });
-
           # NEU: Holt das aktuelle Programm
-          #if (main::ReadingsVal($name, "currentApp", "none") =~ /livetv/) {
+          if (main::ReadingsVal($name, "currentApp", "none") =~ /livetv/) {
             LGTVwebOS_Write($hash, { type => "request", id => "sub_program_info", uri => "ssap://tv/getChannelCurrentProgramInfo" });
             my $channelId = main::ReadingsVal($name, ".currentChannelId", "");
             LGTVwebOS_Write($hash, { type => "request", id => "cmd_get_program_info", uri => "ssap://tv/getChannelProgramInfo" });
-          #}
+          }
                     
           main::Log3 $name, 3, "LGTVwebOS ($name): update angefordert.";
 
@@ -713,7 +714,9 @@ sub LGTVwebOS_Read_Modul($) {
         LGTVwebOS_Disconnect($hash);
         return;
     }
+
     $hash->{helper}{BUFFER} .= $incoming;
+    #main::Log3 $name, 3, "LGTVwebOS ($name): WebSocket: " . substr($hash->{helper}{BUFFER}, 0, 200);
 
     if ($hash->{helper}{BUFFER} =~ /HTTP\/1.1 101/) { 
         main::Log3 $name, 4, "LGTVwebOS ($name): WebSocket erfolgreich ausgehandelt!";
@@ -725,13 +728,33 @@ sub LGTVwebOS_Read_Modul($) {
     }
 
     while (length($hash->{helper}{BUFFER}) >= 2) {
+
         my ($first, $second) = unpack('C2', substr($hash->{helper}{BUFFER}, 0, 2));
         my $len = $second & 0x7F; my $offset = 2;
-        if ($len == 126) { if (length($hash->{helper}{BUFFER}) < 4) { last; } $len = unpack('n', substr($hash->{helper}{BUFFER}, 2, 2)); $offset = 4; }
-        elsif ($len == 127) { if (length($hash->{helper}{BUFFER}) < 10) { last; } $len = unpack('Q>', substr($hash->{helper}{BUFFER}, 2, 8)); $offset = 10; }
-        if (length($hash->{helper}{BUFFER}) < ($offset + $len)) { last; }
+
+        if ($len == 126) { 
+          if (length($hash->{helper}{BUFFER}) < 4) {
+            last; 
+          }
+
+          $len = unpack('n', substr($hash->{helper}{BUFFER}, 2, 2));
+          $offset = 4;
+
+        } elsif ($len == 127) {
+          if (length($hash->{helper}{BUFFER}) < 10) {
+            last;
+          }
+
+          $len = unpack('Q>', substr($hash->{helper}{BUFFER}, 2, 8));
+          $offset = 10;
+        }
+       
+        if (length($hash->{helper}{BUFFER}) < ($offset + $len)) {
+          last;
+        }
 
         my $json_text = substr($hash->{helper}{BUFFER}, $offset, $len);
+        
         $hash->{helper}{BUFFER} = substr($hash->{helper}{BUFFER}, $offset + $len);
 
         LGTVwebOS_ParseJSON($hash, $json_text);
@@ -1031,7 +1054,7 @@ sub LGTVwebOS_ParseJSON($$) {
             if (($id eq "sub_power" || $id eq "ping_power") && exists $p->{state}) {
                 my $old_power = main::ReadingsVal($name, "hardwarePowerState", "");
                 my $new_power = $p->{state};
-                main::readingsBulkUpdate($hash, "hardwarePowerState", $new_power);
+                main::readingsBulkUpdate($hash, "hardwarePowerState", $new_power) if($old_power ne $new_power);
 
                 if ($new_power eq "Active") {
                     if( $old_power ne "Active") {
