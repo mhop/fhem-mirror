@@ -216,7 +216,7 @@ sub HourCounter_Initialize($)
   $hash->{GetFn}    = "HourCounter_Get";
   $hash->{NotifyFn} = "HourCounter_Notify";
   $hash->{AttrFn}   = "HourCounter_Attr";
-  $hash->{AttrList} = "disable:0,1 interval:1,2,3,4,5,10,15,20,30,60 " . $readingFnAttributes;
+  $hash->{AttrList} = "disable:0,1 preciseTiming:0,1 interval:1,2,3,4,5,10,15,20,30,60 " . $readingFnAttributes;
   HourCounter_Log "", 3, "Init Done with Version $HourCounter_Version";
 }
 ##########################
@@ -431,6 +431,17 @@ sub HourCounter_Attr($$$$)
   my ( $command, $name, $attribute, $value ) = @_;
   my $msg  = undef;
   my $hash = $defs{$name};
+  if ( $attribute eq "preciseTiming" )
+  {
+    my $enable = $command eq 'set' && ($value // '') eq '1';
+    return "preciseTiming must be 0 or 1" if $command eq 'set' && ($value // '') !~ /\A[01]\z/;
+    if ($enable != (AttrVal($name, 'preciseTiming', 0) eq '1')) {
+      my $helper = $hash->{helper};
+      delete @{$helper}{qw(preciseTimestamp preciseTotalCarry preciseDayCarry precisePulseStart precisePulseMidnight)};
+      $helper->{preciseTimestamp} = time_str2num($helper->{changedTimestamp})
+        if $enable && $helper->{changedTimestamp} && !$helper->{isFirstRun};
+    }
+  }
   if ( $attribute eq "interval" )
   {
     #HourCounter_Log $hash, 0, "cmd:$command name:$name attribute:$attribute";
@@ -468,6 +479,33 @@ sub HourCounter_weekBase($)
 ##########################
 # this either called by timer for cyclic update
 # or it is called by an event (on/off)
+# Keep total and calendar-day residues separate. Counter readings remain integers.
+sub HourCounter_PreciseInterval {
+  my ($helper, $from, $to, $oldValue, $rollover) = @_;
+  my $state = $oldValue ? 'pulse' : 'pause';
+  $from = $to if $from > $to;
+  my $delta = $to - $from;
+  my $before = $delta;
+  my $after = 0;
+  if ($rollover) {
+    my $fromDay = HourCounter_RoundDay($from);
+    my $toDay = HourCounter_RoundDay($to);
+    my $nextDay = HourCounter_RoundDay($fromDay + 36 * 3600);
+    $before = $fromDay == $toDay ? 0 : $nextDay - $from;
+    $after = $to - ($from > $toDay ? $from : $toDay);
+  }
+  my $total = $delta + ($helper->{preciseTotalCarry}{$state} // 0);
+  my $day = $before + ($helper->{preciseDayCarry}{$state} // 0);
+  my ($whole, $daily, $next) = (int($total), int($day), int($after));
+  $helper->{preciseTotalCarry}{$state} = $total - $whole;
+  if ($rollover) {
+    $helper->{preciseDayCarry} = {$state => $after - $next};
+  } else {
+    $helper->{preciseDayCarry}{$state} = $day - $daily;
+  }
+  return ($whole, $daily, $next);
+}
+
 sub HourCounter_Run($)
 {
   # print "xxx TAG A\n" ;
@@ -506,6 +544,7 @@ sub HourCounter_Run($)
 
   # get the old value
   my $valueOld = ReadingsVal( $name, 'value', 0 );
+  my $valueAtIntervalStart = $valueOld;
 
   # variable for reading update
   my $value = undef;
@@ -548,6 +587,17 @@ sub HourCounter_Run($)
   my $sdRoundDayCurTime = HourCounter_RoundDay($sdCurTime);
   my $sdRoundDayValue   = HourCounter_RoundDay($sdRoundHourLast);
   my $isDayChanged      = ( $sdRoundDayCurTime != $sdRoundDayValue ) || $hash->{helper}{forceDayChange};
+  my $precise = $isOffDefined && AttrVal($name, 'preciseTiming', 0) eq '1';
+  my $realRollover = $precise && !$hash->{helper}{isFirstRun}
+      && !$hash->{helper}{forceClear} && $sdRoundDayCurTime != $sdRoundDayValue;
+  my ($dayIncrement, $nextDayIncrement, $nextDayCount) = ($timeIncrement, 0, 0);
+  if ($precise) {
+    my $helper = $hash->{helper};
+    my $from = $helper->{preciseTimestamp} // $sdCurTime;
+    $from = $sdCurTime if $helper->{isFirstRun} || $helper->{forceClear};
+    ($timeIncrement, $dayIncrement, $nextDayIncrement) =
+      HourCounter_PreciseInterval($helper, $from, $sdCurTime, $valueOld, $realRollover);
+  }
 
   # serial date for current week
   my $sdRoundWeekCurTime = HourCounter_RoundWeek($sdCurTime);
@@ -593,7 +643,7 @@ sub HourCounter_Run($)
 
       # set initial values
       $value         = $valueOld;    # value als reading anlegen falls nicht vorhanden
-      $timeIncrement = 0;
+      $timeIncrement = $dayIncrement = 0;
 
       HourCounter_Log $hash, 0, "first run done countsOverall:" . $countsOverall;    #4
     }
@@ -621,7 +671,8 @@ sub HourCounter_Run($)
       $pulseTimePerDay  = 0;
 
       $hash->{helper}{forceClear} = '';
-      $timeIncrement = 0;
+      $timeIncrement = $dayIncrement = $nextDayIncrement = 0;
+      delete @{$hash->{helper}}{qw(preciseTotalCarry preciseDayCarry precisePulseStart precisePulseMidnight)};
     }
 
     # -------------- handling of transitions
@@ -630,6 +681,27 @@ sub HourCounter_Run($)
       || ( !$isOffDefined && $calledByEvent ) )
     {
       $hasValueChanged = 1;
+    }
+
+    my $daySplit;
+    if ($precise) {
+      my $helper = $hash->{helper};
+      my $start = $helper->{precisePulseStart};
+      if ($realRollover && $valueAtIntervalStart && defined($start)
+          && $start < $sdRoundDayCurTime) {
+        $helper->{precisePulseMidnight} //= $sdRoundDayCurTime;
+      }
+      if ($hasValueChanged) {
+        my $midnight = delete $helper->{precisePulseMidnight};
+        if ($valuePara == 1) {
+          $helper->{precisePulseStart} = $sdCurTime;
+        } else {
+          delete $helper->{precisePulseStart};
+          if (defined($start) && defined($midnight) && $sdCurTime > $midnight) {
+            $daySplit = [$midnight - $start, $sdCurTime - $midnight, $sdCurTime - $start];
+          }
+        }
+      }
     }
 
     if ($hasValueChanged)
@@ -641,7 +713,7 @@ sub HourCounter_Run($)
       if ( $valuePara == 1 )
       {
         # handling of counters
-        $countsPerDay  += 1;
+        if ($realRollover) { $nextDayCount = 1; } else { $countsPerDay += 1; }
         $countsOverall += 1;
 
         # handling of pause time
@@ -649,7 +721,7 @@ sub HourCounter_Run($)
         {
           # calc the rest of puse-time until edge
           $pauseTimeIncrement += $timeIncrement;
-          $pauseTimePerDay    += $timeIncrement;
+          $pauseTimePerDay    += $dayIncrement;
           $pauseTimeOverall   += $timeIncrement;
           $pulseTimeIncrement = 0;
           $pauseTimeEdge      = $pauseTimeIncrement;
@@ -664,7 +736,7 @@ sub HourCounter_Run($)
         if ($isOffDefined)
         {
           $pulseTimeIncrement += $timeIncrement;
-          $pulseTimePerDay    += $timeIncrement;
+          $pulseTimePerDay    += $dayIncrement;
           $pulseTimeOverall   += $timeIncrement;
           $pauseTimeIncrement = 0;
           $pulseTimeEdge      = $pulseTimeIncrement;
@@ -680,17 +752,22 @@ sub HourCounter_Run($)
       if ( $valueOld == 0 )
       {
         $pauseTimeIncrement += $timeIncrement;
-        $pauseTimePerDay    += $timeIncrement;
+        $pauseTimePerDay    += $dayIncrement;
         $pauseTimeOverall   += $timeIncrement;
       } elsif ( $valueOld == 1 )
       {
         $pulseTimeIncrement += $timeIncrement;
-        $pulseTimePerDay    += $timeIncrement;
+        $pulseTimePerDay    += $dayIncrement;
         $pulseTimeOverall   += $timeIncrement;
       }
     }
 
     $hash->{helper}{changedTimestamp} = TimeNow();
+    if ($precise) {
+      $hash->{helper}{preciseTimestamp} = $sdCurTime;
+    } else {
+      delete @{$hash->{helper}}{qw(preciseTimestamp preciseTotalCarry preciseDayCarry precisePulseStart precisePulseMidnight)};
+    }
 
     $value = $valueOld;
 
@@ -717,6 +794,17 @@ sub HourCounter_Run($)
     readingsBulkUpdate( $hash, "value",       $value );
     readingsBulkUpdate( $hash, 'state',       $state );
     readingsBulkUpdate( $hash, 'tickUpdated', $tickUpdated );
+    if ($precise) {
+      if (defined($daySplit)) {
+        readingsBulkUpdate($hash, 'preciseTimingDaySplits',
+          ReadingsVal($name, 'preciseTimingDaySplits', 0) + 1);
+        readingsBulkUpdate($hash, 'preciseTimingLastDaySplitBefore', sprintf('%.3f', $daySplit->[0]));
+        readingsBulkUpdate($hash, 'preciseTimingLastDaySplitAfter',  sprintf('%.3f', $daySplit->[1]));
+        readingsBulkUpdate($hash, 'preciseTimingLastDaySplitTotal',  sprintf('%.3f', $daySplit->[2]));
+      } elsif (!exists($hash->{READINGS}{preciseTimingDaySplits})) {
+        readingsBulkUpdate($hash, 'preciseTimingDaySplits', 0);
+      }
+    }
     readingsEndUpdate( $hash, 1 );
 
     # --------------- fire time interval ticks for hour,day,month
@@ -778,9 +866,11 @@ sub HourCounter_Run($)
     {
       ### reset all day counters
       readingsBeginUpdate($hash);
-      readingsBulkUpdate( $hash, "countsPerDay",    0 );
-      readingsBulkUpdate( $hash, "pulseTimePerDay", 0 );
-      readingsBulkUpdate( $hash, "pauseTimePerDay", 0 );
+      readingsBulkUpdate( $hash, "countsPerDay", $nextDayCount );
+      readingsBulkUpdate( $hash, "pulseTimePerDay", $realRollover && $valueAtIntervalStart ? $nextDayIncrement : 0 );
+      readingsBulkUpdate( $hash, "pauseTimePerDay", $realRollover && !$valueAtIntervalStart ? $nextDayIncrement : 0 );
+      readingsBulkUpdate( $hash, "state", $nextDayCount ) if $realRollover;
+      delete $hash->{helper}{preciseDayCarry} if $precise && !$realRollover;
       readingsEndUpdate( $hash, 1 );
       HourCounter_Log $hash, 4, "reset day counters";
     }
@@ -806,6 +896,8 @@ sub HourCounter_Run($)
 1;
 
 =pod
+=item summary    Count activity or inactivity times
+=item summary_DE Z&auml;hlen von aktiven oder inaktiven Zeiten.
 =begin html
 
   <div>
@@ -1000,6 +1092,45 @@ sub HourCounter_Run($)
       <br />
 
       <ul>
+        <li><p><a name="HourCounter-preciseTiming"></a><b>preciseTiming</b> (0 or 1, default 0)</p>
+        <p>Enable per device with <code>attr &lt;name&gt; preciseTiming 1</code>.
+        This option applies to counters with both an ON and an OFF pattern.
+        With an unset attribute or <code>0</code>, the previous timing applies.</p>
+        <p>The elapsed active and inactive times are measured at higher
+        resolution. Fractional seconds are carried internally, separately for
+        active and inactive time. The existing time readings keep their units
+        and remain in whole seconds. The attribute adds no polling or timer.</p>
+        <p>An interval crossing local midnight is credited to the appropriate
+        days. Example: a pulse from 23:59:53 to 00:00:09 contributes 7 seconds
+        to the previous day and 9 seconds to the new day. The overall counter
+        receives all 16 seconds. During <code>tickDay</code> the completed day's
+        readings can still be read. After that, the new day's readings already
+        include the part of the interval after midnight.</p>
+        <p>With precise timing enabled, <code>preciseTimingDaySplits</code> counts
+        completed active pulses observed on both sides of local midnight, once per pulse.
+        The following readings each contain a numeric value in seconds with three decimal places.
+        Their timestamp is the closing edge:</p>
+        <ul>
+          <li><code>preciseTimingLastDaySplitBefore</code> – active time before the first midnight.</li>
+          <li><code>preciseTimingLastDaySplitAfter</code> – active time after the first midnight.</li>
+          <li><code>preciseTimingLastDaySplitTotal</code> – total active time for that pulse.</li>
+        </ul>
+        <p>Bei aktiviertem <code>preciseTiming</code> geben diese drei Readings die Sekunden
+        vor Mitternacht, danach und insgesamt einzeln aus. Der Zeitstempel entspricht der
+        fallenden Flanke.</p>
+        <p>
+        A pulse whose opening edge was not observed is skipped. Ordinary day changes or
+        inactive intervals do not increment the count. Clearing the operating counters does
+        not clear the diagnostic history. These readings are updated only while precise timing is active.</p>
+        <p><b>Deutsch:</b> Das Attribut wird je Zähler gesetzt und gilt nur bei
+        definierten EIN- und AUS-Ereignissen. Ohne Attribut oder mit
+        <code>0</code> gilt die bisherige Zeitrechnung. Mit
+        <code>preciseTiming 1</code> bleiben Sekundenbruchteile intern erhalten.
+        Die bestehenden Readings liefern weiterhin ganze Sekunden. Ein
+        Intervall über Mitternacht wird auf beide Kalendertage aufgeteilt.
+        Im Beispiel erhält der alte Tag 7 Sekunden, der neue Tag 9 Sekunden
+        und der Gesamtzähler 16 Sekunden. Beim Ereignis <code>tickDay</code>
+        sind die Werte des abgeschlossenen Tages noch verfügbar.</p></li>
         <li><p><b>interval</b><br />
         the update interval for pulse/pause-time in minutes [default 60]</p></li>
 
