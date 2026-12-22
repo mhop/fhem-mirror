@@ -724,4 +724,11 @@ if ((remove_account)); then
   fi
 fi
 
+# Data of further instances (fhem-studio@<name>) is never removed here.
+for instance_data in /var/lib/fhem-studio-*; do
+  if [[ -d $instance_data ]]; then
+    printf 'Hinweis: Daten einer weiteren Instanz bleiben erhalten: %s\n' "$instance_data"
+  fi
+done
+
 printf '\nFHEM Studio Deinstallation abgeschlossen.\n'
