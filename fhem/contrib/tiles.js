@@ -13,7 +13,9 @@ if(typeof FW_version == "object")
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
 // 2. nur der Inhaltsbereich bleibt kurz unsichtbar, bis die Kacheln einmal fertig angeordnet sind
-//    (Menue und Kopfzeile sind sofort da). Sicherheitsnetz: spaetestens nach 2,5 s sichtbar (auch per CSS).
+//    (das Menue ist sofort da). Sicherheitsnetz: spaetestens nach 2,5 s sichtbar (auch per CSS).
+// 3. Inhalt der Kopfzeile (Befehlszeile, Werte, Wetter, Uhr, Knoepfe) erscheint in einem Rutsch, wenn alles da ist (hdrGo)
+// 4. Viewport sofort setzen: sonst rechnet das Handy erst mit 980 px Breite und ordnet danach alles neu an
 (function(){
   var h = document.documentElement;
   try {
@@ -23,7 +25,15 @@ if(typeof FW_version == "object")
       for(var k in c.v) h.style.setProperty(k, c.v[k]);
     }
   } catch(e) {}
-  h.classList.add("tl-hold");
+  if(!document.getElementById("tl-vp")) {
+    var vp = document.createElement("meta");
+    vp.id = "tl-vp"; vp.name = "viewport";
+    vp.content = "width=device-width,initial-scale=1,minimum-scale=1,viewport-fit=cover";
+    (document.head || h).appendChild(vp);
+  }
+  h.classList.add("tl-hold", "tl-hhold");
+  window.tlHdrReveal = function(){ h.classList.remove("tl-hhold"); try { performance.mark("tl:hdr"); } catch(e) {} };
+  setTimeout(window.tlHdrReveal, 2500);
   window.tlReveal = function(){ h.classList.remove("tl-hold"); try { performance.mark("tl:reveal"); } catch(e) {} };
   try { performance.mark("tl:js-start"); } catch(e) {}
   setTimeout(window.tlReveal, 2500);
@@ -431,8 +441,9 @@ var tl = (function($){
     $("#tl-iconcss").remove();
     $("head").append('<style id="tl-iconcss">'+css+'</style>');
   }
-  function loadFhemIcons() {
-    if(!cfg.s.fhemIcons) { iconCss({}); return; }
+  function loadFhemIcons(cb) {                         // cb: Symbole stehen fest (aus dem Speicher oder frisch geladen)
+    cb = cb || function(){};
+    if(!cfg.s.fhemIcons) { iconCss({}); cb(); return; }
     var cached = {};
     try { cached = JSON.parse(localStorage.getItem("tl_icons") || "{}"); } catch(e) {}
     iconCss(cached);                                   // sofort, ohne Flackern
@@ -441,13 +452,14 @@ var tl = (function($){
     // "Speichern" in den Einstellungen.
     var t0 = 0, has = false;
     try { t0 = +localStorage.getItem("tl_icons_t") || 0; has = localStorage.getItem("tl_icons") !== null; } catch(e) {}
-    if(has && Date.now() - t0 < 7*864e5) return;
+    if(has && Date.now() - t0 < 7*864e5) { cb(); return; }
     var found = {}, keys = Object.keys(FHEM_ICONS), open = keys.length;
     var done = function(){
       if(--open) return;
       iconCss(found);
       ls("tl_icons", JSON.stringify(found));
       ls("tl_icons_t", String(Date.now()));
+      cb();
     };
     keys.forEach(function(k){
       var names = FHEM_ICONS[k], i = 0;
@@ -692,7 +704,8 @@ var tl = (function($){
   }
   // need = { Geraet:{ Reading:1, ... } } -> cb({ Geraet:{ Reading:"Wert" } | null }); null = Geraet gibt es nicht.
   // Alles in einer Abfrage (sehr lange Listen in mehreren, wegen der URL-Laenge). "STATE" = Internal STATE, "reading~" = Alter in s.
-  function fwReadings(need, cb) {
+  // fail (optional): FHEM nicht erreichbar oder Antwort unbrauchbar
+  function fwReadings(need, cb, fail) {
     var parts = [""];
     Object.keys(need).forEach(function(d){
       if(!/^[\w.]+$/.test(d)) return;
@@ -705,6 +718,7 @@ var tl = (function($){
         var R = null;
         try { R = JSON.parse(txt); } catch(e) {}
         if(R) cb(R);                                       // sonst nicht erreichbar: alte Werte stehen lassen
+        else if(fail) fail();
       });
     });
   }
@@ -1210,7 +1224,48 @@ var tl = (function($){
                  .insertAfter(setBox);
       dt.children(".tl-stylebody").append(rest);
     }
-    editSettings();
+    // Formular erst aufbauen, wenn die Breite feststeht: sonst wird es fuer die falsche Spaltenzahl
+    // angeordnet und springt danach um. Der Inhaltsbereich bleibt bis dahin unsichtbar.
+    widthReady(function(){ updateMenu(); editSettings(); revealSoon(); });
+  }
+  // cb, sobald die Fensterbreite feststeht: in drei Bildern hintereinander gleich und auf Touch-Geraeten nicht
+  // breiter als der Bildschirm (kurz nach dem Laden melden Handys teils noch 980 px). Laengstens 800 ms.
+  function widthReady(cb) {
+    var t0 = Date.now(), last = -1, same = 0, mm = function(q){ return !!window.matchMedia && matchMedia(q).matches; };
+    var touch = mm("(hover: none)") && window.screen && screen.width;
+    var step = function(){
+      // iOS meldet screen.width immer fuer Hochformat -> kurze bzw. lange Bildschirmseite selbst waehlen
+      var w = window.innerWidth, max = !touch ? Infinity :
+        mm("(orientation: portrait)") ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+      same = w == last && w <= max + 1 ? same + 1 : 0;
+      last = w;
+      if(same >= 2 || Date.now() - t0 > 800) cb(); else requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  // Kopfzeile erst zeigen, wenn alles da ist: Startwerte von FHEM, Symbole, Fensterbreite.
+  // Sicherheitsnetz: spaetestens nach 2,5 s (tlHdrReveal, auch per CSS).
+  var hdrWait = { vals:1, icons:1, width:1 };
+  function hdrGo(k) {
+    if(!hdrWait) return;
+    delete hdrWait[k];
+    if(Object.keys(hdrWait).length) return;
+    hdrWait = null;
+    // eigene FHEM-Icons der Werte sind CSS-Masken und kaemen sonst sichtbar nach
+    var urls = $("#hdr .tl-himg").map(function(){
+      var m = /url\(["']?(.*?)["']?\)/.exec(this.style.getPropertyValue("--tl-ico")); return m && m[1]; }).get();
+    var open = urls.length + 1, done = function(){
+      if(--open) return;
+      updateActions(); hdrFit();                           // Platz neben den Knoepfen und Feldbreiten mit den echten Inhalten
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.tlHdrReveal(); }); });
+    };
+    urls.forEach(function(u){ var i = new Image(); i.crossOrigin = "anonymous"; i.onload = i.onerror = done; i.src = u; });
+    done();
+  }
+  // alle Geraete der Kopfzeile beantwortet (auch "gibt es nicht")?
+  function hdrValsReady() {
+    if(hdrWait && Object.keys(hdrNeeds()).every(function(d){ return hdrSeen[d]; })) hdrGo("vals");
   }
 
   // ---------------------------------------------------------------- Kopfzeile: eigene Werte, Wetter, Uhr, Befehlszeile
@@ -1350,8 +1405,10 @@ var tl = (function($){
       hdrBatch = false;
       alStart(R);
       hdrDraw();
+      hdrValsReady();
       if(neu) hdrReconnect();
-    });
+    }, function(){ hdrGo("vals"); });
+    hdrValsReady();                                        // nichts abzufragen
   }
   // Wert -> [Text, Einheit]. "21.5 \u00b0C" wird zerlegt, Datum/Uhrzeit/Text bleiben unveraendert
   function hdrFmt(v, h) {
@@ -1693,7 +1750,6 @@ var tl = (function($){
   // ---------------------------------------------------------------- Chrome
   function buildChrome() {
     $("head").append(
-      '<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,viewport-fit=cover">'+
       '<meta name="mobile-web-app-capable" content="yes">'+
       '<meta name="apple-mobile-web-app-capable" content="yes">'+
       '<link rel="apple-touch-icon" href="'+root()+'/images/default/fhemicon_ios.png">');
@@ -5728,7 +5784,8 @@ var tl = (function($){
       if(dash) mergeDashGroups();                 // Dashboard: eine Gruppe
     }
     plotCards();                                         // Plots ohne Kachel als Karten
-    if(!$(".tl-groups").length) revealSoon();           // keine Kacheln (Detailseite, Listen): sofort zeigen
+    // keine Kacheln (Detailseite, Listen): sofort zeigen; die Einstellungsseite gibt settingsPage() frei
+    if(!$(".tl-groups").length && params().cmd != "style select") revealSoon();
     buildChrome();
     settingsPage();                                     // "Select style": Skin-Einstellungen wie bei f18
     gpInput();                                          // Gruppen als Seiten: Wischen / Pfeiltasten
@@ -5740,7 +5797,9 @@ var tl = (function($){
     FullScr.apply();
     tileDrag();
     applyTheme();
-    loadFhemIcons();
+    loadFhemIcons(function(){ hdrGo("icons"); });
+    widthReady(function(){ hdrGo("width"); });
+    if(!$("#hdr").length) hdrGo("vals");
     applySpeaker(false);
     loadRuleReadings();
     });

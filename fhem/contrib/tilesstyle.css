@@ -44,6 +44,11 @@ html[data-tl-theme=dark] {
    Sicherheitsnetz ohne JavaScript: nach 2,5 s erscheint er trotzdem */
 html.tl-hold #content { opacity: 0; animation: tl-reveal 0s linear 2.5s forwards; }
 #content { transition: opacity .18s ease-out; }
+/* Kopfzeile: der Balken steht sofort, sein Inhalt erscheint in einem Rutsch, wenn alles da ist (tiles.js, hdrGo) */
+html.tl-hhold :is(#hdr > *, #tl-actions, #tl-burger) { opacity: 0; animation: tl-reveal 0s linear 3s forwards; }
+#hdr > *, #tl-actions { transition: opacity .18s ease-out; }
+/* waehrend des Ladens kein Gleiten: das angepinnte Menue schob Inhalt und Kopfzeile sonst sichtbar zur Seite */
+html.tl-hold :is(#content, #hdr, #menuScrollArea, #tl-burger) { transition: none !important; }
 @keyframes tl-reveal { to { opacity: 1; } }
 html, body { min-height: 100%; }
 /* nichts darf seitlich ueberstehen - sonst zoomt das Handy heraus und das Layout springt */
@@ -201,7 +206,7 @@ body.tl-nomicons #menu table.room a > :is(.tl-mi, img.icon, svg.icon) { display:
   position: fixed; top: 0; right: 14px; height: var(--tl-top); z-index: 45;
   display: flex; align-items: center; gap: 6px;
 }
-#tl-burger { position: fixed; top: 11px; left: 12px; z-index: 45; transition: left .25s ease; }
+#tl-burger { position: fixed; top: 11px; left: 12px; z-index: 45; transition: left .25s ease, opacity .18s ease-out; }
 #tl-backdrop {
   position: fixed; inset: 0; z-index: 55; background: rgba(8,12,18,.4);
   opacity: 0; pointer-events: none; transition: opacity .2s;
@@ -1663,6 +1668,9 @@ body.tl-nocmd #hdr > .tl-cmdwrap { display: none !important; }
 .tl-hi .tl-iw { width: 20px; height: 20px; color: var(--tl-accent); }
 .tl-hi em { font-style: normal; font-size: 13px; color: var(--tl-muted); }
 .tl-hv { display: inline-flex; align-items: baseline; gap: 3px; }
+/* Beschriftung, Wert und Einheit auf einer Grundlinie; nur das Symbol bleibt mittig */
+#tl-hitems .tl-hii { align-items: baseline; }
+#tl-hitems .tl-hii > :is(.tl-iw, .tl-hemo) { align-self: center; }
 .tl-hi b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tl-hv small { font-size: 13px; color: var(--tl-muted); }
 .tl-himg::after { content: ""; position: absolute; inset: 0; background: currentColor;
@@ -1705,7 +1713,9 @@ body.tl-cmdfocus #hdr input.maininput { max-width: none; }
 
 /* Einstellungsseite: volle Breite, Spaltenzahl je nach Platz (tiles.js verteilt die Karten) */
 dialog.tl-dlg.tl-inline .tl-form { display: flex; flex-direction: column; gap: 16px; }
-dialog.tl-dlg.tl-inline .tl-cards { display: flex; align-items: flex-start; gap: 16px; }
+/* feste Breite = Seitenbreite: sonst richtet sie sich nach den Karten selbst, und die Spaltenzahl pendelt sich
+   erst ueber mehrere Bilder ein (Handy: 5 -> 3 -> 2 -> 1 Spalten) */
+dialog.tl-dlg.tl-inline .tl-cards { display: flex; align-items: flex-start; gap: 16px; align-self: stretch; width: 100%; min-width: 0; box-sizing: border-box; }
 .tl-cwide { flex: 2 1 16px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .tl-csub { display: flex; align-items: flex-start; gap: 16px; }
 .tl-cwide .tl-hrows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
