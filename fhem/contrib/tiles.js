@@ -8,7 +8,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 1.0 2026-11-12 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 1.2 2026-12-22 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -82,7 +82,7 @@ var tl = (function($){
   var DEF = { theme:"auto", accent:"#3d8bfd", min:200, rowh:120,
               gap:14, radius:16, cmds:true, layout:"groups", fhemIcons:true,
               fit:"fit", mw:"", onhl:true,
-              lh:220, ll:75, dh:220, dl:35, charts:true, micons:true, hlh:-1, hlp:10, shh:-1, shp:-1, mwrap:"", glock:true, txl:"", txd:"", hinv:false, clock:false, wx:false, wxdev:"", wxtemp:"temperature", wxcond:"icon", cmdline:true };   // Kopfzeile: Uhr, Wetter (Geraet + Readings), Befehlszeile   // hinv = Umkehr: alle Kacheln ausgeblendet, einzeln einblenden   // txl/txd = Schriftfarbe Hell-/Dunkel-Design ("" = automatisch)   // glock = Gruppen nur im Bearbeitungsmodus ein-/ausklappen   // mwrap = Handy: Schalter ausblenden ("", popup, all)   // shh/shp = Schatten: Farbton (-1 neutral), Staerke (-1 = Standard)   // hlh = Farbton Hervorhebung (-1 = Akzentfarbe), hlp = Staerke %   // Farbton/Helligkeit fuer Hell- und Dunkel-Design   // mw = Breite auf dem Handy: "" (wie eingestellt), half, full
+              lh:220, ll:75, dh:220, dl:35, charts:true, micons:true, hlh:-1, hlp:10, shh:-1, shp:-1, mwrap:"", glock:true, txl:"", txd:"", hinv:false, clock:false, wx:false, wxdev:"", wxtemp:"temperature", wxcond:"icon", hdr:[], cmdline:true };   // Kopfzeile: Uhr, Wetter (Geraet + Readings), Befehlszeile   // hinv = Umkehr: alle Kacheln ausgeblendet, einzeln einblenden   // txl/txd = Schriftfarbe Hell-/Dunkel-Design ("" = automatisch)   // glock = Gruppen nur im Bearbeitungsmodus ein-/ausklappen   // mwrap = Handy: Schalter ausblenden ("", popup, all)   // shh/shp = Schatten: Farbton (-1 neutral), Staerke (-1 = Standard)   // hlh = Farbton Hervorhebung (-1 = Akzentfarbe), hlp = Staerke %   // Farbton/Helligkeit fuer Hell- und Dunkel-Design   // mw = Breite auf dem Handy: "" (wie eingestellt), half, full
   var MOBILE_MAX = 600;     // bis zu dieser Fensterbreite gilt die Handy-Einstellung   // breiter Inhalt: fit = einpassen, scroll, clip
 
   // Bedien-Symbole aus FHEM: je Symbol eine Liste von FHEM-Iconnamen, der erste
@@ -353,6 +353,53 @@ var tl = (function($){
     'm-bulb': '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z"/>',
     'm-wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8Z"/>',
     'm-home': '<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/>',
+    'h-temp':  '<path d="M14 14.8V4.5a2.5 2.5 0 0 0-5 0v10.3a4.5 4.5 0 1 0 5 0Z"/>',
+    'h-drop':  '<path d="M12 2.7 17.7 8.4a8 8 0 1 1-11.4 0Z"/>',
+    'h-wind':  '<path d="M9.6 4.6A2 2 0 1 1 11 8H2M12.6 19.4A2 2 0 1 0 14 16H2M17.7 7.7A2.5 2.5 0 1 1 19.5 12H2"/>',
+    'h-plug':  '<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0ZM12 17v5"/>',
+    'h-car':   '<path d="M3 17v-5l2-6h14l2 6v5Z"/><path d="M3 12h18M6 17v2M18 17v2"/>',
+    'h-lock':  '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    'h-user':  '<circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    'h-euro':  '<path d="M18 6a7 7 0 1 0 0 12M3 10h10M3 14h10"/>',
+    'h-clock': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    'h-pv': '<path d="M5 10h14l3 10H2Z"/><path d="M3.6 15h16.8M9.5 10 8 20M14.5 10 16 20"/><path d="M8.5 6a3.5 3.5 0 0 1 7 0M12 1v.01M5.5 3l.8.8M18.5 3l-.8.8"/>',
+    'h-grid': '<path d="M8 22 11 2h2l3 20M5 7h14M4 12h16M9 17h6M9.5 12l5.5 5M14.5 12 9 17"/>',
+    'h-charge': '<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M11.5 8.8 8 12.5h5l-3.5 3"/>',
+    'h-wallbox': '<path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15"/><path d="m10 7-2.5 4.5h4L9 16"/><path d="M15 12h2a2 2 0 0 1 2 2v2a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+    'h-heatpump': '<rect x="2" y="4" width="20" height="15" rx="2"/><circle cx="9" cy="11.5" r="4.5"/><path d="M9 7v9M4.5 11.5h9M17 8h2M17 11.5h2M17 15h2M5 19v2M19 19v2"/>',
+    'h-radiator': '<rect x="4" y="5" width="4" height="14" rx="2"/><rect x="10" y="5" width="4" height="14" rx="2"/><rect x="16" y="5" width="4" height="14" rx="2"/><path d="M2 9h2M8 9h2M14 9h2M20 9h2M8 15h2M14 15h2"/>',
+    'h-boiler': '<rect x="6" y="2" width="12" height="17" rx="4"/><path d="M9 19v3M15 19v3M6 11c2-1.5 4 1.5 6 0s4-1.5 6 0"/>',
+    'h-tap': '<path d="M3 11h9a5 5 0 0 1 5 5h-4a1 1 0 0 0-1-1H3ZM9 11V6M5 6h8"/><path d="M15 19.5v2"/>',
+    'h-gas': '<circle cx="12" cy="13" r="9"/><path d="M12 18a3 3 0 0 0 3-3c0-1.8-1.3-2.7-2-4.5-2 1.2-4 2.5-4 4.5a3 3 0 0 0 3 3ZM9 1h6"/>',
+    'h-fan': '<circle cx="12" cy="12" r="1.5"/><path d="M12 10.5C9 8 9 3 12.5 3S16 8 12 10.5ZM13.5 12c2.5-3 7.5-3 7.5.5S16 16 13.5 12ZM12 13.5c3 2.5 3 7.5-.5 7.5S8 16 12 13.5ZM10.5 12C8 15 3 15 3 11.5S8 8 10.5 12Z"/>',
+    'h-snow': '<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5"/>',
+    'h-umbrella': '<path d="M2 12a10 10 0 0 1 20 0ZM12 12v7a2 2 0 0 0 4 0M12 2v0"/>',
+    'h-sunrise': '<path d="M6 18a6 6 0 0 1 12 0M2 18h2M20 18h2M4.9 10.9l1.4 1.4M19.1 10.9l-1.4 1.4M2 22h20M12 9V2M8.5 5.5 12 2l3.5 3.5"/>',
+    'h-sunset': '<path d="M6 18a6 6 0 0 1 12 0M2 18h2M20 18h2M4.9 10.9l1.4 1.4M19.1 10.9l-1.4 1.4M2 22h20M12 2v7M8.5 5.5 12 9l3.5-3.5"/>',
+    'h-blind': '<path d="M3 3h18M5 3v13h14V3M5 7.3h14M5 11.6h14M12 16v4"/><circle cx="12" cy="21" r="1"/>',
+    'h-garage': '<path d="M3 21V9l9-6 9 6v12M7 21V12h10v9M7 15h10M7 18h10"/>',
+    'h-motion': '<circle cx="13" cy="4" r="2"/><path d="m7 21 3-6-2-3 1-5 4 1 2 3 4 1M10 15l4 2 1 5M9 7 5 9v4"/>',
+    'h-shield': '<path d="M12 22c5-2 8-5 8-10V5l-8-3-8 3v7c0 5 3 8 8 10Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+    'h-smoke': '<path d="M12 3 2 21h20Z"/><path d="M12 10v5M12 18v.01"/>',
+    'h-camera': '<path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
+    'h-trash': '<path d="M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 11v6M14 11v6"/>',
+    'h-mail': '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m2 7 10 7L22 7"/>',
+    'h-calendar': '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/>',
+    'h-phone': '<path d="M5 2h4l2 6-3 2a13 13 0 0 0 6 6l2-3 6 2v4a3 3 0 0 1-3 3C10 21 3 14 2 5a3 3 0 0 1 3-3Z"/>',
+    'h-wifi': '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.8a10 10 0 0 1 13 0M9 16.4a5 5 0 0 1 6 0M12 20v.01"/>',
+    'h-server': '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5v.01M7 17.5v.01"/>',
+    'h-music': '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    'h-mower': '<path d="M3 16v-3a6 6 0 0 1 6-6h6l6 5v4Z"/><circle cx="7" cy="17" r="3"/><circle cx="18" cy="18" r="2"/><path d="M2 22h20"/>',
+    'h-vacuum': '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9" r="2.5"/><path d="M4 16.5h16"/>',
+    'h-pool': '<path d="M2 16c2 0 2 1.5 5 1.5S10 16 12 16s2 1.5 5 1.5S20 16 22 16M2 21c2 0 2 1.5 5 1.5S10 21 12 21s2 1.5 5 1.5S20 21 22 21M8 14V5a2.5 2.5 0 0 1 5 0M16 14V5a2.5 2.5 0 0 1 5 0M8 9h8"/>',
+    'h-tree': '<path d="M12 22v-6M12 2 6 9h3l-4 7h14l-4-7h3Z"/>',
+    'h-pet': '<circle cx="5" cy="11" r="2"/><circle cx="9.5" cy="6" r="2"/><circle cx="14.5" cy="6" r="2"/><circle cx="19" cy="11" r="2"/><path d="M12 12c-3 0-6 4-5.5 6.5S10 20 12 20s5 1.5 5.5-1.5S15 12 12 12Z"/>',
+    'h-heart': '<path d="M12 21C5 16 2 12.5 2 8.5A5.5 5.5 0 0 1 12 5.5 5.5 5.5 0 0 1 22 8.5C22 12.5 19 16 12 21Z"/>',
+    'h-left':  '<path d="m15 5-7 7 7 7"/>',
+    'h-right': '<path d="m9 5 7 7-7 7"/>',
+    'h-up':    '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    'h-del':   '<path d="M18 6 6 18M6 6l12 12"/>',
+    'h-down':  '<path d="M12 5v14M6 13l6 6 6-6"/>',
     'w-sun':   '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     'w-moon':  '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
     'w-cloud': '<path d="M17.5 19H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 19Z"/>',
@@ -638,6 +685,29 @@ var tl = (function($){
     return 'AttrVal("global","modpath",".")."/.tiles/'+webName.replace(/[^\w.-]/g, "_")+'.json"';
   }
   // FHEM-Befehl als POST-Body (kein Laengenlimit der URL), Rueckgabe = Text
+  // Werte aus FHEM lesen: FHEMs eigenes FW_queryValue(<Perl>, el) ruft el.setValueFn(<Ergebnis>) auf.
+  // cb bekommt den Text (leer, wenn FHEM nicht erreichbar ist).
+  function fwQuery(perl, cb) {
+    if(typeof window.FW_queryValue == "function") window.FW_queryValue("{"+perl.replace(/;/g, ";;")+"}", { setValueFn: cb });
+  }
+  // need = { Geraet:{ Reading:1, ... } } -> cb({ Geraet:{ Reading:"Wert" } | null }); null = Geraet gibt es nicht.
+  // Alles in einer Abfrage (sehr lange Listen in mehreren, wegen der URL-Laenge). "STATE" = Internal STATE, "reading~" = Alter in s.
+  function fwReadings(need, cb) {
+    var parts = [""];
+    Object.keys(need).forEach(function(d){
+      if(!/^[\w.]+$/.test(d)) return;
+      var t = [d].concat(Object.keys(need[d]).filter(function(r){ return /^[\w.\-\/:+]+~?$/.test(r); })).join(","), i = parts.length-1;
+      if(parts[i].length + t.length > 1500) parts.push(t); else parts[i] += (parts[i] ? " " : "")+t;
+    });
+    parts.forEach(function(list){
+      if(list) fwQuery('toJSON({map{my($d,@r)=split(/,/,$_);($d=>($defs{$d}?{map{my $v=$_ eq "STATE"?InternalVal($d,"STATE",undef):/^(.*)~$/?ReadingsAge($d,$1,undef):'+
+        'ReadingsVal($d,$_,undef);defined($v)?($_=>"$v"):()}@r}:undef))}split(/ /,"'+list+'")})', function(txt){
+        var R = null;
+        try { R = JSON.parse(txt); } catch(e) {}
+        if(R) cb(R);                                       // sonst nicht erreichbar: alte Werte stehen lassen
+      });
+    });
+  }
   function fhemPost(cmd, cb, sync) {
     var d = { cmd: cmd, XHR: 1 }, cs = $("body").attr("fwcsrf");
     if(cs) d.fwcsrf = cs;
@@ -735,6 +805,7 @@ var tl = (function($){
     return JSON.stringify(store == "file" ? p : $.extend({}, sd, { tiles: p }));
   }
   function save(now) {
+    alSaved(); if(alReady) setTimeout(hdrDraw, 0);
     lyDirty++;                                          // Einstellungen geaendert -> naechstes Layout nicht ueberspringen
     clearTimeout(saveTimer);
     var doSave = function(){
@@ -1142,10 +1213,10 @@ var tl = (function($){
     editSettings();
   }
 
-  // ---------------------------------------------------------------- Kopfzeile: Uhr, Wetter, Befehlszeile
+  // ---------------------------------------------------------------- Kopfzeile: eigene Werte, Wetter, Uhr, Befehlszeile
   // Alles in #hdr nebeneinander: Befehlszeile nimmt den Rest und wird schmaler, je mehr daneben steht.
   // Antippen der Befehlszeile: breiter (Tablet/PC: Uhr/Wetter weichen), Handy: ganze Kopfzeile, deckt alles ab.
-  var clkT = null, wxT = null, wxKey = "";
+  var clkT = null, wxT = null, hdrKey = "", hdrT = null;
   function hdrInfo() {
     var hdr = $("#hdr");
     if(!hdr.length) return;
@@ -1160,22 +1231,420 @@ var tl = (function($){
     }
     $("body").toggleClass("tl-nocmd", cfg.s.cmdline === false);
     var box = $("#tl-hinfo");
-    if(!box.length) box = $('<div id="tl-hinfo"><span id="tl-wx" hidden></span><span id="tl-clock" hidden></span></div>').appendTo(hdr);
+    if(!box.length) {
+      box = $('<div id="tl-hinfo"><div id="tl-hscr"><span id="tl-hitems" hidden></span><span id="tl-wx" class="tl-hi" role="button" tabindex="0" hidden></span></div>'+
+              '<span id="tl-clock" class="tl-hi" hidden></span></div>').appendTo(hdr);
+      var scr = $("#tl-hscr")[0];
+      hdrPopBind();
+      hScroller(scr, "tl-hbar", function(){ return hdrCell; });
+      scr._tlFit = hdrFit;
+      // Position merken: FHEM laedt bei jedem Raumwechsel die Seite neu
+      var pt = null;
+      scr.addEventListener("scroll", function(){
+        clearTimeout(pt);
+        pt = setTimeout(function(){ if(hdrCell && scr.clientWidth) try { sessionStorage.setItem("tl_hpos", Math.round(scr.scrollLeft/hdrCell)); } catch(e) {} }, 200);
+      }, { passive:true });
+      // Handy: Uhr scrollt mit, damit Platz fuer die Werte bleibt; sonst steht sie fest rechts
+      var mq = window.matchMedia("(max-width: 600px)"), place = function(){
+        if(mq.matches) $("#tl-clock").appendTo("#tl-hscr"); else $("#tl-clock").appendTo("#tl-hinfo");
+        hdrFit();
+      };
+      mq.addEventListener ? mq.addEventListener("change", place) : mq.addListener(place);
+      setTimeout(place, 0);
+    }
     var ck = $("#tl-clock");
     clearTimeout(clkT);
     if(cfg.s.clock) {
       var tick = function(){
         var n = new Date(), p = function(x){ return ("0"+x).slice(-2); };
-        ck.html('<b>'+p(n.getHours())+':'+p(n.getMinutes())+'</b><small>'+
-          ["So","Mo","Di","Mi","Do","Fr","Sa"][n.getDay()]+' '+n.getDate()+'.'+(n.getMonth()+1)+'.</small>');
+        ck.html('<span class="tl-hii"><b>'+p(n.getHours())+':'+p(n.getMinutes())+'</b><small>'+
+          ["So","Mo","Di","Mi","Do","Fr","Sa"][n.getDay()]+' '+n.getDate()+'.'+(n.getMonth()+1)+'.</small></span>');
         clkT = setTimeout(tick, (60 - n.getSeconds())*1000 + 50);
       };
       ck.prop("hidden", false); tick();
     } else ck.prop("hidden", true).empty();
-    var wx = $("#tl-wx"), key = cfg.s.wx ? [cfg.s.wxdev, cfg.s.wxtemp, cfg.s.wxcond].join("|") : "";
-    if(!cfg.s.wx || !cfg.s.wxdev) { clearTimeout(wxT); wxKey = ""; wx.prop("hidden", true).empty(); }
-    else if(key != wxKey) { wxKey = key; clearTimeout(wxT); wxLoad(); }
-    box.prop("hidden", ck.prop("hidden") && wx.prop("hidden"));
+    hdrDraw();
+    // andere Geraete/Readings als bisher: Startwerte holen (beim Tippen in den Einstellungen gebuendelt)
+    var first = !hdrKey, key = JSON.stringify(hdrNeeds());
+    if(first) alSaved();
+    if(key != hdrKey) { hdrKey = key; clearTimeout(hdrT); hdrT = setTimeout(hdrLoad, first ? 0 : 700); }
+  }
+
+  // --- Werte in der Kopfzeile: live ueber FHEMs Inform-Kanal, kein Polling.
+  // cfg.s.hdr = [{ d:Geraet, r:Reading, i:Icon, l:Beschriftung, u:Einheit, n:Nachkommastellen }]
+  // FHEM schickt nur Ereignisse der Geraete, die im Inform-Filter der Seite stehen (Raum bzw. Geraet).
+  // Darum haengen wir die Geraete der Kopfzeile beim Verbinden an diesen Filter an.
+  // Startwerte: FW_queryValue, Aenderungen: informId + setValueFn (siehe hdrLoad). Einmal gelesen wird nur beim (Neu-)Verbinden:
+  // FHEM liefert Readings, die sich waehrend einer Unterbrechung geaendert haben, nicht nach.
+  var infDevs = null, hdrGone = {}, hdrSeen = {};      // infDevs: Geraete im Filter der offenen Verbindung
+  function wxHour() { return "fc0_"+new Date().getHours()+"_"; }
+  function hdrList() { return ($.isArray(cfg.s.hdr) ? cfg.s.hdr : []).filter(function(h){ return h && h.d; }); }
+  function hdrNeeds() {
+    var out = {}, add = function(d, r){ if(/^[\w.]+$/.test(d)) (out[d] = out[d] || {})[r] = 1; };
+    if(!cfg) return out;
+    hdrList().forEach(function(h){
+      add(h.d, h.r || "state");
+      if(h.al == "alarm" && webName) add(webName, alId(h));      // gemeinsamer Zustand (ausgeloest/quittiert)
+    });
+    if(cfg.s.wx && cfg.s.wxdev) {
+      var H = wxHour();
+      [cfg.s.wxtemp || "temperature", cfg.s.wxcond || "icon", "condition", H+"TTT", H+"ww", H+"wwd", H+"Neff", H+"SunUp"]
+        .forEach(function(r){ add(cfg.s.wxdev, r); });
+    }
+    return out;
+  }
+  // "type=status;filter=<devspec>;since=..." -> Geraete ergaenzen
+  function infFilter(q) {
+    var m = /^type=status;filter=([^;]*)(;[\s\S]*)$/.exec(q), devs = Object.keys(hdrNeeds());
+    if(!m || !devs.length || m[1] == "room=all" || m[1] == ".*" || m[1] == "NAME=.*") return q;   // schon alle Geraete
+    var base = m[1] == "room=Unsorted" ? "room!=.+" : m[1];       // Sonderfall, den FHEM nur alleinstehend kennt
+    return "type=status;filter="+(base ? base+"," : "")+devs.join(",")+m[2];
+  }
+  if(typeof window.FW_longpoll == "function") (function(){
+    var orig = window.FW_longpoll;
+    window.FW_longpoll = function(){
+      // FHEM baut den Filter in FW_longpoll selbst zusammen; nur waehrend dieses Aufrufs greifen wir ihn ab
+      var enc = window.encodeURIComponent;
+      window.encodeURIComponent = function(v){ return enc(typeof v == "string" ? infFilter(v) : v); };
+      infDevs = hdrNeeds();
+      try { return orig.apply(this, arguments); }
+      finally {
+        window.encodeURIComponent = enc;
+        clearTimeout(hdrT); hdrT = setTimeout(hdrLoad, 500);
+      }
+    };
+  })();
+  function hdrReconnect() {
+    var c = window.FW_pollConn;
+    // alte Verbindung stumm schalten: ihr "close" wuerde sonst die neue abbrechen (Endlosschleife)
+    if(c) c.onclose = c.onerror = c.onmessage = c.onreadystatechange = null;
+    window.FW_longpoll();
+  }
+  function hdrLoad() {
+    var need = hdrNeeds(), box = $("#tl-hsub");
+    if(!box.length) box = $('<span id="tl-hsub" hidden></span>').appendTo("#tl-hinfo");
+    // je Reading ein unsichtbares Element mit informId: FHEM ruft bei jedem Ereignis dessen setValueFn auf,
+    // der Startwert geht durch dieselbe Funktion
+    var sub = {};
+    box.empty();
+    Object.keys(need).forEach(function(d){
+      sub[d] = {};
+      Object.keys(need[d]).forEach(function(r){
+        var el = $("<i></i>").attr("informId", r == "STATE" ? d : d+"-"+r).appendTo(box)[0];
+        el.setValueFn = function(v){ setRv(d, r, v); if(!hdrBatch) hdrDraw(); };
+        sub[d][r] = el;
+      });
+    });
+    var ask = $.extend(true, {}, need);
+    hdrList().forEach(function(h){ if(h.al && +h.am && h.r != "STATE" && ask[h.d]) ask[h.d][(h.r || "state")+"~"] = 1; });
+    fwReadings(ask, function(R){
+      var neu = false;
+      hdrBatch = true;                                     // Meldungen erst pruefen, wenn alle Werte da sind
+      Object.keys(R).forEach(function(d){
+        hdrSeen[d] = 1;
+        if(!R[d]) { hdrGone[d] = 1; return; }
+        delete hdrGone[d];
+        if(infDevs && !infDevs[d]) neu = true;             // kennt die offene Verbindung noch nicht
+        for(var r in R[d]) if(sub[d] && sub[d][r]) sub[d][r].setValueFn(R[d][r]);
+      });
+      hdrBatch = false;
+      alStart(R);
+      hdrDraw();
+      if(neu) hdrReconnect();
+    });
+  }
+  // Wert -> [Text, Einheit]. "21.5 \u00b0C" wird zerlegt, Datum/Uhrzeit/Text bleiben unveraendert
+  function hdrFmt(v, h) {
+    v = $.trim(String(v).replace(/\u2424/g, " "));       // FHEM liefert Zeilenumbrueche als \u2424
+    var m = /^([+-]?\d+(?:\.\d+)?)(?:\s*([^\d\s:.,\/+-][^\d]*))?$/.exec(v), u = h.u || "";
+    if(!m) return [v, u];
+    var t = m[1];
+    if(h.n !== undefined && h.n !== "") { t = (+t).toFixed(+h.n); if(+t === 0) t = t.replace("-", ""); }
+    return [t.replace(".", ","), u || $.trim(m[2] || "")];
+  }
+  function hdrIcon(i) {
+    if(!i) return "";
+    if(P.hasOwnProperty(i)) return ic(i);
+    if(/^[\w.\-]+(@.*)?$/.test(i))                         // FHEM-Icon (iconPath), einfaerbbar
+      return '<span class="tl-iw tl-himg" style="--tl-ico:url(&quot;'+esc(root()+"/icons/"+encodeURIComponent(i.replace(/@.*/, "")))+'&quot;)"></span>';
+    return '<span class="tl-hemo">'+esc(i)+'</span>';      // Emoji / Zeichen
+  }
+  function hdrDraw() {
+    var box = $("#tl-hitems"), L = hdrList();
+    if(!box.length) return;
+    alEval();
+    // aktive Meldungen nach vorne (Alarm, Warnung, Info), "nur bei Meldung" sonst ausblenden
+    var RANK = { alarm:3, warn:2, info:1 };
+    L = L.map(function(h, i){ var a = alState(h); return { h:h, a:a, i:i, p:a.on ? RANK[h.al] : 0 }; })
+         .filter(function(x){ return x.p || !(x.h.al && x.h.ah); })
+         .sort(function(x, y){ return y.p - x.p || x.i - y.i; });
+    var it = L.map(function(x){
+      var h = x.h, r = h.r || "state", v = rv(h.d, r), tip = (h.l ? h.l+" \u2013 " : "")+h.d+":"+r, val, txt = "", num = false;
+      if(hdrGone[h.d]) { val = '<span class="tl-wxerr">?</span>'; tip = "Ger\u00e4t \u201e"+h.d+"\u201c nicht gefunden"; }
+      else if(v === undefined) {
+        val = '<b>\u2013</b>';
+        if(hdrSeen[h.d]) tip = "Reading \u201e"+r+"\u201c gibt es bei "+h.d+" nicht";
+      } else {
+        var y = hdrFmt(v, h); num = /^[+-]?\d+(,\d+)?$/.test(y[0]);
+        val = '<b>'+esc(y[0])+'</b>'+(y[1] ? '<small>'+esc(y[1])+'</small>' : '');
+      }
+      if(x.p) { txt = h.at || h.l || ""; tip += v === undefined ? "" : " = "+v; }
+      // aktive Meldung: Text statt Name; der Wert bleibt nur dabei, wenn er eine Zahl ist
+      return [tip, '<span class="tl-hii">'+hdrIcon(h.i || (x.p ? (x.p == 1 ? "m-bell" : "h-smoke") : ""))+
+        (txt ? '<b class="tl-alt">'+esc(txt)+'</b>' : h.l ? '<em>'+esc(h.l)+'</em>' : '')+
+        (txt && !num ? '' : '<span class="tl-hv">'+val+'</span>')+'</span>',
+        "tl-hi"+(x.p ? " tl-lv-"+h.al+(x.a.k == "on" ? " tl-blink" : "") : ""), x.i];
+    });
+    // nur geaenderte Werte anfassen: die Leiste behaelt ihre Scrollposition, auch waehrend des Wischens
+    while(box[0].children.length > it.length) box[0].lastChild.remove();
+    it.forEach(function(x, i){
+      var e = box[0].children[i] || $('<span class="tl-hi" role="button" tabindex="0"></span>').appendTo(box)[0];
+      e._tlI = x[3];
+      if(e._tlH !== x[1]) { e._tlH = x[1]; e.innerHTML = x[1]; }
+      if(e.title !== x[0]) e.title = x[0];
+      if(e.className !== x[2]) e.className = x[2];
+    });
+    box.prop("hidden", !L.length);
+    wxDraw();
+    $("#tl-hbar").prop("hidden", !L.length && $("#tl-wx").prop("hidden") && !$("#tl-hscr > #tl-clock:not([hidden])").length);
+    $("#tl-hinfo").prop("hidden", $("#tl-hbar").prop("hidden") && $("#tl-clock").prop("hidden"));
+    hdrFit();
+    // neue Meldung: Leiste an den Anfang, damit sie zu sehen ist
+    var np = L.filter(function(x){ return x.p; }).length;
+    if(np > alCount && $("#tl-hscr")[0].scrollTo) $("#tl-hscr")[0].scrollTo({ left:0, behavior:"smooth" });
+    alCount = np;
+    if(hdrPopI !== null) hdrPopDraw();
+  }
+
+  // Antippen eines Werts: Feld mit vollem Text, Wert und Zeit (auf dem Handy ist oben wenig Platz)
+  var hdrPopI = null, hdrPopT = "", hdrPopEl = null;       // Index in hdrList() bzw. "wx"
+  function hdrPopClose() { hdrPopI = null; hdrPopEl = null; $("#tl-hpop").remove(); }
+  function hdrPopOpen(el, i) {
+    if(hdrPopI === i) { hdrPopClose(); return; }
+    hdrPopClose();
+    hdrPopI = i; hdrPopEl = el; hdrPopT = "";
+    $('<div id="tl-hpop" role="dialog" aria-label="Details"></div>').appendTo("body");
+    hdrPopDraw();
+    var h = i == "wx" ? null : hdrList()[i], r = h && (h.r || "state");
+    if(h && r != "STATE" && /^[\w.]+$/.test(h.d) && /^[\w.\-\/:+]+$/.test(r))
+      fwQuery('ReadingsTimestamp("'+h.d+'","'+r+'","")', function(t){
+        var m = /^(\d+)-(\d+)-(\d+) (\d+:\d+:\d+)/.exec(t);
+        if(hdrPopI === i && m) { hdrPopT = rv(h.d, r)+"|"+m[3]+"."+m[2]+". "+m[4]+" Uhr"; hdrPopDraw(); }
+      });
+  }
+  function hdrPopDraw() {
+    var box = $("#tl-hpop"), h = hdrPopI == "wx" ? null : hdrList()[hdrPopI], ico, title, val, dev, lv = "", info = [], ack = "";
+    if(!box.length) return;
+    if(hdrPopI == "wx") {
+      dev = cfg.s.wxdev; ico = $("#tl-wx .tl-iw").prop("outerHTML") || ""; title = "Wetter"; val = $("#tl-wx").attr("title") || "";
+    } else {
+      if(!h) { hdrPopClose(); return; }
+      var r = h.r || "state", v = rv(h.d, r), a = alState(h), y = v === undefined ? null : hdrFmt(v, h);
+      dev = h.d; title = (a.on && h.at) || h.l || h.d;
+      val = hdrGone[h.d] ? "Ger\u00e4t nicht gefunden" : y ? y[0]+(y[1] ? "\u00a0"+y[1] : "") : "kein Wert";
+      ico = hdrIcon(h.i || (a.on ? (h.al == "info" ? "m-bell" : "h-smoke") : ""));
+      if(a.on) {
+        lv = h.al;
+        info.push({ info:"Info", warn:"Warnung", alarm:"Alarm" }[h.al]+(a.k == "on" ? " \u2013 noch nicht quittiert" : a.k == "ack" ? " \u2013 quittiert" : ""));
+        if(a.k == "on") ack = '<button type="button" class="tl-btn tl-primary" data-alack="'+esc(alId(h))+'">Quittieren</button>';
+      }
+      // Zeit nur, solange sie zum gezeigten Wert gehoert
+      if(hdrPopT && hdrPopT.indexOf(v+"|") == 0) info.push("Stand: "+hdrPopT.slice(String(v).length + 1));
+      info.push(h.d+":"+r);
+    }
+    var html = '<div class="tl-hph">'+ico+'<b>'+esc(title)+'</b><button type="button" class="tl-x" data-hpx aria-label="Schlie\u00dfen">'+ic("h-del")+'</button></div>'+
+      '<div class="tl-hpv">'+esc(val)+'</div>'+info.map(function(t){ return '<div class="tl-hpi">'+esc(t)+'</div>'; }).join("")+
+      '<div class="tl-hpb">'+ack+(dev && !hdrGone[dev] ? '<a class="tl-btn" href="'+esc(root()+"?detail="+encodeURIComponent(dev))+'">Ger\u00e4t \u00f6ffnen</a>' : '')+'</div>';
+    if(box.data("h") !== html) box.data("h", html).attr("data-lv", lv).html(html);
+    var hb = $("#hdr")[0].getBoundingClientRect(), W = document.documentElement.clientWidth, w = box.outerWidth();
+    var e = hdrPopEl && hdrPopEl.getBoundingClientRect(), x = e ? e.left + e.width/2 - w/2 : W - w - 8;
+    if(!box.data("pos")) box.data("pos", 1).css({ top:hb.bottom + 6, left:Math.max(8, Math.min(W - w - 8, x)) });
+  }
+  function hdrPopBind() {
+    $("#tl-hinfo").on("click", ".tl-hi:not(#tl-clock)", function(){ hdrPopOpen(this, this.id == "tl-wx" ? "wx" : this._tlI); })
+      .on("keydown", ".tl-hi:not(#tl-clock)", function(e){ if(e.key == "Enter" || e.key == " ") { e.preventDefault(); this.click(); } });
+    $(document).on("click", "#tl-hpop [data-hpx]", hdrPopClose)
+      .on("click", "#tl-hpop [data-alack]", function(){ alAck(this.getAttribute("data-alack")); })
+      .on("keydown", function(e){ if(e.key == "Escape" && hdrPopI !== null) hdrPopClose(); })
+      .on("pointerdown", function(e){ if(hdrPopI !== null && !$(e.target).closest("#tl-hpop,#tl-hbar").length) hdrPopClose(); });
+    $(window).on("resize", function(){ if(hdrPopI !== null) hdrPopClose(); });
+  }
+
+  // ---------------------------------------------------------------- Meldungen (Info / Warnung / Alarm)
+  // Regel am Kopfzeilen-Wert: al=Stufe, ao=Vergleich, av=Vergleichswert, at=Text, am=erst nach x Minuten,
+  // ah=nur bei Meldung anzeigen, as=Ton. Info und Warnung gelten, solange die Bedingung zutrifft.
+  // Ein Alarm bleibt stehen, bis er quittiert ist. Sein Zustand liegt als Reading am FHEMWEB-Geraet
+  // (tl_alarm_...: "on <Zeit>" | "ack <Zeit>" | "off") und kommt per Inform auf alle offenen Seiten.
+  var AL_DELAY = 500;                            // ms: so lange muss die Bedingung mindestens zutreffen (gegen Flackern)
+  function alWait(h) { return Math.max((+h.am || 0)*60000, AL_DELAY); }
+  var hdrBatch = false, alReady = false, alT = null, alCount = 0, alRules = [], alSince = null, alTestE = null, alSig = null;
+  function alId(h) {
+    var k = [h.d, h.r || "state", h.ao || "=", h.av || ""].join("|"), n = 5381;
+    for(var i = 0; i < k.length; i++) n = ((n*33) ^ k.charCodeAt(i)) >>> 0;
+    return "tl_alarm_"+(h.d+"_"+(h.r || "state")).replace(/[^\w.]/g, "_").slice(0, 40)+"_"+n.toString(36);
+  }
+  function alNow() {
+    var n = new Date(), p = function(x){ return ("0"+x).slice(-2); };
+    return n.getFullYear()+"-"+p(n.getMonth()+1)+"-"+p(n.getDate())+" "+p(n.getHours())+":"+p(n.getMinutes());
+  }
+  // gespeicherte Regeln: nur sie loesen Alarme aus, nicht halb eingetippte in den Einstellungen
+  function alSaved() { alRules = cfg ? JSON.parse(JSON.stringify(hdrList().filter(function(h){ return h.al; }))) : []; }
+  function alRaw(h) {
+    if(!h.al || h.av === undefined || h.av === "" || hdrGone[h.d]) return undefined;
+    return testRule(rv(h.d, h.r || "state"), h.ao || "=", h.av);
+  }
+  // "erst nach x Minuten": seit wann trifft es zu? Bleibt ueber Seitenwechsel erhalten (FHEM laedt die Seite neu)
+  function alStart(R) {
+    if(!alSince) try { alSince = JSON.parse(localStorage.getItem("tl_alsince")) || {}; } catch(e) {}
+    alSince = alSince || {};
+    var now = Date.now();
+    hdrList().forEach(function(h){
+      if(!h.al || !alRaw(h)) return;
+      // ohne eigene Minuten: was beim Laden der Seite schon ansteht, gleich zeigen
+      if(!+h.am) { if(!alReady) alSince[alId(h)] = { t:0, s:now }; return; }
+      var id = alId(h), age = R[h.d] && +R[h.d][(h.r || "state")+"~"];
+      if(!alSince[id] || now - alSince[id].s > 120000) alSince[id] = { t:now - (age || 0)*1000, s:now };
+    });
+    alReady = true;
+  }
+  function alOn(h) {
+    var raw = alRaw(h), id = alId(h), now = Date.now();
+    if(!raw) { if(alSince) delete alSince[id]; return raw; }
+    if(!alSince) return false;
+    if(!alSince[id]) alSince[id] = { t:now, s:now };
+    alSince[id].s = now;
+    return now >= alSince[id].t + alWait(h);
+  }
+  function alState(h) {
+    if(!h.al || !alReady) return { on:false };
+    var k = h.al == "alarm" ? String(rv(webName, alId(h)) || "off").split(" ")[0] : "";
+    return { on:alOn(h) === true || k == "on", k:k };
+  }
+  function alSet(id, v) {
+    setRv(webName, id, v);                                 // sofort hier, per Inform auf den anderen Geraeten
+    if(webName) fhemPost("setreading "+webName+" "+id+" "+v);
+  }
+  function alEval() {
+    if(!alReady || !cfg) return;
+    clearTimeout(alT);
+    var wait = Infinity, open = [], lv = {}, seen = {}, now = Date.now();
+    alRules.forEach(function(h){
+      var id = alId(h), on = alOn(h), raw = alRaw(h);
+      if(raw && !on) wait = Math.min(wait, Math.max(20, alSince[id].t + alWait(h) - now + 10));
+      if(raw && +h.am) wait = Math.min(wait, 30000);
+      if(h.al == "alarm" && !seen[id]) {
+        seen[id] = 1;
+        var st = String(rv(webName, id) || "off"), k = st.split(" ")[0];
+        if(on && k != "on" && k != "ack") { st = "on "+alNow(); k = "on"; alSet(id, st); }
+        else if(raw === false && k == "ack") { alSet(id, "off"); k = "off"; }   // vorbei: darf wieder ausloesen
+        if(k == "on") { open.push({ id:id, h:h, t:st.slice(3), raw:raw }); on = true; }
+      }
+      if(on && h.al != "info" && lv[h.d] != "alarm") lv[h.d] = h.al;
+    });
+    // noch nicht gespeicherte Regeln in den Einstellungen: Vorschau nach derselben Wartezeit
+    if($(".tl-hrow").length) hdrList().forEach(function(h){ if(alRaw(h) && !alOn(h)) wait = Math.min(wait, AL_DELAY + 10); });
+    if(wait < Infinity) {
+      alT = setTimeout(hdrDraw, wait);
+      try { localStorage.setItem("tl_alsince", JSON.stringify(alSince)); } catch(e) {}
+    }
+    $("tr.tl-tile").each(function(){
+      var l = lv[this.getAttribute("data-dev")];
+      $(this).toggleClass("tl-al-warn", l == "warn").toggleClass("tl-al-alarm", l == "alarm");
+    });
+    if(alTestE) open.unshift(alTestE);
+    alBanner(open);
+  }
+  function alBanner(open) {
+    var box = $("#tl-alarm"), today = alNow().slice(0, 10);
+    var rows = open.map(function(o){
+      var h = o.h, v = o.id == "test" ? undefined : rv(h.d, h.r || "state"), y = v === undefined ? null : hdrFmt(v, h);
+      var t = o.t.slice(0, 10) == today ? o.t.slice(11) : o.t.slice(8, 10)+"."+o.t.slice(5, 7)+". "+o.t.slice(11);
+      return '<div class="tl-alr">'+hdrIcon(h.i || "h-smoke")+
+        '<div class="tl-alx"><b>'+esc(h.at || h.l || h.d)+'</b><small>'+(o.id == "test" ? "Test" : "seit "+esc(t)+" Uhr"+
+          (y ? " \u00b7 "+esc(y[0]+(y[1] ? "\u00a0"+y[1] : "")) : "")+(o.raw === false ? " \u00b7 inzwischen wieder normal" : ""))+'</small></div>'+
+        '<button type="button" data-alack="'+esc(o.id)+'">Quittieren</button></div>';
+    }).join("");
+    if(rows && open.length > 1) rows += '<div class="tl-alr tl-alall"><button type="button" data-alack="*">Alle quittieren</button></div>';
+    if(rows) rows += '<button type="button" class="tl-almute" hidden>Ton ist vom Browser blockiert \u2013 hier tippen</button>';
+    alSound(open.some(function(o){ return o.h.as; }));
+    if(rows === (alSig || "")) return;
+    var more = rows && !alSig;
+    alSig = rows;
+    if(!rows) box.remove();
+    else {
+      if(!box.length) box = $('<div id="tl-alarm" role="alert"></div>').appendTo("body")
+        .on("click", "[data-alack]", function(){ alAck(this.getAttribute("data-alack")); });
+      box.html(rows);
+    }
+    alHeight();
+    alSnd.show();
+    if(more) Motion.alarm();                               // Standby-Vorhang weg
+  }
+  function alAck(id) {                                     // id, "*" = alle, "test" = Probealarm
+    if(id == "test" || id == "*") alTestE = null;
+    alRules.forEach(function(h){
+      var i = alId(h);
+      if((id == "*" || id == i) && h.al == "alarm" && /^on/.test(rv(webName, i) || "")) alSet(i, "ack "+alNow());
+    });
+    hdrDraw();
+  }
+  function alHeight() {
+    var e = $("#tl-alarm")[0];
+    document.documentElement.style.setProperty("--tl-alh", (e ? e.offsetHeight : 0)+"px");
+  }
+  $(window).on("resize", alHeight);
+  var alSnd = { ctx:null, t:null, show:function(){
+    $("#tl-alarm .tl-almute").prop("hidden", !(alSnd.t && alSnd.ctx && alSnd.ctx.state == "suspended")); alHeight(); } };
+  function alSound(on) {
+    if(!on) { clearInterval(alSnd.t); alSnd.t = null; return; }
+    if(alSnd.t) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return;
+    if(!alSnd.ctx) {
+      alSnd.ctx = new AC();
+      alSnd.ctx.onstatechange = alSnd.show;
+      // Browser erlauben Ton erst nach einer Beruehrung der Seite
+      document.addEventListener("pointerdown", function(){ if(alSnd.t && alSnd.ctx.state == "suspended") alSnd.ctx.resume(); }, true);
+    }
+    var beep = function(){
+      var c = alSnd.ctx;
+      if(c.state != "running") { alSnd.show(); return; }
+      [[0, 880], [.22, 660], [.44, 880]].forEach(function(x){
+        var o = c.createOscillator(), g = c.createGain(), t = c.currentTime + x[0];
+        o.type = "triangle"; o.frequency.value = x[1];
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.35, t + .02);
+        g.gain.setValueAtTime(.35, t + .16); g.gain.linearRampToValueAtTime(0, t + .2);
+        o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + .21);
+      });
+    };
+    alSnd.t = setInterval(beep, 2500); setTimeout(beep, 50);
+  }
+  // Passt nicht alles in die Zeile: Sichtbereich in gleich breite Felder teilen (so viele Werte wie ganz
+  // hineinpassen), beim Wischen rastet ein Feld ein. Ein aussergewoehnlich breiter Wert belegt mehrere Felder.
+  var hdrCell = 0, hdrPos = null;
+  function hdrFit() {
+    var w = $("#tl-hbar"), scr = $("#tl-hscr")[0];
+    if(!scr) return;
+    var it = $(scr).find(".tl-hi").not("[hidden]").get(), gap = window.innerWidth <= 600 ? 6 : 16;
+    if(!it.length) return;
+    var ws = it.map(function(e){ var c = e.firstElementChild; return c ? Math.ceil(c.getBoundingClientRect().width) + gap : 0; });
+    var sum = ws.reduce(function(a, b){ return a + b; }, 0);
+    if(!ws.some(function(x){ return x > gap; })) return;      // gerade ausgeblendet (Befehlszeile aktiv)
+    w[0].style.width = sum+"px";
+    var avail = w[0].clientWidth, ovf = avail < sum - 1;
+    w.toggleClass("tl-ovf", ovf);
+    if(!ovf) { hdrCell = 0; it.forEach(function(e, i){ e.style.width = ws[i]+"px"; }); scr._tlUpd(); return; }
+    var idx = hdrCell ? Math.round(scr.scrollLeft/hdrCell) : null, V = scr.clientWidth;
+    if(idx === null) { if(hdrPos === null) try { hdrPos = +sessionStorage.getItem("tl_hpos") || 0; } catch(e) {} idx = hdrPos || 0; }
+    var med = ws.slice().sort(function(a, b){ return a - b; })[Math.floor((ws.length - 1)*.7)];
+    var n = Math.max(1, Math.floor(V/med)), cell = V/n, old = hdrCell;
+    it.forEach(function(e, i){
+      var wd = (cell*Math.min(n, Math.ceil(ws[i]/cell - .02))).toFixed(2)+"px";
+      if(e.style.width !== wd) e.style.width = wd;
+    });
+    hdrCell = cell;
+    if(Math.abs(old - cell) > .5) scr.scrollTo({ left:idx*cell, behavior:"auto" });
+    scr._tlUpd();
   }
   function wxKind(t) {
     t = String(t || "").toLowerCase();
@@ -1200,30 +1669,25 @@ var tl = (function($){
     if(neff < 75) return night ? "moon" : "pcloud";
     return "cloud";
   }
-  function wxLoad() {
-    var s = cfg.s, wx = $("#tl-wx"), my = wxKey;
-    if(typeof FW_cmd != "function" || !s.wxdev) return;
-    var tr = s.wxtemp || "temperature", cr = s.wxcond || "icon";
+  function wxDraw() {
+    var s = cfg.s, wx = $("#tl-wx"), d = s.wxdev;
+    clearTimeout(wxT);
+    if(!s.wx || !d) { wx.prop("hidden", true).empty(); return; }
+    if(hdrGone[d]) { wx.prop("hidden", false).html('<span class="tl-wxerr" title="Ger\u00e4t \u201e'+esc(d)+'\u201c nicht gefunden">?</span>').wrapInner('<span class="tl-hii"></span>'); return; }
+    var tr = s.wxtemp || "temperature", cr = s.wxcond || "icon", H = wxHour(), k;
+    var t = parseFloat(rv(d, tr)), c = rv(d, cr) !== undefined ? rv(d, cr) : rv(d, "condition");
     // DWD_OpenData: Vorhersage je Stunde (fc0_<Stunde>_TTT ...) -> aktuelle Stunde nehmen
-    var H = "fc0_"+new Date().getHours()+"_", dw = ["TTT","ww","wwd","Neff","SunUp"].map(function(x){ return H+x; }).join(" ");
-    FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 "+s.wxdev+" "+tr+" "+cr+" condition "+dw)+"&XHR=1", function(data){
-      if(my != wxKey) return;
-      var R = null;
-      try { R = JSON.parse(data).Results[0].Readings; } catch(e) {}
-      if(!R) wx.prop("hidden", false).html('<span class="tl-wxerr" title="Ger\u00e4t \u201e'+esc(s.wxdev)+'\u201c nicht gefunden">?</span>');
-      else {
-        var v = function(r){ return R[r] ? R[r].Value : undefined; };
-        var t = parseFloat(v(tr)), c = v(cr) !== undefined ? v(cr) : v("condition"), k;
-        if(v(H+"TTT") !== undefined && (v(tr) === undefined || tr == "temperature")) {   // DWD_OpenData
-          t = parseFloat(v(H+"TTT")); c = v(H+"wwd") || "";
-          k = wxDwd(+v(H+"ww"), +v(H+"Neff"), v(H+"SunUp") == "0");
-        } else k = wxKind(c);
-        wx.prop("hidden", false).attr("title", (c || "")+(isNaN(t) ? "" : ", "+t+" \u00b0C"))
-          .html(ic("w-"+k)+(isNaN(t) ? "" : '<b>'+Math.round(t)+'\u00b0</b>'));
-      }
-      $("#tl-hinfo").prop("hidden", $("#tl-clock").prop("hidden") && wx.prop("hidden"));
-      wxT = setTimeout(wxLoad, 5*60000);
-    });
+    if(rv(d, H+"TTT") !== undefined && (rv(d, tr) === undefined || tr == "temperature")) {
+      t = parseFloat(rv(d, H+"TTT")); c = rv(d, H+"wwd") || "";
+      k = wxDwd(+rv(d, H+"ww"), +rv(d, H+"Neff"), rv(d, H+"SunUp") == "0");
+      // zur vollen Stunde gilt ein anderes Reading: genau dann einmal nachlesen
+      var n = new Date();
+      wxT = setTimeout(hdrLoad, 3600000 - (n.getMinutes()*60 + n.getSeconds())*1000 + 2000);
+    } else if(isNaN(t) && c === undefined) { wx.prop("hidden", true).empty(); return; }   // noch nichts geladen
+    else k = wxKind(c);
+    var deg = isNaN(t) ? "" : Math.round(t) || 0;        // "|| 0": kein "-0"
+    wx.prop("hidden", false).attr("title", (c || "")+(deg === "" ? "" : ", "+String(t).replace(".", ",")+" \u00b0C"))
+      .html('<span class="tl-hii">'+ic("w-"+k)+(deg === "" ? "" : '<span class="tl-hv"><b>'+deg+'</b><small>\u00b0C</small></span>')+'</span>');
   }
 
   // ---------------------------------------------------------------- Chrome
@@ -1345,7 +1809,7 @@ var tl = (function($){
     $("#tl-fs").toggle(lsb("tl_fs", false) && FullScr.supported());
     $("#tl-raw").toggle(lsb("tl_rawEdit", true));
     var w = $("#tl-actions").outerWidth() || 0;
-    $("#hdr").css("padding-right", (w + 24)+"px");
+    $("#hdr").css("padding-right", (w + (window.innerWidth <= 600 ? 12 : 24))+"px");
   }
 
   // ================================================================ Extras aus f18
@@ -1655,6 +2119,45 @@ var tl = (function($){
     save(); relayout(true);
   }
 
+  // ---------------------------------------------------------------- waagrecht scrollbare Leiste
+  // Beobachter erst im naechsten Bild auswerten: aendert er sofort selbst Groessen, meldet der Browser
+  // "ResizeObserver loop ..." - und FHEM macht daraus ein Popup
+  function soon(fn) { var q = 0; return function(){ if(!q) q = requestAnimationFrame(function(){ q = 0; fn(); }); }; }
+  // Rahmen um el: Pfeil links/rechts nur, wenn dort noch etwas kommt (dazu blendet die Leiste an der Seite aus).
+  // Antippen blaettert, Mausrad scrollt waagrecht. step() = Strecke fuer ein Mausrad-Raster (Standard: frei).
+  function hScroller(el, id, step) {
+    var w = $('<div class="tl-sc"></div>').attr("id", id).insertBefore(el), wheelT = 0;
+    var btn = function(d, n, t){
+      return $('<button type="button" class="tl-scb" tabindex="-1"></button>').attr({ title:t, "aria-label":t }).html(ic(n))
+        .on("click", function(e){ e.stopPropagation(); el.scrollBy({ left:d*el.clientWidth*(step ? 1 : .75), behavior:"smooth" }); });
+    };
+    w.append(btn(-1, "h-left", "weiter links"), el, btn(1, "h-right", "weiter rechts"));
+    $(el).addClass("tl-scr");
+    var upd = function(){
+      var W = w[0].clientWidth;
+      if(!W) return;                                       // gerade ausgeblendet
+      if(!step) {
+        var cs = getComputedStyle(w[0]);
+        w.toggleClass("tl-ovf", el.scrollWidth > W - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 1);
+      }
+      var ovf = w.hasClass("tl-ovf"), x = el.scrollLeft;
+      w.toggleClass("tl-morel", ovf && x > 3).toggleClass("tl-morer", ovf && x + el.clientWidth < el.scrollWidth - 3);
+    };
+    el.addEventListener("scroll", upd, { passive:true });
+    el.addEventListener("wheel", function(e){
+      if(!w.hasClass("tl-ovf") || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      var d = e.deltaY > 0 ? 1 : -1;
+      if(!w.hasClass(d > 0 ? "tl-morer" : "tl-morel")) return;   // am Ende: Seite normal scrollen
+      e.preventDefault();
+      if(!step) { el.scrollBy({ left:e.deltaY, behavior:"auto" }); return; }
+      if(Date.now() - wheelT < 180) return;
+      wheelT = Date.now(); el.scrollBy({ left:d*step(), behavior:"smooth" });
+    }, { passive:false });
+    if(window.ResizeObserver) new ResizeObserver(soon(function(){ if(el._tlFit) el._tlFit(); upd(); })).observe(w[0]);
+    el._tlUpd = upd;
+    return w;
+  }
+
   // ---------------------------------------------------------------- Gruppen als Seiten
   // Einstellung "jede Gruppe eine Seite": im Raum ist immer nur eine Gruppe zu sehen, oben eine Leiste
   // mit allen Gruppen; Wischen links/rechts oder Pfeiltasten blaettern. Im Bearbeitungsmodus alle Gruppen.
@@ -1667,7 +2170,7 @@ var tl = (function($){
   function gpUpdate() {
     var on = gpOn(), grps = $(".tl-groups .tl-grp"), bar = $("#tl-gtabs");
     $("body").toggleClass("tl-gpages", on);
-    if(!on) { grps.removeClass("tl-gpoff"); bar.remove(); gpSig = null; return; }
+    if(!on) { grps.removeClass("tl-gpoff"); $("#tl-gbar").remove(); gpSig = null; return; }
     var pages = gpPages(), keys = pages.map(function(g){ return g.getAttribute("data-grp"); });
     var k = gpKey, ed = gpEdit();
     if(k == "*" && !ed) k = null;                       // "Alle" gibt es nur beim Bearbeiten
@@ -1679,16 +2182,32 @@ var tl = (function($){
     var sig = keys.map(grpName).join("|")+"#"+k+(ed ? "E" : "");
     if(sig === gpSig && bar.length) return;
     gpSig = sig;
-    if(!bar.length) bar = $('<nav id="tl-gtabs" role="tablist" aria-label="Gruppen"></nav>').insertBefore(".tl-groups")
-      .on("click", "button", function(){ gpGo(this.getAttribute("data-k")); });
-    bar.prop("hidden", keys.length < 2 && !ed).empty();
+    if(!bar.length) {
+      bar = $('<nav id="tl-gtabs" role="tablist" aria-label="Gruppen"></nav>').insertBefore(".tl-groups")
+        .on("click", "button", function(){ gpGo(this.getAttribute("data-k")); });
+      hScroller(bar[0], "tl-gbar");
+      // Breite steht beim Laden erst nach und nach fest: aktive Gruppe mittig halten, bis jemand selbst scrollt
+      $("#tl-gbar").on("pointerdown wheel touchstart", function(){ bar[0]._tlUser = 1; });
+      bar[0]._tlFit = function(){ if(!bar[0]._tlUser) { bar[0]._tlUpd(); gpCenter(bar[0], "auto"); } };
+    }
+    $("#tl-gbar").prop("hidden", keys.length < 2 && !ed);
+    var x0 = bar[0].scrollLeft, same = !bar.children().length || bar.children(".active").attr("data-k") === k;
+    bar.empty();
     (ed ? keys.concat(["*"]) : keys).forEach(function(key){
       $('<button type="button" role="tab"></button>').attr({ "data-k": key, "aria-selected": key === k })
         .toggleClass("active", key === k).toggleClass("tl-gpallbtn", key == "*")
         .text(key == "*" ? "Alle (verschieben)" : grpName(key)).appendTo(bar);
     });
     var a = bar.children(".active")[0];
-    if(a) bar[0].scrollLeft = a.offsetLeft - (bar[0].clientWidth - a.offsetWidth)/2;
+    bar[0]._tlUpd();
+    // aktive Gruppe in die Mitte - von der bisherigen Stelle aus, beim ersten Mal ohne Bewegung
+    bar[0].scrollTo({ left:x0, behavior:"auto" });
+    if(a) gpCenter(bar[0], same ? "auto" : "smooth");
+    bar[0]._tlUpd();
+  }
+  function gpCenter(el, how) {
+    var a = $(el).children(".active")[0];
+    if(a) el.scrollTo({ left:a.offsetLeft - (el.clientWidth - a.offsetWidth)/2, behavior:how });
   }
   function gpGo(k) {
     if(k === gpKey) return;
@@ -2176,25 +2695,15 @@ var tl = (function($){
   }
   // Startwerte der benoetigten Readings in einem Rutsch holen
   function loadRuleReadings() {
-    if(typeof FW_cmd != "function") return;
     var need = {};
     $("tr.tl-tile").each(function(){
       var rule = ruleOf($(this));
       if(rule) (need[$(this).attr("data-dev")] = need[$(this).attr("data-dev")] || {})[rule.r] = 1;
     });
-    var devs = Object.keys(need);
-    if(!devs.length) return;
-    var rds = {};
-    devs.forEach(function(d){ for(var r in need[d]) rds[r] = 1; });
-    FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 "+devs.join(",")+" "+Object.keys(rds).join(" "))+"&XHR=1",
-      function(data){
-        try {
-          JSON.parse(data).Results.forEach(function(res){
-            for(var r in res.Readings || {}) setRv(res.Name, r, res.Readings[r].Value);
-          });
-        } catch(e) { return; }
-        $("tr.tl-tile").each(function(){ var u = $(this).data("tlUpd"); if(u) u(); });
-      });
+    fwReadings(need, function(R){
+      for(var d in R) for(var r in R[d] || {}) setRv(d, r, R[d][r]);
+      $("tr.tl-tile").each(function(){ var u = $(this).data("tlUpd"); if(u) u(); });
+    });
   }
   if(typeof FW_widgets == "object")
     FW_widgets.tilesActive = { updateLine: function(d){
@@ -4195,10 +4704,12 @@ var tl = (function($){
       var v = r ? rv(dev, r) : undefined;
       $(f).find("[data-actnow]").text(r ? (r+" = "+(v === undefined ? "?" : v)+"  \u2192  "+
         (tr.hasClass("tl-on") ? "aktiv" : "nicht aktiv")) : (tr.hasClass("tl-on") ? "aktiv" : "nicht aktiv"));
-      if(r && v === undefined && typeof FW_cmd == "function")        // Wert nachladen
-        FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 "+dev+" "+r)+"&XHR=1", function(data){
-          try { var res = JSON.parse(data).Results[0]; if(res.Readings[r]) { setRv(dev, r, res.Readings[r].Value); tr.data("tlUpd")(); showActNow(); } } catch(e) {}
+      if(r && v === undefined) {                                     // Wert nachladen
+        var one = {}; one[dev] = {}; one[dev][r] = 1;
+        fwReadings(one, function(R){
+          if(R[dev] && R[dev][r] !== undefined) { setRv(dev, r, R[dev][r]); tr.data("tlUpd")(); showActNow(); }
         });
+      }
     };
     $(f).find(".tl-actrule").toggle(f.actmode.value == "rule");
     showActNow();
@@ -4285,6 +4796,166 @@ var tl = (function($){
     });
   }
 
+  // ---------------------------------------------------------------- Einstellungen: Werte in der Kopfzeile
+  var HICONS = [
+    ["Energie", {"h-pv":"PV / Solar", "h-grid":"Stromnetz", "m-bolt":"Strom / Leistung", "m-battery":"Batterie", "h-charge":"Batterie l\u00e4dt", "h-wallbox":"Wallbox", "h-car":"Auto", "h-plug":"Steckdose", "h-gas":"Gas", "h-euro":"Kosten"}],
+    ["Klima & Wasser", {"h-temp":"Temperatur", "h-drop":"Feuchte / Wasser", "m-flame":"Heizung", "h-radiator":"Heizk\u00f6rper", "h-heatpump":"W\u00e4rmepumpe", "h-boiler":"Warmwasserspeicher", "h-fan":"L\u00fcfter", "h-snow":"K\u00fchlen / Frost", "h-tap":"Wasserhahn", "m-bath":"Bad", "h-pool":"Pool"}],
+    ["Wetter", {"w-sun":"Sonne", "w-moon":"Mond", "w-pcloud":"Heiter bis wolkig", "w-cloud":"Wolke / CO2", "w-rain":"Regen", "w-snow":"Schnee", "w-storm":"Gewitter", "w-fog":"Nebel", "h-wind":"Wind", "h-umbrella":"Regenschirm", "h-sunrise":"Sonnenaufgang", "h-sunset":"Sonnenuntergang"}],
+    ["Haus & Sicherheit", {"m-home":"Haus", "m-door":"T\u00fcr", "m-window":"Fenster", "h-blind":"Rollo", "h-garage":"Garage", "h-lock":"Schloss", "h-shield":"Alarmanlage", "h-smoke":"Warnung / Rauch", "h-motion":"Bewegung", "h-camera":"Kamera", "m-bell":"Klingel", "m-bulb":"Licht"}],
+    ["Ger\u00e4te & Garten", {"m-washer":"Waschmaschine", "m-pot":"Kochen", "m-monitor":"Bildschirm", "h-music":"Musik", "h-vacuum":"Saugroboter", "h-mower":"M\u00e4hroboter", "m-leaf":"Pflanze", "h-tree":"Baum", "m-cpu":"System", "h-server":"Server", "h-wifi":"WLAN", "m-radio":"Funk"}],
+    ["Alltag & Werte", {"h-user":"Person", "h-pet":"Haustier", "h-heart":"Gesundheit", "h-trash":"M\u00fcll", "h-mail":"Post", "h-calendar":"Kalender", "h-phone":"Telefon", "h-clock":"Zeit", "h-up":"Hoch", "h-down":"Runter", "m-gauge":"Druck / Messwert", "m-activity":"Aktivit\u00e4t", "m-chart":"Verlauf"}]
+  ];
+  // Vorschlag fuer Icon und Einheit nach dem Reading-Namen (nur wenn beides noch leer ist)
+  var HGUESS = [
+    [/temp|^tt/i, "h-temp", "\u00b0C"], [/(^|[_.-])soc($|[_.-])|ladezustand/i, "m-battery", "%"],
+    [/(pv|solar).*(energy|energie|total|kwh|ertrag|yield)/i, "h-pv", "kWh"], [/^pv|solar|photovolt|sun_?power/i, "h-pv", "W"],
+    [/(grid|netz|einspeis|bezug).*(power|leistung)|(power|leistung).*(grid|netz)/i, "h-grid", "W"],
+    [/humid|feucht/i, "h-drop", "%"], [/batter|^soc/i, "m-battery", "%"],
+    [/energy|energie|total|kwh/i, "h-plug", "kWh"], [/power|leistung|consumption|watt/i, "m-bolt", "W"],
+    [/wind/i, "h-wind", "km/h"], [/press|luftdruck/i, "m-gauge", "hPa"], [/rain|regen/i, "w-rain", "mm"],
+    [/co2/i, "w-cloud", "ppm"], [/lumi|illum|bright|lux/i, "w-sun", "lx"], [/volt|spannung/i, "m-bolt", "V"]
+  ];
+  function hdrRow(h) {
+    var inp = function(k, ph, lbl, list){
+      return '<input type="text" data-h="'+k+'" value="'+esc(h[k])+'" placeholder="'+ph+'" aria-label="'+lbl+'"'+
+             (list ? ' list="'+list+'"' : '')+' autocomplete="off" autocapitalize="off" spellcheck="false">';
+    };
+    return '<div class="tl-hrow" data-i="'+esc(h.i)+'">'+
+      '<button type="button" class="tl-hib" data-hpick title="Icon w\u00e4hlen" aria-label="Icon w\u00e4hlen" aria-expanded="false">'+(hdrIcon(h.i) || ic("m-plus"))+'</button>'+
+      inp("d", "Ger\u00e4t", "Ger\u00e4t", "tl-hdevs")+inp("r", "Reading (state)", "Reading", "tl-hrds")+
+      '<div class="tl-hrow2">'+inp("l", "Name", "Beschriftung")+inp("u", "Einheit", "Einheit", "tl-hunits")+
+        '<select data-h="n" aria-label="Nachkommastellen" title="Nachkommastellen (auto = wie im Reading)">'+
+          [["", "auto"], ["0", "0"], ["1", "0,0"], ["2", "0,00"]].map(function(o){
+            return '<option value="'+o[0]+'"'+(String(h.n === undefined ? "" : h.n) == o[0] ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+'</select>'+
+        '<button type="button" class="tl-x tl-hup" data-hmv="-1" title="nach vorne" aria-label="nach vorne">'+ic("h-up")+'</button>'+
+        '<button type="button" class="tl-x" data-hmv="1" title="nach hinten" aria-label="nach hinten">'+ic("h-down")+'</button>'+
+        '<button type="button" class="tl-x tl-hdel" data-hdel title="Entfernen" aria-label="Entfernen">'+ic("h-del")+'</button></div>'+
+      '<button type="button" class="tl-hrb" data-hrule aria-expanded="false">'+ic("m-bell")+'<span></span></button>'+
+      '<div class="tl-hal" hidden>'+
+        '<select data-h="al" aria-label="Stufe">'+[["", "keine Meldung"], ["info", "Info"], ["warn", "Warnung"], ["alarm", "Alarm (quittieren)"]].map(function(o){
+          return '<option value="'+o[0]+'"'+((h.al || "") == o[0] ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+'</select>'+
+        '<div class="tl-hal2">'+
+          '<span>wenn Wert</span><select data-h="ao" aria-label="Vergleich">'+Object.keys(OPS).map(function(o){
+            return '<option value="'+esc(o)+'"'+((h.ao || "=") == o ? " selected" : "")+'>'+esc(OPS[o])+'</option>'; }).join("")+'</select>'+
+          inp("av", "z.B. open oder 20", "Vergleichswert")+
+          '<span>Text</span>'+inp("at", "z.B. Fenster Bad offen", "Text der Meldung").replace("<input", '<input class="tl-hw"')+
+          '<span>erst nach</span><input type="number" min="0" max="1440" step="1" data-h="am" value="'+esc(h.am)+'" placeholder="0" aria-label="Minuten"><span>Minuten</span>'+
+          '<label class="tl-chk"><input type="checkbox" data-h="ah"'+(h.ah ? " checked" : "")+'> nur bei Meldung anzeigen</label>'+
+          '<label class="tl-chk tl-hala"><input type="checkbox" data-h="as"'+(h.as ? " checked" : "")+'> mit Ton'+
+            '<button type="button" class="tl-btn tl-mini" data-altest>Testen</button></label>'+
+        '</div></div>'+
+      '<div class="tl-hpick" hidden><div class="tl-hgrid"><button type="button" data-hi="" title="kein Icon">\u2013</button>'+
+        HICONS.map(function(g){ return '<span class="tl-hgh">'+esc(g[0])+'</span>'+Object.keys(g[1]).map(function(k){
+          return '<button type="button" data-hi="'+k+'" title="'+esc(g[1][k])+'" aria-label="'+esc(g[1][k])+'">'+ic(k)+'</button>'; }).join(""); }).join("")+'</div>'+
+        '<input type="text" class="tl-ls" data-hown value="'+(h.i && !P.hasOwnProperty(h.i) ? esc(h.i) : '')+'" placeholder="oder FHEM-Icon / Emoji, z.B. temp_outside" aria-label="FHEM-Icon oder Emoji">'+
+        '<div class="tl-hint" data-hhint></div></div></div>';
+  }
+  function hdrSettings(s) {
+    return '<div class="tl-field"><span class="tl-lh">Eigene Werte<small>beliebige Readings, live</small></span>'+
+      '<div class="tl-hrows">'+($.isArray(s.hdr) ? s.hdr : []).map(hdrRow).join("")+'</div>'+
+      '<datalist id="tl-hdevs"></datalist><datalist id="tl-hrds"></datalist><datalist id="tl-hunits">'+
+        ["\u00b0C","%","W","kW","kWh","V","A","km/h","m/s","hPa","mm","lx","ppm","\u20ac","l","m\u00b3","min"].map(function(u){ return '<option value="'+u+'">'; }).join("")+'</datalist>'+
+      '<button type="button" class="tl-btn" data-hadd>+ Wert hinzuf\u00fcgen</button>'+
+      ($("body").attr("longpoll") == "0" ? '<div class="tl-hint" style="margin-top:0">An diesem FHEMWEB ist longpoll abgeschaltet \u2013 die Werte aktualisieren sich nur beim Laden der Seite.</div>' : '')+
+      '</div>';
+  }
+  function hdrRead(f) {
+    return $(f).find(".tl-hrow").map(function(){
+      var o = {}, i = this.getAttribute("data-i");
+      $(this).find("[data-h]").each(function(){ var v = this.type == "checkbox" ? (this.checked ? "1" : "") : $.trim(this.value); if(v !== "") o[this.getAttribute("data-h")] = v; });
+      if(i) o.i = i;
+      if(!o.al) ["ao","av","at","am","ah","as"].forEach(function(k){ delete o[k]; });
+      return o.d ? o : null;                               // ohne Geraet: Zeile (noch) nicht speichern
+    }).get();
+  }
+  function bindHdrSettings(f, read) {
+    var devsDone = false, rdDev = null;
+    var setIcon = function(row, i){
+      row.attr("data-i", i).find("[data-hpick]").html(hdrIcon(i) || ic("m-plus"));
+      row.find("[data-hi]").removeClass("active").filter(function(){ return this.getAttribute("data-hi") == i; }).addClass("active");
+    };
+    // Meldung: Zusammenfassung auf dem Knopf, Felder je nach Stufe
+    var ruleSum = function(row){
+      var g = function(k){ return $.trim(row.find("[data-h="+k+"]").val() || ""); }, al = g("al");
+      row.find(".tl-hal2").prop("hidden", !al); row.find(".tl-hala").prop("hidden", al != "alarm");
+      row.find("[data-hrule]").attr("data-lv", al).children("span").last().text(!al ? "Meldung einrichten" :
+        { info:"Info", warn:"Warnung", alarm:"Alarm" }[al]+(g("av") ? ", wenn "+OPS[g("ao")]+" "+g("av")+(+g("am") ? " (nach "+g("am")+" min)" : "") : ": Wert fehlt noch"));
+    };
+    $(f).find(".tl-hrow").each(function(){ ruleSum($(this)); });
+    $(f).on("input change", ".tl-hal [data-h]", function(){ ruleSum($(this).closest(".tl-hrow")); });
+    $(f).on("click", "[data-hrule]", function(){
+      var p = $(this).next(".tl-hal"), open = p.prop("hidden");
+      p.prop("hidden", !open); $(this).attr("aria-expanded", String(open));
+    });
+    $(f).on("click", "[data-altest]", function(e){
+      e.preventDefault();
+      var row = $(this).closest(".tl-hrow"), g = function(k){ return $.trim(row.find("[data-h="+k+"]").val() || ""); };
+      alTestE = { id:"test", t:alNow(), h:{ d:g("d") || "Test", l:g("l"), at:g("at"), i:row.attr("data-i"), as:row.find("[data-h=as]").prop("checked") } };
+      alReady = true; alSince = alSince || {}; hdrDraw();
+    });
+    $(f).on("click", "[data-hadd]", function(){
+      var nr = $(hdrRow({})); ruleSum(nr);
+      nr.appendTo($(f).find(".tl-hrows")).find("[data-h=d]").trigger("focus");
+    });
+    $(f).on("click", "[data-hdel]", function(){ $(this).closest(".tl-hrow").remove(); read(); });
+    $(f).on("click", "[data-hmv]", function(){
+      var row = $(this).closest(".tl-hrow");
+      if($(this).attr("data-hmv") == "1") row.next().after(row); else row.prev().before(row);
+      read();
+    });
+    $(f).on("click", "[data-hpick]", function(){
+      var p = $(this).closest(".tl-hrow").find(".tl-hpick"), open = p.prop("hidden");
+      $(f).find(".tl-hpick").prop("hidden", true); $(f).find("[data-hpick]").attr("aria-expanded", "false");
+      p.prop("hidden", !open); $(this).attr("aria-expanded", String(open));
+      setIcon($(this).closest(".tl-hrow"), $(this).closest(".tl-hrow").attr("data-i"));
+    });
+    $(f).on("click", "[data-hi]", function(){
+      var row = $(this).closest(".tl-hrow");
+      row.find("[data-hown]").val(""); row.find("[data-hhint]").text("");
+      setIcon(row, $(this).attr("data-hi"));
+      row.find(".tl-hpick").prop("hidden", true); row.find("[data-hpick]").attr("aria-expanded", "false");
+      read();
+    });
+    $(f).on("change", "[data-hown]", function(){
+      var row = $(this).closest(".tl-hrow"), v = $.trim(this.value), hint = row.find("[data-hhint]").text("");
+      setIcon(row, v); read();
+      if(!/^[\w.\-]+(@.*)?$/.test(v) || P.hasOwnProperty(v)) return;
+      var img = new Image();
+      img.onerror = function(){ if(row.attr("data-i") == v) hint.text("Icon \u201e"+v+"\u201c gibt es in deinem FHEM nicht (iconPath)."); };
+      img.src = root()+"/icons/"+encodeURIComponent(v.replace(/@.*/, ""));
+    });
+    // Vorschlaege erst holen, wenn sie gebraucht werden
+    $(f).on("focusin", ".tl-hrow [data-h=d]", function(){
+      if(devsDone) return;
+      devsDone = true;
+      fwQuery('join(" ",sort grep{!$defs{$_}{TEMPORARY}&&!IsIgnored($_)}keys %defs)', function(txt){
+        if(!/^[\w. ]+$/.test(txt)) { devsDone = false; return; }
+        $(f).find("#tl-hdevs").html(txt.split(" ").map(function(n){ return '<option value="'+n+'">'; }).join(""));
+      });
+    });
+    $(f).on("focusin", ".tl-hrow [data-h=r]", function(){
+      var dev = $.trim($(this).closest(".tl-hrow").find("[data-h=d]").val());
+      if(dev == rdDev) return;
+      rdDev = dev;
+      var dl = $(f).find("#tl-hrds").empty();
+      if(!/^[\w.]+$/.test(dev)) return;
+      fwQuery('toJSON({map{($_=>"".ReadingsVal("'+dev+'",$_,""))}keys %{($defs{"'+dev+'"}||{})->{READINGS}||{}}})', function(data){
+        if(rdDev != dev) return;
+        try {
+          var R = JSON.parse(data);
+          dl.html(Object.keys(R).sort().map(function(r){
+            return '<option value="'+esc(r)+'" label="'+esc(r+" = "+R[r].slice(0, 40))+'">'; }).join(""));
+        } catch(e) { rdDev = null; }
+      });
+    });
+    $(f).on("change", ".tl-hrow [data-h=r]", function(){
+      var row = $(this).closest(".tl-hrow"), v = this.value, u = row.find("[data-h=u]");
+      if(row.attr("data-i") || u.val()) return;
+      HGUESS.some(function(g){ if(!g[0].test(v)) return false; u.val(g[2]); setIcon(row, g[1]); return true; });
+      read();
+    });
+  }
+
   // ---------------------------------------------------------------- Global settings
   function editSettings() {
     var inl = setBox && setBox.closest("body").length ? setBox : null;
@@ -4341,6 +5012,7 @@ var tl = (function($){
 
         sec("Kopfzeile")+
         swi("clock", "Uhr", "Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile.")+
+        hdrSettings(s)+
         swi("wx", "Wetter", "Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t.")+
         '<div class="tl-wxset"'+(s.wx ? '' : ' hidden')+'>'+
           '<label>Wetterger\u00e4t <small>z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA</small>'+
@@ -4465,7 +5137,9 @@ var tl = (function($){
       if(card) card.append(this);
     });
     if(inl) $(f).children(".tl-card").wrapAll('<div class="tl-cards"></div>');   // Seite: Karten in Spalten
+    if(inl) cardCols($(f).children(".tl-cards")[0]);
     bindDashSettings(f, d);
+    bindHdrSettings(f, function(){ read(); });
     f.theme.value = s.theme;
     f.layout.value = s.layout;
     f.fit.value = s.fit;
@@ -4476,7 +5150,7 @@ var tl = (function($){
         theme: f.theme.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
         onhl: f.onhl.checked,
         layout: f.layout.value, fit: f.fit.value, mw: f.mw.value, mwrap: f.mwrap.value, glock: f.glock.checked, hinv: f.hinv.checked,
-        clock: f.clock.checked, wx: f.wx.checked, cmdline: f.cmdline.checked,
+        clock: f.clock.checked, hdr: hdrRead(f), wx: f.wx.checked, cmdline: f.cmdline.checked,
         wxdev: $.trim(f.wxdev.value), wxtemp: $.trim(f.wxtemp.value) || "temperature", wxcond: $.trim(f.wxcond.value) || "icon",
         min: +f.min.value, rowh: +f.rowh.value, gap: +f.gap.value, radius: +f.radius.value,
         lh: +f.lh.value, ll: +f.ll.value, dh: +f.dh.value, dl: +f.dl.value, charts: f.charts.checked, micons: f.micons.checked,
@@ -4490,10 +5164,10 @@ var tl = (function($){
       $(f).find(".tl-wxset").prop("hidden", !f.wx.checked);
       applyTheme(); updCounts(); hdrInfo(); relayout(true);
     };
-    if(typeof FW_cmd == "function")                      // Vorschlaege fuer das Wettergeraet
-      FW_cmd(root()+"?cmd="+encodeURIComponent("jsonlist2 TYPE=(Weather|DWD_OpenData|PROPLANTA|OPENWEATHER|Wunderground) NAME")+"&XHR=1", function(data){
-        try { JSON.parse(data).Results.forEach(function(r){ $("#tl-wxlist").append($("<option>").val(r.Name)); }); } catch(e) {}
-      });
+    // Vorschlaege fuer das Wettergeraet
+    fwQuery('join(" ",grep{$defs{$_}}devspec2array("TYPE=(Weather|DWD_OpenData|PROPLANTA|OPENWEATHER|Wunderground)"))', function(txt){
+      if(/^[\w. ]+$/.test(txt)) txt.split(" ").forEach(function(n){ $("#tl-wxlist").append($("<option>").val(n)); });
+    });
     $(f.fhemIcons).on("change", function(){ setTimeout(loadFhemIcons, 0); });
     // Vorschau: beim Ziehen am Hell-/Dunkel-Regler dieses Design kurz anzeigen
     var prevTheme = null;
@@ -4578,6 +5252,38 @@ var tl = (function($){
       delete sd.tiles; initCfg(); applyProfile(); save(true);
       d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
     });
+  }
+
+  // Einstellungsseite: so viele gleich breite Spalten, wie nebeneinander passen (volle Breite). Jede Karte kommt
+  // in Lesereihenfolge in die gerade kuerzeste Spalte. Neu verteilt wird nur, wenn sich die Spaltenzahl aendert -
+  // beim Auf- und Zuklappen in einer Karte bleibt alles an seinem Platz.
+  function cardCols(box) {
+    var cards = $(box).children(".tl-card").get(), cur = 0, MIN = 340, GAP = 16;
+    var lay = function(){
+      var W = box.clientWidth, n = Math.max(1, Math.min(cards.length, Math.floor((W + GAP)/(MIN + GAP))));
+      if(!W || n == cur) return;
+      cur = n;
+      var foc = document.activeElement, cols = [], i, old = $(box).children(".tl-ccol,.tl-cwide"), sum = [];
+      // viele eigene Werte: die Karte "Kopfzeile" wird zwei Spalten breit (Werte nebeneinander), statt endlos lang
+      var wide = n > 3 && $(box).find(".tl-hrow").length > 3 ? $(box).find(".tl-hrows").closest(".tl-card")[0] : null;
+      for(i = 0; i < n; i++) { cols.push($('<div class="tl-ccol"></div>')[0]); sum.push(0); }
+      $(box).append(cols);
+      if(wide) {
+        var wd = $('<div class="tl-cwide"><div class="tl-csub"></div></div>').insertAfter(cols[0]).prepend(wide);
+        wd.children(".tl-csub").append(cols[1], cols[2]);
+        sum[1] = sum[2] = wide.offsetHeight + GAP;
+      }
+      var rest = cards.filter(function(c){ return c !== wide; });
+      $(cols[0]).append(rest); old.remove();
+      var hs = rest.map(function(c){ return c.offsetHeight + GAP; });
+      rest.forEach(function(c, j){
+        var k = sum.indexOf(Math.min.apply(null, sum));
+        cols[k].appendChild(c); sum[k] += hs[j];
+      });
+      if(foc && box.contains(foc)) foc.focus({ preventScroll:true });
+    };
+    lay();
+    if(window.ResizeObserver) new ResizeObserver(soon(lay)).observe(box); else $(window).on("resize", lay);
   }
 
   function alertMsg(t) {
@@ -4841,7 +5547,7 @@ var tl = (function($){
     }
 
     function sleep(force) {
-      if(!force && (!enabled() || $("dialog[open]").length)) { reset(); return; }   // Dialog offen: wach bleiben
+      if(!force && (!enabled() || $("dialog[open],#tl-alarm").length)) { reset(); return; }   // Dialog offen: wach bleiben
       makeOverlay();
       ov.style.display = "block";
       $("html").toggleClass("tl-motion-dark", !!c.hidePage);
@@ -4954,7 +5660,7 @@ var tl = (function($){
       });
     }
 
-    return { apply:apply, dialog:dialog, sleep:sleep, wake:wake };
+    return { apply:apply, dialog:dialog, sleep:sleep, wake:wake, alarm:function(){ if(visible()) wake(); } };
   })();
 
   // ---------------------------------------------------------------- Vollbild (per Haken, pro Geraet)
