@@ -226,6 +226,15 @@ if [[ -e $data_dir ]]; then
   fi
 fi
 
+# Earlier versions of 98_FHEMStudio.pm/fhemstudio-device.js, kept by the package update (fhem-studio-update-fhem).
+backup_dir=/var/backups/fhem-studio
+remove_backups=0
+if [[ -d $backup_dir && ! -L $backup_dir ]]; then
+  if yes_no "Sicherungen früherer FHEM-Moduldateien ($backup_dir) entfernen" j; then
+    remove_backups=1
+  fi
+fi
+
 has_user=0
 has_group=0
 getent passwd fhem-studio >/dev/null 2>&1 && has_user=1 || true
@@ -358,9 +367,12 @@ printf '\n--- Zusammenfassung der Deinstallation ---\n'
 printf 'Debian-Paket & Dienst:  %s\n' "$( ((remove_package)) && echo 'entfernen (fhem-studio / fhem-studio.service)' || echo 'behalten / nicht installiert' )"
 printf 'Konfiguration:          %s\n' "$( ((remove_config)) && echo 'entfernen (/etc/fhem-studio)' || echo 'behalten' )"
 printf 'Studio-Daten:           %s\n' "$( ((remove_data)) && echo "entfernen ($data_dir)" || echo "behalten ($data_dir)" )"
+if [[ -d $backup_dir && ! -L $backup_dir ]]; then
+  printf 'Modul-Sicherungen:      %s\n' "$( ((remove_backups)) && echo "entfernen ($backup_dir)" || echo "behalten ($backup_dir)" )"
+fi
 printf 'Dienstkonto:            %s\n' "$( ((remove_account)) && echo 'entfernen (Benutzer & Gruppe fhem-studio)' || echo 'behalten / nicht vorhanden' )"
 if ((remove_local_fhem_files)); then
-  printf 'FHEM-Dateien:           lokal entfernen (%s/FHEM/98_FHEMStudio.pm & www/pgm2/fhemstudio-device.js)\n' "$local_fhem"
+  printf 'FHEM-Dateien:           lokal entfernen (%s/FHEM/98_FHEMStudio.pm & www/pgm2/fhemstudio-device.js, mit Sicherungen *.backup.*)\n' "$local_fhem"
 elif ((remove_remote_fhem_files)); then
   printf 'FHEM-Dateien:           per SSH entfernen (%s:%s)\n' "$remote_ssh_target" "$remote_fhem_dir"
 else
@@ -648,7 +660,8 @@ fi
 
 # 2. FHEM-Modul und Widget-Skript entfernen
 if ((remove_local_fhem_files)); then
-  rm -f -- "$local_fhem/FHEM/98_FHEMStudio.pm" "$local_fhem/www/pgm2/fhemstudio-device.js"
+  rm -f -- "$local_fhem/FHEM/98_FHEMStudio.pm" "$local_fhem/www/pgm2/fhemstudio-device.js" \
+    "$local_fhem"/FHEM/98_FHEMStudio.pm.backup.* "$local_fhem"/www/pgm2/fhemstudio-device.js.backup.*
   printf 'Lokale FHEM-Dateien in %s entfernt.\n' "$local_fhem"
 elif ((remove_remote_fhem_files)); then
   if ! remove_remote_fhem_via_ssh; then
@@ -683,6 +696,10 @@ if ((remove_data)) && [[ -e $data_dir ]]; then
   safe_data_dir "$data_dir" || fail "Unsicheres Datenverzeichnis abgebrochen: $data_dir"
   rm -rf -- "$data_dir"
   printf 'Studio-Daten %s entfernt.\n' "$data_dir"
+fi
+if ((remove_backups)) && [[ -d $backup_dir && ! -L $backup_dir ]]; then
+  rm -rf -- "$backup_dir"
+  printf 'Modul-Sicherungen %s entfernt.\n' "$backup_dir"
 fi
 if [[ -d /opt/fhem-studio && ! -d /opt/fhem-studio/.git ]]; then
   rmdir /opt/fhem-studio 2>/dev/null || true
