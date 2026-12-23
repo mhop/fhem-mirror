@@ -6081,6 +6081,17 @@ var tl = (function($){
   }
 
   // ---------------------------------------------------------------- Debug: Schnappschuss / Export
+  // Zeichendaten der Icons und eingebettete Bilder weglassen - sie fuellen sonst den ganzen Text
+  function dbgSlim(h) {
+    return h.replace(/<metadata>[\s\S]*?<\/metadata>/g, "").replace(/(\s(?:d|points)=")[^"]{40,}"/g, '$1..."')
+      .replace(/(data:[\w\/+.-]+;base64,)[\w+\/=]{40,}/g, "$1...").replace(/&nbsp;/g, " ").replace(/[ \t]{2,}/g, " ");
+  }
+  // groessere Inhalte einer Kachel mit Massen (Tabellen, Plots, Widgets)
+  function dbgInh(tr) {
+    var big = $(tr).find("svg[id],canvas,iframe,embed,.fhemWidget,[class*='_widget']").get().slice(0, 12);   // Plots zuerst
+    return big.concat($(tr).find("table").get().slice(0, 4)).map(function(e){
+      var q = e.getBoundingClientRect(); return DBG.desc(e).replace(/^\[[^\]]*\] /, "")+" "+Math.round(q.width)+"x"+Math.round(q.height); });
+  }
   function tileSnap(tr) {
     var dev = tr.getAttribute("data-dev") || ("Popup: "+($.trim($(tr).closest("div.ui-dialog").find(".ui-dialog-title").text()) || "?")),
         r = tr.getBoundingClientRect(), cs = getComputedStyle(tr);
@@ -6097,7 +6108,7 @@ var tl = (function($){
         return { cls:this.className, w:px(q.width), h:px(q.height), sw:this.scrollWidth, cw:this.clientWidth,
                  z:this.style.getPropertyValue("--tl-z") || "", disp:c.display, ws:c.whiteSpace, inline:this.style.cssText };
       }).get(),
-      html:DBG.cut(tr.outerHTML, 40000)
+      inhalt:dbgInh(tr), html:DBG.cut(dbgSlim(tr.outerHTML), 40000)
     };
   }
   function dbgExport() {
@@ -6149,12 +6160,10 @@ var tl = (function($){
   }
   function dbgRow(tr) {
     var r = tr.getBoundingClientRect(), o = { dev:tr.getAttribute("data-dev") || devOf(tr) || "?", art:tr.classList.contains("tl-tile") ? "kachel" : tr.classList.contains("tl-plot") ? "plot" : "sonst",
-      cls:tr.className, rect:[r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round) }, w = whyHidden(tr);
-    var inh = $(tr).find("svg[id],canvas,iframe,embed,table,.fhemWidget,[class*='_widget']").slice(0, 8).map(function(){
-      var q = this.getBoundingClientRect(); return DBG.desc(this).replace(/^\[[^\]]*\] /, "")+" "+Math.round(q.width)+"x"+Math.round(q.height); }).get();
+      cls:tr.className, rect:[r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round) }, w = whyHidden(tr), inh = dbgInh(tr);
     if(inh.length) o.inhalt = inh;
     if(cfg.t[o.dev]) o.cfg = cfg.t[o.dev];
-    if(w.length) { o.unsichtbar = w.join(", "); if(!tr.classList.contains("tl-hidden")) o.html = DBG.cut(tr.outerHTML, 3000); }
+    if(w.length) { o.unsichtbar = w.join(", "); if(!tr.classList.contains("tl-hidden")) o.html = DBG.cut(dbgSlim(tr.outerHTML), 3000); }
     return o;
   }
   function dbgTile(tr) {
