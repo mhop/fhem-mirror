@@ -6088,9 +6088,13 @@ var tl = (function($){
   }
   // groessere Inhalte einer Kachel mit Massen (Tabellen, Plots, Widgets)
   function dbgInh(tr) {
-    var big = $(tr).find("svg[id],canvas,iframe,embed,.fhemWidget,[class*='_widget']").get().slice(0, 12);   // Plots zuerst
-    return big.concat($(tr).find("table").get().slice(0, 4)).map(function(e){
-      var q = e.getBoundingClientRect(); return DBG.desc(e).replace(/^\[[^\]]*\] /, "")+" "+Math.round(q.width)+"x"+Math.round(q.height); });
+    var get = function(sel, n){                            // groesste zuerst; kleine Symbole (viele haben eine id) weglassen
+      return $(tr).find(sel).get().map(function(e){ var q = e.getBoundingClientRect(); return { e:e, w:Math.round(q.width), h:Math.round(q.height) }; })
+        .filter(function(x){ return !/^svg$/i.test(x.e.tagName) || /^SVGPLOT/.test(x.e.id) || x.w > 60 || x.h > 60; })
+        .sort(function(a, b){ return b.w*b.h - a.w*a.h; }).slice(0, n);
+    };
+    return get("svg[id],canvas,iframe,embed,.fhemWidget,[class*='_widget']", 12).concat(get("table", 4)).map(function(x){
+      return DBG.desc(x.e).replace(/^\[[^\]]*\] /, "")+" "+x.w+"x"+x.h; });
   }
   function tileSnap(tr) {
     var dev = tr.getAttribute("data-dev") || ("Popup: "+($.trim($(tr).closest("div.ui-dialog").find(".ui-dialog-title").text()) || "?")),
