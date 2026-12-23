@@ -103,7 +103,6 @@ FBAHAHTTP_connect($$)
                       "check connection/hostname/fritzbox-user/password");
   }
 
-  delete($hash->{RetriedCmd});
   delete($readyfnlist{"$name.$dev"});
   $hash->{".SID"} = $sid;
   $hash->{STATE} = "connected";
@@ -135,8 +134,12 @@ FBAHAHTTP_Poll($)
 
   return if(IsDisabled($name));
 
+  my $polltime = AttrVal($name, "polltime", 300);
+  RemoveInternalTimer($hash);
+  InternalTimer(gettimeofday()+$polltime, "FBAHAHTTP_Poll", $hash);
+
   if(!$hash->{".SID"}) {
-    my $ret = FBAHAHTTP_connect($hash, 0);
+    my $ret = FBAHAHTTP_connect($hash, 1);
     return $ret if($ret);
   }
   my $sid = $hash->{".SID"};
@@ -166,9 +169,6 @@ FBAHAHTTP_Poll($)
     }
   });
 
-  my $polltime = AttrVal($name, "polltime", 300);
-  RemoveInternalTimer($hash);
-  InternalTimer(gettimeofday()+$polltime, "FBAHAHTTP_Poll", $hash);
   return;
 }
 
@@ -316,15 +316,18 @@ FBAHAHTTP_ProcessStack($)
   my $msg = $hash->{CmdStack}->[0];
   my $host = ($hash->{DEF} =~ m/^http/i ? $hash->{DEF} : "http://$hash->{DEF}");
   my $sid = $hash->{".SID"};
-  return if(!$sid);
+  return if(!$sid || $hash->{processing});
+  $hash->{processing} = 1;
   HttpUtils_NonblockingGet({
     url=>"$host/webservices/homeautoswitch.lua?sid=$sid&$msg",
     loglevel => AttrVal($name, "verbose", 4),
     timeout => AttrVal($name, "fbTimeout", 4),
     callback => sub {
+      delete($hash->{processing});
       if($_[1]) {
         Log3 $name, 3, "$name: $_[1] (affected cmd: $msg)";
-        delete $hash->{".SID"};
+        delete $hash->{".SID"}; # retry at the next poll
+        return;
 
       } else {
         my $ret = (defined($_[2]) ? $_[2] : "") ;
@@ -337,10 +340,8 @@ FBAHAHTTP_ProcessStack($)
             $hash->{CmdStack} = ();
             return;
           }
-          return if(FBAHAHTTP_connect($hash, 0));
           $hash->{RetriedCmd} = $msg;
-          FBAHAHTTP_ProcessStack($hash);
-          return;
+          return FBAHAHTTP_connect($hash, 1); # retry, SID is probably not valid
         }
       }
 
