@@ -698,10 +698,9 @@ MQTT2_CLIENT_Write($$$)
 {
   my ($hash, $function, $topicMsg) = @_;
 
-  return "Ignoring the message as $hash->{NAME} is not yet connected"
-        if($hash->{connecting});
-
   if($function eq "publish") {
+    return "Ignoring the message as $hash->{NAME} is not yet connected"
+          if($hash->{connecting});
     my ($topic, $msg) = split(" ", $topicMsg, 2);
     my $retain;
     if($topic =~ m/^(.*):r$/) {
@@ -712,7 +711,7 @@ MQTT2_CLIENT_Write($$$)
 
   } elsif($function eq "subscriptions") {
     $hash->{".subscriptions"} = $topicMsg;
-    MQTT2_CLIENT_Disco($hash);
+    MQTT2_CLIENT_Disco($hash) if(!$hash->{connecting}||$hash->{connecting}>2);
 
   } else {
     my $name = $hash->{NAME};
