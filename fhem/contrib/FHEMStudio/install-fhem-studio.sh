@@ -14,17 +14,22 @@ fail() { printf 'Fehler: %s\n' "$*" >&2; exit 1; }
 usage() {
   printf 'Aufruf: %s [--dry-run|--check] [Pfad-zum-Debian-Paket]\n' "${0##*/}"
   printf '       %s --add-instance   weitere FHEM-Installation an ein installiertes Studio anbinden\n' "${0##*/}"
+  printf '       %s --update [--dry-run] [Pfad-zum-Debian-Paket]\n' "${0##*/}"
+  printf '                          installiertes Studio aktualisieren, ohne die Einstellungen erneut abzufragen\n'
+  printf '                          (Dienste neu starten, FHEM-Modul in einem lokalen FHEM aktualisieren und neu laden)\n'
 }
 
 dry_run=0
 check_only=0
 add_instance_only=0
+update_only=0
 package=
 while (($#)); do
   case "$1" in
     --dry-run) dry_run=1 ;;
     --check) check_only=1 ;;
     --add-instance) add_instance_only=1 ;;
+    --update) update_only=1 ;;
     -h|--help) usage; exit ;;
     -*) usage; exit 2 ;;
     *) [[ -z $package ]] || fail 'Bitte genau ein Paket angeben.'; package=$1 ;;
@@ -34,6 +39,12 @@ done
 if [[ -z $package ]]; then
   script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
   package=$(find "$script_dir" -maxdepth 1 -type f -name 'fhem-studio_*_all.deb' | sort -V | tail -n 1)
+fi
+if ((update_only)); then
+  ((!add_instance_only)) || fail '--update lässt sich nicht mit --add-instance verbinden.'
+  installed_status=$(dpkg-query -W -f='${Status}' fhem-studio 2>/dev/null || true)
+  [[ $installed_status == *' installed' ]] || fail 'FHEM Studio ist noch nicht installiert. Bitte zuerst ohne --update einrichten.'
+  installed_version=$(dpkg-query -W -f='${Version}' fhem-studio)
 fi
 if ((add_instance_only)); then
   ((!dry_run && !check_only)) || fail '--add-instance lässt sich nicht mit --dry-run oder --check verbinden.'
@@ -57,6 +68,9 @@ else
 fi
 else
   version=$(dpkg-query -W -f='${Version}' fhem-studio)
+fi
+if ((update_only)) && dpkg --compare-versions "$version" lt "$installed_version"; then
+  fail "Das Paket ($version) ist älter als die installierte Version ($installed_version). --update spielt keine ältere Version ein."
 fi
 ((dry_run || check_only || EUID == 0)) || fail 'Bitte mit sudo oder als root ausführen.'
 
@@ -659,7 +673,7 @@ copy_fhem_file() {
   mv -T -- "$replacement" "$destination"
 }
 
-if ((!add_instance_only)); then
+if ((!add_instance_only && !update_only)); then
 printf '\nFHEM Studio %s einrichten\n\n' "$version"
 default_bind=$(setting API_HOST || true)
 ask 'API-Bindeadresse (0.0.0.0 für LAN-Zugriff, 127.0.0.1 nur lokal)' "${default_bind:-0.0.0.0}"
@@ -900,7 +914,7 @@ build_fhem_commands() {
   fhem_commands+=('save')
   fhem_labels+=('save')
 }
-((add_instance_only)) || build_fhem_commands
+((add_instance_only || update_only)) || build_fhem_commands
 
 print_fhem_preview() {
   local cmd
@@ -1342,14 +1356,6 @@ setup_fhem_side() {
   fi
 }
 
-if ((!add_instance_only)); then
-  printf '\nFHEM Studio eingerichtet.\n'
-  setup_fhem_side
-fi
-
-# --- Weitere FHEM-Installationen: je eine Studio-Instanz fhem-studio@<name> ---
-instances_dir=/etc/fhem-studio/instances
-
 # Wie yes_no, aber Ende der Eingabe gilt als Vorgabe (z. B. bei vorbereiteten Antworten).
 yes_no_optional() {
   local answer
@@ -1366,6 +1372,75 @@ yes_no_optional() {
     esac
   done
 }
+
+# --- Update: Einstellungen bleiben, nur Paket, Dienste und FHEM-Dateien werden erneuert ---
+if ((update_only)); then
+  update_fhem_dir=${FHEMSTUDIO_FHEM_DIR:-$(detect_local_fhem_dir || true)}
+  update_local_module=0
+  [[ -n $update_fhem_dir && -f $update_fhem_dir/FHEM/98_FHEMStudio.pm ]] && update_local_module=1
+  update_main_active=0
+  systemctl is-active --quiet fhem-studio.service 2>/dev/null && update_main_active=1
+  mapfile -t update_instances < <(systemctl list-units --plain --no-legend --state=active 'fhem-studio@*.service' 2>/dev/null | awk '{print $1}')
+  printf '\nFHEM Studio aktualisieren: %s → %s\n' "$installed_version" "$version"
+  [[ $installed_version != "$version" ]] || printf 'Die Version ist bereits installiert, das Paket wird erneut eingespielt.\n'
+  printf 'Einstellungen bleiben unverändert (%s, Instanzen in /etc/fhem-studio/instances).\n' "$config"
+  if ((update_main_active)); then printf 'Hauptdienst fhem-studio: wird angehalten und mit der neuen Version gestartet.\n'
+  else printf 'Hauptdienst fhem-studio: läuft nicht und bleibt aus.\n'; fi
+  if ((${#update_instances[@]})); then printf 'Weitere Instanzen, werden neu gestartet: %s\n' "${update_instances[*]}"; fi
+  if ((update_local_module)); then
+    printf 'FHEM-Dateien: in %s aktualisieren, FHEM lädt das Modul neu (reload 98_FHEMStudio).\n' "$update_fhem_dir"
+  else
+    printf 'FHEM-Dateien: kein FHEM mit FHEM Studio auf diesem Rechner, Übertragung auf den FHEM-Rechner danach per SSH oder von Hand.\n'
+  fi
+  if ((dry_run)); then printf 'Vorschau beendet. Es wurde nichts installiert.\n'; exit; fi
+  yes_no 'Update jetzt installieren' j || exit 0
+
+  check_apt_install fail
+  if ((update_main_active)); then systemctl stop fhem-studio.service; fi
+  # Das Paket aktualisiert ein lokales FHEM selbst (fhem-studio-update-fhem); das gewählte Verzeichnis gilt auch dort.
+  FHEMSTUDIO_FHEM_DIR=$update_fhem_dir apt-get -y --no-remove -o Dpkg::Options::=--force-confold install "$package"
+  update_problem=0
+  if ((update_main_active)); then
+    if systemctl start fhem-studio.service && systemctl is-active --quiet fhem-studio.service; then
+      printf 'Hauptdienst fhem-studio läuft mit Version %s.\n' "$version"
+    else
+      printf 'Warnung: Hauptdienst fhem-studio ist nicht gestartet (journalctl -u fhem-studio).\n' >&2
+      update_problem=1
+    fi
+  fi
+  for unit in "${update_instances[@]}"; do
+    if systemctl restart "$unit" && systemctl is-active --quiet "$unit"; then
+      printf 'neu gestartet: %s\n' "$unit"
+    else
+      printf 'Warnung: %s ist nicht gestartet (journalctl -u %s).\n' "$unit" "$unit" >&2
+      update_problem=1
+    fi
+  done
+  if ((!update_local_module)); then
+    web_url=$(setting FHEM_WEB_BASE_URL || true)
+    remote_fhem_copied=0
+    if yes_no_optional '98_FHEMStudio.pm und fhemstudio-device.js jetzt per SSH auf den separaten FHEM-Rechner kopieren' n; then
+      copy_remote_fhem_files || print_remote_fhem_copy_instructions
+    else
+      print_remote_fhem_copy_instructions
+    fi
+    printf 'Danach in FHEM ausführen: reload 98_FHEMStudio\n'
+  fi
+  if ((${#update_instances[@]})); then
+    printf 'Hinweis: Weitere FHEM-Installationen brauchen die neuen FHEM-Dateien ebenfalls, falls sie nicht dieses FHEM sind.\n'
+  fi
+  printf '\nFHEM Studio %s ist installiert. In FHEM zeigt "list TYPE=FHEMStudio VERSION" die Modulversion.\n' "$version"
+  exit "$update_problem"
+fi
+
+if ((!add_instance_only)); then
+  printf '\nFHEM Studio eingerichtet.\n'
+  setup_fhem_side
+fi
+
+# --- Weitere FHEM-Installationen: je eine Studio-Instanz fhem-studio@<name> ---
+instances_dir=/etc/fhem-studio/instances
+
 
 instance_port_taken() {
   local candidate=$1 file used
