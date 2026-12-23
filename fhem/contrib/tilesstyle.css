@@ -50,6 +50,13 @@ html.tl-hhold :is(#hdr > *, #tl-actions, #tl-burger) { opacity: 0; animation: tl
 /* waehrend des Ladens kein Gleiten: das angepinnte Menue schob Inhalt und Kopfzeile sonst sichtbar zur Seite */
 html.tl-hold :is(#content, #hdr, #menuScrollArea, #tl-burger) { transition: none !important; }
 @keyframes tl-reveal { to { opacity: 1; } }
+/* Experimentell "Weicher Seitenwechsel": altes Bild stehen lassen, bis die neue Seite fertig ist (tl-vthold), dann ueberblenden */
+html.tl-vt::view-transition { pointer-events: none; }
+html.tl-vt::view-transition-group(root), html.tl-vt::view-transition-old(root), html.tl-vt::view-transition-new(root) { animation-duration: .16s; }
+html.tl-vthold::view-transition-old(root) { animation: tl-vtkeep 6s linear; opacity: 1; }
+html.tl-vthold::view-transition-new(root) { animation: none; opacity: 0; }
+@keyframes tl-vtkeep { from, to { opacity: 1; } }
+html.tl-vt :is(#content, #hdr > *, #tl-actions, #tl-burger) { transition: none !important; }
 html, body { min-height: 100%; }
 /* nichts darf seitlich ueberstehen - sonst zoomt das Handy heraus und das Layout springt */
 html, body { overflow-x: hidden; }

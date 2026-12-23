@@ -32,9 +32,40 @@ if(typeof FW_version == "object")
     (document.head || h).appendChild(vp);
   }
   h.classList.add("tl-hold", "tl-hhold");
-  window.tlHdrReveal = function(){ h.classList.remove("tl-hhold"); try { performance.mark("tl:hdr"); } catch(e) {} };
+  // Experimentell "Weicher Seitenwechsel" (localStorage tl_vt): der Browser haelt das Bild der alten Seite, bis die
+  // neue fertig angeordnet ist, und blendet dann ueber. Kann er das nicht, bleibt alles wie sonst.
+  var vtHold = false, vtT = null;
+  window.tlVt = function(on){
+    var st = document.getElementById("tl-vtcss");
+    if(st && !on) st.remove();
+    if(st || !on) return;
+    st = document.createElement("style");
+    st.id = "tl-vtcss"; st.textContent = "@view-transition { navigation: auto; }";
+    (document.head || h).appendChild(st);
+  };
+  function vtGo(late) {
+    if(!vtHold || h.classList.contains("tl-hold")) return;
+    if(h.classList.contains("tl-hhold") && late !== true) {   // Werte der Kopfzeile kommen meist gleich: kurz mitnehmen
+      if(!vtT) vtT = setTimeout(function(){ vtGo(true); }, 400);
+      return;
+    }
+    clearTimeout(vtT); vtHold = false;
+    h.classList.remove("tl-vthold");
+  }
+  try { if(localStorage.getItem("tl_vt") == "true") window.tlVt(true); } catch(e) {}
+  window.addEventListener("pagereveal", function(e){
+    var v = e.viewTransition;
+    if(!v) return;
+    vtHold = true;
+    h.classList.add("tl-vt", "tl-vthold");
+    var end = function(){ vtHold = false; clearTimeout(vtT); h.classList.remove("tl-vt", "tl-vthold"); };
+    v.ready.catch(function(){});                            // vom Browser abgebrochen: Seite erscheint wie sonst
+    v.finished.then(end, end);
+    vtGo();
+  });
+  window.tlHdrReveal = function(){ h.classList.remove("tl-hhold"); vtGo(); try { performance.mark("tl:hdr"); } catch(e) {} };
   setTimeout(window.tlHdrReveal, 2500);
-  window.tlReveal = function(){ h.classList.remove("tl-hold"); try { performance.mark("tl:reveal"); } catch(e) {} };
+  window.tlReveal = function(){ h.classList.remove("tl-hold"); vtGo(); try { performance.mark("tl:reveal"); } catch(e) {} };
   try { performance.mark("tl:js-start"); } catch(e) {}
   setTimeout(window.tlReveal, 2500);
 })();
@@ -2006,6 +2037,28 @@ var tl = (function($){
   function ls(k, v) { try { localStorage.setItem(k, v); } catch(e) {} }
   function lsb(k, d) {
     try { var v = localStorage.getItem(k); return v == null ? d : v == "true"; } catch(e) { return d; }
+  }
+  // ---------------------------------------------------------------- Experimentell: Seitenwechsel
+  // Vorausladen: beim Druecken auf einen Raum- oder Geraete-Link holt der Browser die Seite schon (Speculation Rules).
+  // Nie Links mit cmd= - die wuerden in FHEM einen Befehl ausfuehren. Browser erlauben das nur ueber https.
+  function preCan() {
+    return window.isSecureContext && !!(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports("speculationrules"));
+  }
+  function preload() {
+    $("#tl-spec").remove();
+    if(!lsb("tl_pre", false) || !preCan()) return;
+    var m = function(q){ return { href_matches: root()+"\\?*"+q+"*" }; }, s = document.createElement("script");
+    s.id = "tl-spec"; s.type = "speculationrules";
+    s.textContent = JSON.stringify({ prefetch:[{ eagerness:"conservative",
+      where:{ and:[ { or:[m("room="), m("detail=")] }, { not:m("cmd") }, { not:m("XHR") } ] } }] });
+    document.head.appendChild(s);
+  }
+  // Weicher Seitenwechsel: das Seitenmenue behaelt seine Scrollposition, sonst springt es trotz Ueberblendung
+  function menuPos() {
+    var m = $("#menuScrollArea")[0];
+    if(!m) return;
+    if(lsb("tl_vt", false)) try { m.scrollTop = +sessionStorage.getItem("tl_mpos") || 0; } catch(e) {}
+    window.addEventListener("pagehide", function(){ try { sessionStorage.setItem("tl_mpos", Math.round(m.scrollTop)); } catch(e) {} });
   }
   function pinPref() { return lsb("tl_pin", true); }
   function updateMenu() {
@@ -5162,6 +5215,11 @@ var tl = (function($){
             '<input class="tl-ls" type="range" name="pitch" min="0.5" max="2" step="0.1" value="'+(lsg("f18_pitch") || 1)+'"></label>'+
         '</div>'+
         '<button type="button" class="tl-btn" data-speaktest>Sprachausgabe testen</button>'+
+        '<hr>'+sec("Experimentell <small>gilt sofort, nur in diesem Browser</small>")+
+        chk("tl_vt", "Weicher Seitenwechsel <small>(Raum/Ger\u00e4t blendet \u00fcber statt neu aufzubauen"+
+          ("onpagereveal" in window ? "" : "; kann dieser Browser nicht")+")</small>")+
+        chk("tl_pre", "Seiten vorausladen <small>(schon beim Dr\u00fccken auf den Link"+
+          (preCan() ? "" : window.isSecureContext ? "; kann dieser Browser nicht" : "; geht nur \u00fcber https")+")</small>")+
         '<hr>'+sec("Sichern")+
         '<label>Export / Import <small>(Konfiguration als JSON)</small>'+
           '<textarea name="json" rows="4" spellcheck="false">'+esc(JSON.stringify(persistObj()))+'</textarea></label>'+
@@ -5245,6 +5303,8 @@ var tl = (function($){
       ls(k, this.checked);
       if(k == "showSpeaker") applySpeaker(true);
       if(k == "tl_motion") Motion.apply();
+      if(k == "tl_vt") window.tlVt(this.checked);
+      if(k == "tl_pre") preload();
       if(k == "tl_ai") { if(this.checked) aiButton(); else $("#tl-ai").remove(); }
       if(k == "tl_fs") { updateActions(); if(!this.checked && FullScr.isFs()) FullScr.leave(); }
       updateActions();
@@ -5792,6 +5852,8 @@ var tl = (function($){
     dashMenu();
     menuIcons();
     aiButton();
+    menuPos();
+    preload();
     bindEvents();
     Motion.apply();
     FullScr.apply();
