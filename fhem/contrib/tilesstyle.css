@@ -39,6 +39,15 @@ html[data-tl-theme=dark] {
   color-scheme: dark;
 }
 
+/* Farbstil "FHEM": Farben setzt tiles.js (PALS), hier nur die Feinheiten */
+html[data-tl-pal=fhem] { --tl-on: #dc932b; }
+html[data-tl-pal=fhem] tr.tl-on .tl-icon:not(.tl-icon-img) { color: #263e2e; }            /* auf Orange: dunkle statt weisse Schrift */
+html[data-tl-pal=fhem] .tl-group::before {                                              /* kleiner Strich vor dem Gruppennamen */
+  content: ""; flex: none; width: 22px; height: 3px; border-radius: 2px; background: var(--tl-on);
+}
+html[data-tl-pal=fhem] .tl-form .tl-card > .tl-sec::before { background: var(--tl-on); }
+.tl-field[data-own][hidden] { display: none; }
+
 /* ---------- Basis ---------- */
 /* Laden ohne Springen: nur der Inhalt wartet, bis die Kacheln stehen (tiles.js gibt ihn frei);
    Sicherheitsnetz ohne JavaScript: nach 2,5 s erscheint er trotzdem */
@@ -46,13 +55,13 @@ html.tl-hold #content { opacity: 0; animation: tl-reveal 0s linear 2.5s forwards
 #content { transition: opacity .18s ease-out; }
 /* Kopfzeile: der Balken steht sofort, sein Inhalt erscheint in einem Rutsch, wenn alles da ist (tiles.js, hdrGo) */
 html.tl-hhold :is(#hdr > *, #tl-actions, #tl-burger) { opacity: 0; animation: tl-reveal 0s linear 3s forwards; }
-#hdr > *, #tl-actions { transition: opacity .18s ease-out; }
+#hdr > *, #tl-actions { transition: opacity .1s ease-out; }
 /* waehrend des Ladens kein Gleiten: das angepinnte Menue schob Inhalt und Kopfzeile sonst sichtbar zur Seite */
 html.tl-hold :is(#content, #hdr, #menuScrollArea, #tl-burger) { transition: none !important; }
 @keyframes tl-reveal { to { opacity: 1; } }
 /* Experimentell "Weicher Seitenwechsel": altes Bild stehen lassen, bis die neue Seite fertig ist (tl-vthold), dann ueberblenden */
 html.tl-vt::view-transition { pointer-events: none; }
-html.tl-vt::view-transition-group(root), html.tl-vt::view-transition-old(root), html.tl-vt::view-transition-new(root) { animation-duration: .16s; }
+html.tl-vt::view-transition-group(root), html.tl-vt::view-transition-old(root), html.tl-vt::view-transition-new(root) { animation-duration: .12s; }
 html.tl-vthold::view-transition-old(root) { animation: tl-vtkeep 6s linear; opacity: 1; }
 html.tl-vthold::view-transition-new(root) { animation: none; opacity: 0; }
 @keyframes tl-vtkeep { from, to { opacity: 1; } }
@@ -395,6 +404,8 @@ body.tl-editing .tl-roomreset {
 }
 body.tl-editing .tl-roomreset .tl-ic, body.tl-editing .tl-roomreset svg { width: 16px; height: 16px; }
 body.tl-editing .tl-roomreset:hover { color: var(--tl-danger, #e5484d); border-color: currentColor; }
+body.tl-editing .tl-roomreset.tl-pagedbg { margin-top: 0; }
+body.tl-editing .tl-roomreset.tl-pagedbg:hover { color: var(--tl-accent); }
 body.tl-editing .tl-roomreset.tl-armed { color: #fff; background: var(--tl-danger, #e5484d); font-weight: 600; }
 .tl-grp-ph { border: 2px dashed var(--tl-accent); border-radius: var(--tl-radius); min-height: 80px;
   background: color-mix(in srgb, var(--tl-accent) 6%, transparent); box-sizing: border-box; }
@@ -1245,6 +1256,15 @@ tr.tl-tile > td.tl-cmds > .col3 > div.colorpicker_widget[informid="###"] {
   background: color-mix(in srgb, var(--tl-accent) 8%, transparent);
 }
 .tl-rsframe .tl-sizebadge { right: 8px; bottom: 8px; }
+/* Finger/Mauszeiger verdeckt die Ecke: Angabe darueber; beim Finger groesser, kraeftiger Rahmen, Griffe leichter zu treffen */
+.tl-rsframe .tl-sizebadge.tl-rstouch { padding: 8px 16px; font-size: 17px; }
+.tl-rsframe .tl-sizebadge.tl-rsbub {
+  position: fixed; right: auto; bottom: auto; transform: translateX(-50%); white-space: nowrap;
+  box-shadow: 0 0 0 2px var(--tl-surface), var(--tl-shadow-hi);
+}
+.tl-rsframe .tl-sizebadge.tl-rsbub:not(.tl-rstouch) { padding: 5px 12px; font-size: 14px; }
+.tl-rsframe:has(> .tl-rstouch) { border: 3px solid var(--tl-accent); background: color-mix(in srgb, var(--tl-accent) 16%, transparent); }
+@media (hover: none) { .tl-resize::after { content: ""; position: absolute; inset: -8px; } }
 /* Gruppen nur im Bearbeitungsmodus ein-/ausklappen: sonst kein Klick-Zeiger, Pfeil nur bei eingeklappten Gruppen */
 body.tl-glock:not(.tl-editing) .tl-group { cursor: default; }
 body.tl-glock:not(.tl-editing) .tl-grp:not(.tl-collapsed) > .tl-group > .tl-iw[data-ic="chev"] { display: none; }

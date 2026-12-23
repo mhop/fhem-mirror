@@ -8,7 +8,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 1.2 2026-12-22 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 1.2 2026-12-23 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -22,6 +22,7 @@ if(typeof FW_version == "object")
     var c = JSON.parse(localStorage.getItem("tl_themecache") || "null");
     if(c && c.t) {
       h.setAttribute("data-tl-theme", c.t);
+      if(c.p) h.setAttribute("data-tl-pal", c.p);
       for(var k in c.v) h.style.setProperty(k, c.v[k]);
     }
   } catch(e) {}
@@ -46,7 +47,7 @@ if(typeof FW_version == "object")
   function vtGo(late) {
     if(!vtHold || h.classList.contains("tl-hold")) return;
     if(h.classList.contains("tl-hhold") && late !== true) {   // Werte der Kopfzeile kommen meist gleich: kurz mitnehmen
-      if(!vtT) vtT = setTimeout(function(){ vtGo(true); }, 400);
+      if(!vtT) vtT = setTimeout(function(){ vtGo(true); }, 200);
       return;
     }
     clearTimeout(vtT); vtHold = false;
@@ -120,7 +121,7 @@ if(typeof FW_version == "object")
 
 var tl = (function($){
 
-  var DEF = { theme:"auto", accent:"#3d8bfd", min:200, rowh:120,
+  var DEF = { theme:"auto", pal:"", accent:"#3d8bfd", min:200, rowh:120,
               gap:14, radius:16, cmds:true, layout:"groups", fhemIcons:true,
               fit:"fit", mw:"", onhl:true,
               lh:220, ll:75, dh:220, dl:35, charts:true, micons:true, hlh:-1, hlp:10, shh:-1, shp:-1, mwrap:"", glock:true, txl:"", txd:"", hinv:false, clock:false, wx:false, wxdev:"", wxtemp:"temperature", wxcond:"icon", hdr:[], cmdline:true };   // Kopfzeile: Uhr, Wetter (Geraet + Readings), Befehlszeile   // hinv = Umkehr: alle Kacheln ausgeblendet, einzeln einblenden   // txl/txd = Schriftfarbe Hell-/Dunkel-Design ("" = automatisch)   // glock = Gruppen nur im Bearbeitungsmodus ein-/ausklappen   // mwrap = Handy: Schalter ausblenden ("", popup, all)   // shh/shp = Schatten: Farbton (-1 neutral), Staerke (-1 = Standard)   // hlh = Farbton Hervorhebung (-1 = Akzentfarbe), hlp = Staerke %   // Farbton/Helligkeit fuer Hell- und Dunkel-Design   // mw = Breite auf dem Handy: "" (wie eingestellt), half, full
@@ -145,6 +146,13 @@ var tl = (function($){
     volx:    ["audio_volume_mute"],
     term:    ["edit_paste", "edit_copy"]
   };
+  // Fertige Farbstile (Einstellung "Farbstil"): feste Farben je Hell-/Dunkel-Design statt der Regler.
+  // hl = Hervorhebung eingeschalteter Geraete, solange dort keine eigene Farbe gewaehlt ist
+  var PALS = {
+    fhem: { n:"FHEM (Creme und Gr\u00fcn)",
+      light:{ bg:"#fbfae8", surface:"#fefef6", surface2:"#e1ebe2", fg:"#263e2e", muted:"#50604f", border:"rgba(38,62,46,.17)", accent:"#486a4f", hl:"#e6a33c" },
+      dark: { bg:"#121914", surface:"#1a241d", surface2:"#27342a", fg:"#ecefdd", muted:"#a9b8a6", border:"rgba(225,235,226,.12)", accent:"#5c8f66", hl:"#e6a33c" } }
+  };
   var SWATCHES = ["#3d8bfd","#7950f2","#e64980","#f03e3e","#fd7e14",
                   "#f59f00","#40c057","#12b886","#15aabf","#868e96"];
 
@@ -154,6 +162,14 @@ var tl = (function($){
   var sd = {}, cfg, webName, room, saveTimer, lastDrag = 0, layoutQueued;
   var mqDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   var root   = function(){ return typeof FW_root == "string" ? FW_root : "/fhem"; };
+
+  // Die letzten JS-Fehler immer merken (auch ohne Aufzeichnung) - fuer "Debug kopieren"
+  var ERRS = [];
+  window.addEventListener("error", function(e){
+    if(e.target && e.target !== window && e.target.tagName) return;
+    ERRS.push({ msg:String(e.message).slice(0, 300), src:(e.filename || "").replace(/^.*\//, "")+":"+e.lineno+":"+e.colno });
+    if(ERRS.length > 20) ERRS.shift();
+  }, true);
 
   // ---------------------------------------------------------------- Debug-Aufzeichnung
   // Nur aktiv, wenn eingeschaltet (Panel neben "Save config"). Ringpuffer der letzten 3 Minuten,
@@ -1129,6 +1145,8 @@ var tl = (function($){
       var ll = 86 + (+s.ll)*0.135, lh = +s.lh;             // 0..100 -> 86..99.5 %
       pal = { bg:hsl(lh, 22, ll), surface:hsl(lh, 30, Math.min(100, ll+4.5)), surface2:hsl(lh, 20, ll-2.5) };
     }
+    var fix = PALS[s.pal] && PALS[s.pal][t];             // fertiger Farbstil statt der Regler
+    if(fix) { pal = $.extend({}, fix); r.setAttribute("data-tl-pal", s.pal); } else r.removeAttribute("data-tl-pal");
     r.style.setProperty("--tl-bg",       pal.bg);
     r.style.setProperty("--tl-surface",  pal.surface);
     r.style.setProperty("--tl-surface2", pal.surface2);
@@ -1148,11 +1166,13 @@ var tl = (function($){
     } else { r.style.removeProperty("--tl-shadow"); r.style.removeProperty("--tl-shadow-hi"); }
     var hlh = s.hlh == null ? -1 : +s.hlh;               // Hervorhebung eingeschalteter Kacheln
     if(hlh >= 0) r.style.setProperty("--tl-hl", hsl(hlh, 85, t == "dark" ? 60 : 52));
+    else if(fix) r.style.setProperty("--tl-hl", fix.hl);
     else         r.style.removeProperty("--tl-hl");
     r.style.setProperty("--tl-hlp", (s.hlp == null ? 10 : +s.hlp)+"%");
     // Schriftfarbe je Design (leer = automatisch); Nebenschrift = gleiche Farbe wie die Schrift
     var tx = t == "dark" ? s.txd : s.txl;
-    if(tx && /^#[0-9a-f]{6}$/i.test(tx)) {
+    if(fix) r.style.setProperty("--tl-fg", fix.fg);
+    else if(tx && /^#[0-9a-f]{6}$/i.test(tx)) {
       r.style.setProperty("--tl-fg", tx);
       pal.muted = tx;
     } else r.style.removeProperty("--tl-fg");
@@ -1161,7 +1181,7 @@ var tl = (function($){
     if(window.echarts && echarts.getInstanceByDom)
       setTimeout(function(){ $(".tl-groups [_echarts_instance_]").each(function(){
         var i = echarts.getInstanceByDom(this); if(i && cfg.s.charts !== false) chartStyle(i); }); }, 0);
-    r.style.setProperty("--tl-accent", s.accent);
+    r.style.setProperty("--tl-accent", fix ? fix.accent : s.accent);
     r.style.setProperty("--tl-rowh",   s.rowh+"px");
     r.style.setProperty("--tl-gap",    s.gap+"px");
     r.style.setProperty("--tl-radius", s.radius+"px");
@@ -1173,7 +1193,7 @@ var tl = (function($){
        "--tl-hl","--tl-hlp","--tl-accent","--tl-rowh","--tl-gap","--tl-radius"].forEach(function(k){
         var v = r.style.getPropertyValue(k); if(v) vs[k] = v;
       });
-      localStorage.setItem("tl_themecache", JSON.stringify({ t:t, v:vs }));
+      localStorage.setItem("tl_themecache", JSON.stringify({ t:t, p:fix ? s.pal : "", v:vs }));
     } catch(e) {}
     var bg = getComputedStyle(r).getPropertyValue("--tl-bg").trim();
     $("head meta[name=theme-color]").remove();
@@ -1259,7 +1279,7 @@ var tl = (function($){
     // angeordnet und springt danach um. Der Inhaltsbereich bleibt bis dahin unsichtbar.
     widthReady(function(){ updateMenu(); editSettings(); revealSoon(); });
   }
-  // cb, sobald die Fensterbreite feststeht: in drei Bildern hintereinander gleich und auf Touch-Geraeten nicht
+  // cb, sobald die Fensterbreite feststeht: in zwei Bildern hintereinander gleich und auf Touch-Geraeten nicht
   // breiter als der Bildschirm (kurz nach dem Laden melden Handys teils noch 980 px). Laengstens 800 ms.
   function widthReady(cb) {
     var t0 = Date.now(), last = -1, same = 0, mm = function(q){ return !!window.matchMedia && matchMedia(q).matches; };
@@ -1268,9 +1288,10 @@ var tl = (function($){
       // iOS meldet screen.width immer fuer Hochformat -> kurze bzw. lange Bildschirmseite selbst waehlen
       var w = window.innerWidth, max = !touch ? Infinity :
         mm("(orientation: portrait)") ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+      if(!touch) { cb(); return; }                         // PC: Breite steht sofort fest
       same = w == last && w <= max + 1 ? same + 1 : 0;
       last = w;
-      if(same >= 2 || Date.now() - t0 > 800) cb(); else requestAnimationFrame(step);
+      if(same >= 1 || Date.now() - t0 > 800) cb(); else requestAnimationFrame(step);
     };
     step();
   }
@@ -1289,14 +1310,48 @@ var tl = (function($){
     var open = urls.length + 1, done = function(){
       if(--open) return;
       updateActions(); hdrFit();                           // Platz neben den Knoepfen und Feldbreiten mit den echten Inhalten
-      requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.tlHdrReveal(); }); });
+      window.tlHdrReveal();
     };
     urls.forEach(function(u){ var i = new Image(); i.crossOrigin = "anonymous"; i.onload = i.onerror = done; i.src = u; });
     done();
   }
   // alle Geraete der Kopfzeile beantwortet (auch "gibt es nicht")?
   function hdrValsReady() {
-    if(hdrWait && Object.keys(hdrNeeds()).every(function(d){ return hdrSeen[d]; })) hdrGo("vals");
+    if(hdrWait && hdrAll()) hdrGo("vals");
+  }
+  function hdrAll() { return Object.keys(hdrNeeds()).every(function(d){ return hdrSeen[d]; }); }
+
+  // Beim Seitenwechsel steht die Kopfzeile sofort wieder so da wie auf der vorigen Seite (Bild der Leiste, hoechstens
+  // 10 Minuten alt). Regeln und Alarme rechnen damit nicht - gezeichnet wird neu, sobald die Werte von FHEM da sind.
+  var hdrSnap = false;
+  function snapKey() { var s = cfg.s; return JSON.stringify([s.hdr, s.wx, s.wxdev, s.wxtemp, s.wxcond]); }
+  function snapSave() {
+    if(hdrSnap || !hdrAll()) return;
+    var wx = $("#tl-wx");
+    try {
+      sessionStorage.setItem("tl_hsnap", JSON.stringify({ t:Date.now(), k:snapKey(), wx:wx.prop("hidden") ? "" : wx.html(), wt:wx.attr("title") || "",
+        it:$("#tl-hitems").children().map(function(){ return { c:this.className, h:this.innerHTML, i:this._tlI, t:this.title }; }).get() }));
+    } catch(e) {}
+  }
+  function snapLoad() {
+    var o = null;
+    try { o = JSON.parse(sessionStorage.getItem("tl_hsnap") || "null"); } catch(e) {}
+    if(!o || o.k !== snapKey() || Date.now() - o.t > 6e5) return false;
+    var box = $("#tl-hitems").empty().prop("hidden", !o.it.length);
+    o.it.forEach(function(x){
+      var e = $('<span role="button" tabindex="0"></span>').attr({ "class":x.c, title:x.t }).html(x.h).appendTo(box)[0];
+      e._tlI = x.i;
+    });
+    $("#tl-wx").prop("hidden", !o.wx).html(o.wx).attr("title", o.wt);
+    hdrSnap = true;
+    hdrShow(o.it.length);
+    setTimeout(function(){ if(hdrSnap) { hdrSnap = false; hdrDraw(); } }, 3000);   // FHEM antwortet nicht: nichts Altes stehen lassen
+    return true;
+  }
+  function hdrShow(n) {
+    $("#tl-hbar").prop("hidden", !n && $("#tl-wx").prop("hidden") && !$("#tl-hscr > #tl-clock:not([hidden])").length);
+    $("#tl-hinfo").prop("hidden", $("#tl-hbar").prop("hidden") && $("#tl-clock").prop("hidden"));
+    hdrFit();
   }
 
   // ---------------------------------------------------------------- Kopfzeile: eigene Werte, Wetter, Uhr, Befehlszeile
@@ -1349,6 +1404,10 @@ var tl = (function($){
       };
       ck.prop("hidden", false); tick();
     } else ck.prop("hidden", true).empty();
+    if(!hdrKey) {
+      window.addEventListener("pagehide", snapSave);
+      if(snapLoad()) hdrGo("vals");
+    }
     hdrDraw();
     // andere Geraete/Readings als bisher: Startwerte holen (beim Tippen in den Einstellungen gebuendelt)
     var first = !hdrKey, key = JSON.stringify(hdrNeeds());
@@ -1438,7 +1497,7 @@ var tl = (function($){
       hdrDraw();
       hdrValsReady();
       if(neu) hdrReconnect();
-    }, function(){ hdrGo("vals"); });
+    }, function(){ hdrSnap = false; hdrDraw(); hdrGo("vals"); });
     hdrValsReady();                                        // nichts abzufragen
   }
   // Wert -> [Text, Einheit]. "21.5 \u00b0C" wird zerlegt, Datum/Uhrzeit/Text bleiben unveraendert
@@ -1460,6 +1519,7 @@ var tl = (function($){
   function hdrDraw() {
     var box = $("#tl-hitems"), L = hdrList();
     if(!box.length) return;
+    if(hdrSnap) { if(!hdrAll()) return; hdrSnap = false; }  // Bild der vorigen Seite, bis alle Werte da sind
     alEval();
     // aktive Meldungen nach vorne (Alarm, Warnung, Info), "nur bei Meldung" sonst ausblenden
     var RANK = { alarm:3, warn:2, info:1 };
@@ -1494,9 +1554,7 @@ var tl = (function($){
     });
     box.prop("hidden", !L.length);
     wxDraw();
-    $("#tl-hbar").prop("hidden", !L.length && $("#tl-wx").prop("hidden") && !$("#tl-hscr > #tl-clock:not([hidden])").length);
-    $("#tl-hinfo").prop("hidden", $("#tl-hbar").prop("hidden") && $("#tl-clock").prop("hidden"));
-    hdrFit();
+    hdrShow(L.length);
     // neue Meldung: Leiste an den Anfang, damit sie zu sehen ist
     var np = L.filter(function(x){ return x.p; }).length;
     if(np > alCount && $("#tl-hscr")[0].scrollTo) $("#tl-hscr")[0].scrollTo({ left:0, behavior:"smooth" });
@@ -2057,6 +2115,12 @@ var tl = (function($){
   function menuPos() {
     var m = $("#menuScrollArea")[0];
     if(!m) return;
+    // Klick sofort bestaetigen: beim weichen Wechsel steht das alte Bild noch, bis die neue Seite fertig ist
+    $(m).on("click", "table.room a[href], a.tl-dblink", function(e){
+      if(!lsb("tl_vt", false) || e.isDefaultPrevented() || e.ctrlKey || e.metaKey || e.shiftKey || this.target || !/[?&]room=/.test(this.href) || /cmd/.test(this.href)) return;
+      $("#menu tr.sel, .tl-dblink.sel").removeClass("sel");
+      ($(this).hasClass("tl-dblink") ? $(this) : $(this).closest("tr")).addClass("sel");
+    });
     if(lsb("tl_vt", false)) try { m.scrollTop = +sessionStorage.getItem("tl_mpos") || 0; } catch(e) {}
     window.addEventListener("pagehide", function(){ try { sessionStorage.setItem("tl_mpos", Math.round(m.scrollTop)); } catch(e) {} });
   }
@@ -2352,7 +2416,7 @@ var tl = (function($){
   function updCounts() {
     $(".tl-groups .tl-grp").each(function(){
       var n = $(this).find("tr.tl-tile").length;          // auch gestapelte (in .tl-tcol)
-      var v = $(this).find("tr.tl-tile").not(".tl-hidden").length;   // alle ausgeblendet -> Gruppe weg
+      var v = $(this).find("tr.tl-tile, tr.tl-plot").not(".tl-hidden").length;   // alle ausgeblendet -> Gruppe weg (Plots zaehlen mit)
       $(this).toggleClass("tl-empty", !v).find(".tl-count").first().text(n);
       $(this).find(".tl-gname").first().text(grpName(this.getAttribute("data-grp")));
     });
@@ -2361,8 +2425,13 @@ var tl = (function($){
     gpUpdate();
   }
 
+  var rawTbl = [];                                      // was FHEM geliefert hat, vor dem Umbau (fuer "Debug kopieren")
   function buildTiles() {
     var groups = [];
+    rawTbl = $("#content table.block").filter(function(){ return !$(this).parents("table.block").length; }).map(function(){
+      var rows = $(this).children("tbody").children("tr");
+      return { id:this.id, rows:rows.length, devs:rows.map(function(){ return devOf(this) || "("+this.className+")"; }).get() };
+    }).get();
     $("#content table.block").each(function(idx){
       var tbl = this;
       if($(tbl).parents("table.tl-grid").length) return;     // verschachtelt
@@ -2380,7 +2449,10 @@ var tl = (function($){
       var last = null;                                  // zuletzt gebaute Kachel
       rows.each(function(){
         // SVG-Plots/eingebettete Inhalte: keine Kachel, sondern volle Breite
-        if(!$(this).hasClass("tl-plotsrc") && $(this).find(".SVGplot, .SVGlabel, svg[id^='SVGPLOT'], embed, iframe").length) {
+        // Ausnahme: Geraetezeile mit Namen, deren Grafik nur so heisst wie ein Plot (SolarForecast: svg#SVGPLOT_<Name>)
+        // -> normale Kachel. Echte Plots stecken immer in .SVGplot
+        var named = $(this).children("td").length > 1 && $(this).children("td").first().find(".col1 a[href*='detail='], a.col1, .dname a").length > 0;
+        if(!$(this).hasClass("tl-plotsrc") && $(this).find(".SVGplot, .SVGlabel, embed, iframe"+(named ? "" : ", svg[id^='SVGPLOT']")).length) {
           $(this).addClass("tl-plot");
           return;
         }
@@ -2480,6 +2552,9 @@ var tl = (function($){
         }
         resetRoom();
       });
+    $('<button type="button" class="tl-roomreset tl-pagedbg" title="Aufbau dieser Seite als Text in die Zwischenablage, z.B. f\u00fcrs Forum. '+
+      'Enth\u00e4lt Ger\u00e4tenamen und Skin-Einstellungen.">'+ic("term")+'<span>Debug dieser Seite kopieren</span></button>').appendTo(box)
+      .on("click", function(){ dbgCopy(dbgPage(), room, $(this).children("span").last()); });
     updCounts();
     box.find("table.tl-grid > tbody").each(function(){ makeSortable($(this)); });
 
@@ -3442,7 +3517,7 @@ var tl = (function($){
         inst._tlWrap = true;
       }
       // nur neu einfaerben, wenn sich das Design geaendert hat (sonst zeichnet jede Neuanordnung alle Charts neu)
-      var sig = document.documentElement.getAttribute("data-tl-theme")+"|"+cfg.s.accent+"|"+
+      var sig = document.documentElement.getAttribute("data-tl-theme")+"|"+cfg.s.pal+"|"+cfg.s.accent+"|"+
                 getComputedStyle(document.documentElement).getPropertyValue("--tl-surface");
       if(inst._tlSig !== sig) { inst._tlSig = sig; chartStyle(inst); }
       // auf Kachelbreite statt fester Pixel (Modul setzt z.B. 420px / 1150px)
@@ -3588,7 +3663,7 @@ var tl = (function($){
     revT = setTimeout(function(){
       revealed = true;
       if(window.tlReveal) window.tlReveal();
-    }, 150);
+    }, document.documentElement.classList.contains("tl-vthold") ? 50 : 150);   // weicher Wechsel: altes Bild steht noch, kuerzer warten
   }
 
   // Messen (min-/max-content) und Hoehe-Halten aendern die Seite fuer einen Augenblick. Der Browser
@@ -4338,10 +4413,54 @@ var tl = (function($){
     }); });
   }
 
-  // Anteil als Text: 1/2, 1/3, 2/3, 1/4 ... sonst Prozent
-  function gTxt(g) {
-    var names = { 48:"ganze Reihe", 24:"1/2", 16:"1/3", 32:"2/3", 12:"1/4", 36:"3/4", 8:"1/6", 40:"5/6", 6:"1/8", 18:"3/8", 30:"5/8", 42:"7/8", 4:"1/12" };
-    return names[g] || (Math.round(g/GRID*1000)/10).toString().replace(".", ",")+" %";
+  // glatte Anteile der Reihe, die beim Ziehen mit angezeigt werden (Raster 48)
+  var G_NICE = { 48:"ganze Reihe", 24:"1/2", 16:"1/3", 32:"2/3", 12:"1/4", 36:"3/4", 8:"1/6", 40:"5/6", 6:"1/8", 18:"3/8", 30:"5/8", 42:"7/8", 4:"1/12" };
+  // Groessenangabe als Blase ueber Finger bzw. Mauszeiger statt in der verdeckten Ecke
+  function rsBubble(badge, e) {
+    var o = e.originalEvent || e;
+    var tch = o.pointerType == "touch" || o.pointerType == "pen";
+    badge.addClass("tl-rsbub").toggleClass("tl-rstouch", tch);
+    var w = badge.outerWidth()/2 + 8, y = o.clientY - (tch ? 84 : 52);
+    if(y < 12) y = o.clientY + (tch ? 60 : 32);                        // ganz oben: darunter
+    badge.css({ left:Math.max(w, Math.min(window.innerWidth - w, o.clientX)), top:y });
+  }
+  // Handy: Breite gibt es nur halb/ganz (siehe basis()), Hoehe frei. Der Rahmen startet genau auf der Kachel.
+  function startResizeMob(h, tr, e) {
+    var dev = tr.attr("data-dev"), o = e.originalEvent || e, sx = o.clientX, sy = o.clientY, dir = $(h).hasClass("tl-resize-l") ? -1 : 1;
+    var r = tr[0].getBoundingClientRect(), gap = +cfg.s.gap, cont = tr.closest("tbody")[0] || tr[0].parentNode;
+    var cs = getComputedStyle(cont), cr = cont.getBoundingClientRect();
+    var cL = cr.left + parseFloat(cs.paddingLeft), cW = cr.right - parseFloat(cs.paddingRight) - cL, half = (cW - gap)/2;
+    var full0 = r.width > cW*.75, full = full0, h0 = Math.round(r.height), nh = h0, moved = false, hMin = MINH;
+    if(!tr.hasClass("tl-scale")) hMin = Math.min(h0, minContentH(tr[0]));
+    var frame = $('<div class="tl-rsframe"><span class="tl-sizebadge"></span></div>').appendTo("body"), badge = frame.children();
+    var place = function(ev){
+      var w = full == full0 ? r.width : full ? cW : half;
+      var x = full == full0 ? r.left : full ? cL : dir < 0 ? r.right - half : r.left;
+      frame.css({ left:x + window.scrollX, top:r.top + window.scrollY, width:w, height:nh });
+      badge.text((full ? "ganze" : "halbe")+" Breite, "+nh+" px hoch");
+      rsBubble(badge, ev);
+    };
+    place(e);
+    tr.addClass("tl-resizing");
+    try { h.setPointerCapture(o.pointerId); } catch(x) {}
+    $(document).on("pointermove.tlrs", function(ev){
+      var p = ev.originalEvent || ev, dx = (p.clientX - sx)*dir, dy = p.clientY - sy;
+      if(!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      moved = true;
+      full = full0 ? dx > -cW/5 : dx > cW/5;               // ein Fuenftel der Breite ziehen schaltet um
+      nh = Math.abs(dy) < 4 ? h0 : Math.max(hMin, Math.min(MAXH, Math.round((h0 + dy)/U)*U));
+      place(ev);
+    }).on("pointerup.tlrs pointercancel.tlrs", function(ev){
+      $(document).off(".tlrs");
+      tr.removeClass("tl-resizing"); frame.remove();
+      lastDrag = Date.now();
+      if(!moved || ev.type == "pointercancel" || (full == full0 && nh == h0)) return;
+      var c = $.extend({}, cfg.t[dev]);
+      if(full != full0) c.mw = full ? "full" : "half";
+      if(nh != h0) c.h = nh;
+      cfg.t[dev] = c;
+      smoothLayout(tr[0], function(){ applyTile(tr); save(); relayout(true); });
+    });
   }
   function startResize(e) {
     e.preventDefault(); e.stopPropagation();
@@ -4350,7 +4469,8 @@ var tl = (function($){
     var r = tr[0].getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
     // Einheit = Kachel oder ganzer Stapel (Spalte); in einer Spalte zieht man die Spaltenbreite
     var unit = tr.closest(".tl-tcol")[0] || tr[0], cont = unit.parentNode;
-    if(isMobile() || cont.tagName != "TBODY") return startResizeOld.call(this, e);
+    if(isMobile()) return startResizeMob(h, tr, e);
+    if(cont.tagName != "TBODY") return startResizeOld.call(this, e);
     var ur = unit.getBoundingClientRect();
     var clamp = function(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); };
     // Untergrenze Hoehe = Inhalt (nicht bei "mit Kachel skalieren"): so klein ziehen, wie der Schieber
@@ -4441,12 +4561,13 @@ var tl = (function($){
       return o;
     };
     var frame = $('<div class="tl-rsframe"><span class="tl-sizebadge"></span></div>').appendTo("body");
-    var badge = frame.children();
+    var badge = frame.children(), evL = e;
     var place = function(){
       var fw = gN/GRID*(W+gap) - gap;
       frame.css({ left: (left ? ur.right - fw : ur.left) + window.scrollX, top: r.top + window.scrollY,
                   width: fw, height: nh });
-      badge.text(gTxt(gN)+" \u00d7 "+nh+" px"+(gN < minG || nh < hMin ? " \u00b7 springt auf Inhalt zur\u00fcck" : gN == minG && minG > MING ? " \u00b7 Inhalt min." : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+" in n\u00e4chste Reihe" : ""; })());
+      badge.text(Math.round(fw)+" \u00d7 "+nh+" px"+(G_NICE[gN] ? " ("+G_NICE[gN]+")" : "")+(gN < minG || nh < hMin ? " \u00b7 springt auf Inhalt zur\u00fcck" : gN == minG && minG > MING ? " \u00b7 Inhalt min." : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+" in n\u00e4chste Reihe" : ""; })());
+      rsBubble(badge, evL);
     };
     // Rasterlinien der Reihe anzeigen (Mitte hervorgehoben)
     var lines = $('<div class="tl-rsgrid"></div>').css({ left: cL + window.scrollX, top: ur.top + window.scrollY,
@@ -4475,7 +4596,8 @@ var tl = (function($){
       moved = true;
       var g  = clamp(g0 + Math.round((left ? sx - ev.clientX : ev.clientX - sx)/step), loG, Math.max(minG, maxG));
       var hh = snapH(clamp(Math.round((r.height + ev.clientY - sy) / U) * U, hLo, MAXH));
-      if(g == gN && hh == nh) return;
+      evL = ev;
+      if(g == gN && hh == nh) { rsBubble(badge, ev); return; }
       gN = g; nh = hh; place();
     }).on("pointerup.tlrs pointercancel.tlrs", function(ev){
       $(document).off(".tlrs");
@@ -4510,8 +4632,7 @@ var tl = (function($){
     var dirX = $(h).hasClass("tl-resize-l") ? -1 : 1;
     var min = +cfg.s.min, gap = +cfg.s.gap;
     var r = tr[0].getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
-    var c0 = cfg.t[dev] || {};
-    var w0 = (c0.w && !c0.wa) ? c0.w : Math.round((r.width+gap)/(min+gap)*4)/4;
+    var w0 = Math.round((r.width+gap)/(min+gap)*4)/4;   // wie zu sehen, nicht wie gespeichert - sonst zieht man erst ins Leere
     var nw = w0, nh = Math.round(r.height);
     var clamp = function(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); };
     var hMin = MINH;                                 // Untergrenze Hoehe = Inhalt (wie am Desktop)
@@ -4544,20 +4665,23 @@ var tl = (function($){
     });
     var fitPx = bw - used - 2;
     var wFit = Math.floor((fitPx + gap)/(min + gap)*4)/4;
+    wFit = Math.max(wFit, w0);
     if(!mates) wFit = MAXW;                                 // allein in der Reihe: bis ganze Reihe
     var snapped = false;
-    var frame = $('<div class="tl-rsframe"><span class="tl-sizebadge">'+sizeTxt(nw, nh)+'</span></div>').appendTo("body");
+    var frame = $('<div class="tl-rsframe"><span class="tl-sizebadge"></span></div>').appendTo("body");
     var badge = frame.children();
     var place = function(){
       var rr = tr[0].getBoundingClientRect();
       frame.css({ left: rr.left + window.scrollX, top: rr.top + window.scrollY,
                   width: Math.min(pxW(nw), cR - rr.left), height: nh });
+      badge.text(Math.round(Math.min(pxW(nw), cR - rr.left))+" \u00d7 "+nh+" px"+(snapped ? " \u2192|" : ""));
     };
-    place();
+    place(); rsBubble(badge, e);
     tr.addClass("tl-resizing");
     try { h.setPointerCapture(e.pointerId); } catch(x) {}
 
     $(document).on("pointermove.tlrs", function(ev){
+      rsBubble(badge, ev);
       var w  = clamp(Math.round((w0 + (ev.clientX - sx)*dirX/(min+gap))*4)/4, MINW, MAXW);
       var hh = clamp(Math.round((r.height + ev.clientY - sy) / U) * U, hMin, MAXH);
       // groesser als die Reihe hergibt (andere schon maximal gestaucht): an der Wand stehen bleiben.
@@ -4566,7 +4690,6 @@ var tl = (function($){
       if(sn) w = wFit;
       if(w == nw && hh == nh && sn == snapped) return;
       nw = w; nh = hh; snapped = sn;
-      badge.text(sizeTxt(nw, nh) + (snapped ? " \u2192|" : ""));
       place();
     }).on("pointerup.tlrs pointercancel.tlrs", function(){
       $(document).off(".tlrs");
@@ -4603,7 +4726,6 @@ var tl = (function($){
   }
 
   function fmtW(w) { if(w >= MAXW) return "ganze Reihe"; return String(w).replace(".", ",")+(w == 1 ? " Kachel" : " Kacheln"); }
-  function sizeTxt(w, h) { return (w >= MAXW ? "ganze Reihe" : String(w).replace(".", ","))+" \u00d7 "+(h ? h+" px" : "auto"); }
 
   function moveTile(tr, dir) {
     var sib = dir < 0 ? tr.prevAll("tr.tl-tile").first() : tr.nextAll("tr.tl-tile").first();
@@ -4736,7 +4858,7 @@ var tl = (function($){
         '<div class="tl-hint" data-ichint>'+(tr.attr("data-missing-icon") ?
           'FHEM findet das Icon \u201e'+esc(tr.attr("data-missing-icon"))+'\u201c aus dem Attribut <i>icon</i> nicht.' : '')+'</div>'+
         '<div class="tl-row">'+
-          '<label>Akzentfarbe<input type="color" name="color" value="'+esc(c.color || cfg.s.accent)+'"></label>'+
+          '<label>Akzentfarbe<input type="color" name="color" value="'+esc(c.color || document.documentElement.style.getPropertyValue("--tl-accent") || cfg.s.accent)+'"></label>'+
           '<label class="tl-chk"><input type="checkbox" name="usecolor"'+(c.color ? " checked" : "")+'> eigene Farbe</label>'+
         '</div>'+
         swatches()+
@@ -4782,6 +4904,8 @@ var tl = (function($){
         '<div class="tl-row">'+
           '<button type="button" class="tl-btn" data-mv="-1">'+ic("left")+' nach vorne</button>'+
           '<button type="button" class="tl-btn" data-mv="1">nach hinten '+ic("right")+'</button></div>'+
+        '<div class="tl-row tl-mid"><button type="button" class="tl-btn" data-tdbg><span>Debug kopieren</span></button>'+
+          '<div class="tl-sub">f\u00fcrs Forum, enth\u00e4lt Ger\u00e4tenamen und Werte dieser Kachel</div></div>'+
         '<hr><footer>'+
           '<button type="button" class="tl-btn tl-danger" data-reset>Zur\u00fccksetzen</button>'+
           '<a class="tl-btn" href="'+root()+'?detail='+encodeURIComponent(dev)+'">Ger\u00e4t</a>'+
@@ -4798,6 +4922,7 @@ var tl = (function($){
         applyTile(tr); relayout();
       }, { panel:true, side:side });
 
+    $(d).on("click", "[data-tdbg]", function(){ dbgCopy(dbgTile(tr[0]), dev, $(this).children("span")); });
     tr.addClass("tl-cur");
     if(window.innerWidth <= 700) {                              // Handy: Kachel oben zeigen
       var r2 = tr[0].getBoundingClientRect();
@@ -5136,14 +5261,16 @@ var tl = (function($){
           '<option value="auto">Automatisch (System)</option><option value="light">Hell</option>'+
           '<option value="dark">Dunkel</option><option value="daynight">Tag/Nacht (FHEM isday)</option>'+
         '</select></label>'+
-        '<div class="tl-field"><span class="tl-lh">Akzentfarbe<small>Schalter, Slider, Auswahl</small></span>'+
+        '<label>Farbstil<select name="pal"><option value="">Eigene Farben (Regler)</option>'+
+          Object.keys(PALS).map(function(k){ return '<option value="'+k+'">'+PALS[k].n+'</option>'; }).join("")+'</select></label>'+
+        '<div class="tl-field" data-own><span class="tl-lh">Akzentfarbe<small>Schalter, Slider, Auswahl</small></span>'+
           '<div class="tl-rr"><input type="color" name="accent" value="'+esc(s.accent)+'">'+swatches()+rst("accent")+'</div></div>'+
-        '<div class="tl-field"><span class="tl-lh">Hell-Design<small>Hintergrund und Kacheln</small></span>'+
+        '<div class="tl-field" data-own><span class="tl-lh">Hell-Design<small>Hintergrund und Kacheln</small></span>'+
           row("Farbton", hue("lh", s.lh, "Farbton hell"), '', undefined, "lh")+
           row("Helligkeit", '<input type="range" class="tl-lum tl-lum-l" name="ll" min="0" max="100" step="1" value="'+s.ll+'" aria-label="Helligkeit hell">', '', undefined, "ll")+
           row("Schrift", txPick("txl", s.txl, ["#000000","#1b2130","#2b3a55"]), '', undefined, "txl")+
         '</div>'+
-        '<div class="tl-field"><span class="tl-lh">Dunkel-Design<small>Hintergrund und Kacheln</small></span>'+
+        '<div class="tl-field" data-own><span class="tl-lh">Dunkel-Design<small>Hintergrund und Kacheln</small></span>'+
           row("Farbton", hue("dh", s.dh, "Farbton dunkel"), '', undefined, "dh")+
           row("Helligkeit", '<input type="range" class="tl-lum tl-lum-d" name="dl" min="0" max="175" step="1" value="'+s.dl+'" aria-label="Helligkeit dunkel">', '', undefined, "dl")+
           row("Schrift", txPick("txd", s.txd, ["#ffffff","#e7e9ee","#ffe9c7"]), '', undefined, "txd")+
@@ -5255,13 +5382,19 @@ var tl = (function($){
     bindDashSettings(f, d);
     bindHdrSettings(f, function(){ read(); });
     f.theme.value = s.theme;
+    f.pal.value = PALS[s.pal] ? s.pal : "";
+    var palUi = function(){                                // fertiger Farbstil: Regler ohne Wirkung ausblenden
+      $(f).find("[data-own]").prop("hidden", !!f.pal.value);
+      $(f.hlacc).parent().contents().last()[0].nodeValue = f.pal.value ? " Farbstil" : " Akzent";
+    };
+    palUi();
     f.layout.value = s.layout;
     f.fit.value = s.fit;
     f.mw.value  = s.mw || "";
     f.mwrap.value = s.mwrap || "";
     var read = function(){
       cfg.s = $.extend({}, cfg.s, {
-        theme: f.theme.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
+        theme: f.theme.value, pal: f.pal.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
         onhl: f.onhl.checked,
         layout: f.layout.value, fit: f.fit.value, mw: f.mw.value, mwrap: f.mwrap.value, glock: f.glock.checked, hinv: f.hinv.checked,
         clock: f.clock.checked, hdr: hdrRead(f), wx: f.wx.checked, cmdline: f.cmdline.checked,
@@ -5273,7 +5406,7 @@ var tl = (function($){
         txl: f.txlauto.checked ? "" : f.txl.value, txd: f.txdauto.checked ? "" : f.txd.value });
       $(f.shp).closest(".tl-rr").find(".tl-rv").text(shDef ? "Std." : f.shp.value+" %");
       $(f.hlp).closest(".tl-rr").find(".tl-rv").text(f.hlp.value+" %");
-      menuIcons();
+      menuIcons(); palUi();
       $(f).find("b[data-v]").each(function(){ $(this).text(cfg.s[$(this).attr("data-v")]+"px"); });
       $(f).find(".tl-wxset").prop("hidden", !f.wx.checked);
       applyTheme(); updCounts(); hdrInfo(); relayout(true);
@@ -5293,7 +5426,7 @@ var tl = (function($){
       if(prevTheme !== null) { f.theme.value = prevTheme; prevTheme = null; read(); }
     });
     $(f).on("click", "[data-palreset]", function(){
-      ["accent", "lh", "ll", "dh", "dl", "txl", "txd", "hl", "hlp", "sh", "shp"].forEach(setDef); read();
+      ["pal", "accent", "lh", "ll", "dh", "dl", "txl", "txd", "hl", "hlp", "sh", "shp"].forEach(setDef); read();
     });
     $(f).on("input change", "select:not(.tl-ls),input:not(.tl-ls)", read);
 
@@ -5984,6 +6117,92 @@ var tl = (function($){
     a.download = fn; document.body.appendChild(a); a.click();
     setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     return { name:fn, size:txt.length };
+  }
+  // ---- "Debug kopieren": Kachel (im Editor) bzw. ganze Seite (Bearbeitungsmodus), zum Einfuegen im Forum
+  // Sicherheits-Token von FHEM und Adressen haben darin nichts verloren
+  function dbgClean(s) {
+    return String(s).replace(/fwcsrf=[^&"'\s\\<>]*/gi, "fwcsrf=***").replace(/\b(csrf_\d+)\b/g, "***")
+      .replace(/((?:pass(?:word|wort)?|pwd|token|api_?key|secret)["']?\s*[=:]\s*["']?)[^&"'\s\\<>,}]+/gi, "$1***")
+      .replace(/\b(https?|wss?):\/\/[^\/"'\s\\<>]+/gi, "$1://***");
+  }
+  function dbgMeta() {
+    return { ver:(window.tl && tl.ver) || "", time:new Date().toISOString(), seite:room || location.pathname, dashboard:dash ? 1 : 0, prof:prof,
+             fenster:innerWidth+"x"+innerHeight, dpr:window.devicePixelRatio, touch:"ontouchstart" in window, https:location.protocol == "https:",
+             body:document.body.className, ua:navigator.userAgent, jquery:$.fn.jquery, weich:lsb("tl_vt", false), fehler:ERRS };
+  }
+  // Gruende, warum eine Zeile nicht zu sehen ist (nach Klassen: beim Bearbeiten ist auch Ausgeblendetes sichtbar)
+  function whyHidden(tr) {
+    var w = [], c = tr.classList, g = $(tr).closest(".tl-grp"), r = tr.getBoundingClientRect();
+    if(!g.length) w.push("in keiner Gruppe des Skins");
+    if(c.contains("tl-nodev")) w.push("Zeile ohne Geraet");
+    else if(c.contains("tl-hidden")) w.push(cfg.s.hinv ? "ausgeblendet (Alle Geraete ausblenden)" : "in diesem Raum ausgeblendet");
+    if(g.hasClass("tl-empty")) w.push("Gruppe gilt als leer");
+    if(g.hasClass("tl-ghid")) w.push("Gruppe ausgeblendet");
+    if(g.hasClass("tl-collapsed")) w.push("Gruppe eingeklappt");
+    if(g.hasClass("tl-gpoff")) w.push("andere Gruppen-Seite aktiv");
+    if(!w.length && (r.width < 2 || r.height < 2)) {
+      for(var e = tr; e && e !== document.body; e = e.parentElement)
+        if(getComputedStyle(e).display == "none") { w.push("display:none an "+DBG.desc(e)); break; }
+      if(!w.length) w.push("Groesse "+Math.round(r.width)+"x"+Math.round(r.height));
+    }
+    return w;
+  }
+  function dbgRow(tr) {
+    var r = tr.getBoundingClientRect(), o = { dev:tr.getAttribute("data-dev") || devOf(tr) || "?", art:tr.classList.contains("tl-tile") ? "kachel" : tr.classList.contains("tl-plot") ? "plot" : "sonst",
+      cls:tr.className, rect:[r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round) }, w = whyHidden(tr);
+    var inh = $(tr).find("svg[id],canvas,iframe,embed,table,.fhemWidget,[class*='_widget']").slice(0, 8).map(function(){
+      var q = this.getBoundingClientRect(); return DBG.desc(this).replace(/^\[[^\]]*\] /, "")+" "+Math.round(q.width)+"x"+Math.round(q.height); }).get();
+    if(inh.length) o.inhalt = inh;
+    if(cfg.t[o.dev]) o.cfg = cfg.t[o.dev];
+    if(w.length) { o.unsichtbar = w.join(", "); if(!tr.classList.contains("tl-hidden")) o.html = DBG.cut(tr.outerHTML, 3000); }
+    return o;
+  }
+  function dbgTile(tr) {
+    var sn = tileSnap(tr);
+    sn.html = DBG.cut(sn.html, 15000);
+    return dbgClean(JSON.stringify({ tilesDebug:"kachel", meta:dbgMeta(), skin:cfg.s, gruppe:$(tr).closest(".tl-grp").attr("class"), unsichtbar:whyHidden(tr).join(", "), kachel:sn }, null, 1));
+  }
+  function dbgPage() {
+    var of = {};
+    ["g", "st", "gh", "gt", "dg", "cg", "gn", "rs"].forEach(function(k){ if(cfg[k] && cfg[k][room]) of[k] = cfg[k][room]; });
+    var rows = $(".tl-groups table.tl-grid tr").filter(function(){ return $(this).is(".tl-tile,.tl-plot,.tl-nodev"); }).get().map(dbgRow);
+    // Geraetezeilen, die gar nicht in den Kacheln gelandet sind
+    var rest = $("#content tr[class*='devname_']").not(".tl-groups tr").get().map(dbgRow);
+    var o = { tilesDebug:"seite", meta:dbgMeta(),
+      nichtSichtbar:rows.concat(rest).filter(function(x){ return x.unsichtbar; }).map(function(x){ return x.dev+": "+x.unsichtbar; }),
+      vonFHEM:rawTbl, skin:cfg.s, raum:of,
+      gruppen:$(".tl-groups .tl-grp").map(function(){ var r = this.getBoundingClientRect();
+        return { k:this.getAttribute("data-grp"), cls:this.className, rect:[r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round), n:$(this).find("tr.tl-tile").length }; }).get(),
+      zeilen:rows, ausserhalb:rest };
+    return dbgClean(JSON.stringify(o, null, 1));
+  }
+  // Kopieren geht auch ohne https (dort fehlt navigator.clipboard); klappt beides nicht: als Datei speichern
+  function dbgCopy(txt, name, lbl) {
+    var old = lbl.text(), say = function(t){ lbl.text(t); setTimeout(function(){ lbl.text(old); }, 3000); };
+    var kb = " ("+Math.max(1, Math.round(txt.length/1024))+" KB)";
+    var file = function(){
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([txt], { type:"text/plain" }));
+      a.download = "tiles-debug-"+String(name || "seite").replace(/[^\w.-]+/g, "_")+".txt";
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      say("Als Datei gespeichert"+kb);
+    };
+    var alt = function(){
+      var ta = document.createElement("textarea"), ok = false, act = document.activeElement;
+      ta.value = txt; ta.readOnly = true; ta.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0";
+      document.body.appendChild(ta); ta.focus({ preventScroll:true }); ta.select(); ta.setSelectionRange(0, txt.length);
+      // Text direkt in die Zwischenablage legen: klappt auch, wenn ein FHEM-Popup den Fokus festhaelt
+      var hit = false, put = function(e){ if(!e.clipboardData) return; e.clipboardData.setData("text/plain", txt); e.preventDefault(); e.stopImmediatePropagation(); hit = true; };
+      document.addEventListener("copy", put, true);
+      try { ok = document.execCommand("copy") && (hit || document.activeElement === ta); } catch(e) {}
+      document.removeEventListener("copy", put, true);
+      ta.remove();
+      if(act && act.focus) act.focus({ preventScroll:true });
+      if(ok) say("Kopiert"+kb); else file();
+    };
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function(){ say("Kopiert"+kb); }, alt);
+    else alt();
   }
   // naechster Klick auf eine Kachel = Schnappschuss (Klick loest sonst nichts aus)
   function pickTile(cb, onEnd) {
@@ -6992,5 +7211,5 @@ var tl = (function($){
     b.toggleClass("tl-rec", DBG.on());
   }
 
-  return { ver: "2026-12-20b", edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
+  return { ver: "2026-12-23", edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
 })(jQuery);
