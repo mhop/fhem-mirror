@@ -382,7 +382,7 @@ sub DbLog_Attr {
   my $hash = $defs{$name};
   my $do   = 0;
 
-  if ($cmd eq "set") {
+  if ($cmd eq 'set') {
       if ($aName eq "syncInterval"            ||
           $aName eq "cacheLimit"              ||
           $aName eq "cacheOverflowThreshold"  ||
@@ -1203,11 +1203,10 @@ sub DbLog_Log {
   my $clim               = AttrVal ($name,     'cacheLimit',  $dblog_cachedef);
   my $ce                 = AttrVal ($name,     'cacheEvents',               0);
 
-  ($err, $DbLogValueFn) = DbLog_checkSyntaxValueFn ($name, $DbLogValueFn, $dev_name);  # Funktion aus Device spezifischer DbLogValueFn validieren
-  $DbLogValueFn = '' if($err);
-
-  ($err, $value_fn) = DbLog_checkSyntaxValueFn ($name, $value_fn);                     # Funktion aus Attr valueFn validieren
-  $value_fn = '' if($err);
+  $DbLogValueFn = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{ValueFnSyntax}{device}{$dev_name} //= {}),
+                                             $name, $DbLogValueFn, $dev_name);
+  $value_fn     = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{ValueFnSyntax}{global} //= {}),
+                                             $name, $value_fn);
 
   eval {                                                                               # one Transaction
       for (my $i = 0; $i < $max; $i++) {
@@ -9220,6 +9219,30 @@ sub DbLog_checkUsePK {
   Log3 ($name, 4, "$name - Primary Key used in $current: $pkc");
 
 return ($upkh,$upkc,$pkh,$pkc);
+}
+
+######################################################################
+# Cache pro DbLog-Instanz und Attributquelle. Der unveraenderte
+# Attributtext dient als Schluessel, auch bei leerem oder 
+# fehlerhaftem Code.
+######################################################################
+sub DbLog_cachedSyntaxValueFn {
+  my ($cache, $name, $source, $devname) = @_;
+  $source //= '';
+
+  return $cache->{func} if(defined $cache->{source} && $cache->{source} eq $source);
+
+  my $func = '';
+  
+  if ($source ne '') {
+      my ($err, $checked) = DbLog_checkSyntaxValueFn ($name, $source, $devname);
+      $func = $checked if(!$err && defined $checked);
+  }
+
+  $cache->{source} = $source;
+  $cache->{func}   = $func;
+
+return $func;
 }
 
 ################################################################
