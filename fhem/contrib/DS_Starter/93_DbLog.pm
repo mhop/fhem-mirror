@@ -9258,6 +9258,10 @@ sub DbLog_checkSyntaxValueFn {
 
   if ($func !~ m/^\s*(\{.*\})\s*$/s) {
       return "Error while syntax checking. The function has to be enclosed by curly brackets.";
+	  
+	  if ($devname) {
+	      Log3 ($name, 1, "$name - Error while syntax checking <$devname> attribute DbLogValueFn. The function has to be enclosed by curly brackets.");
+	  }
   }
 
   my %specials= (
