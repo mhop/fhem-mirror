@@ -2,13 +2,14 @@
 /* ==========================================================================
    FHEMWEB style "tiles" \u2013 responsives Kachel-Design mit Editor pro Kachel
    Dateien:   www/pgm2/tiles.js  +  www/pgm2/tilesstyle.css
+              www/pgm2/tiles_wakeword.js (nur fuer "Wakeword im Browser")
    Aktivieren: attr WEB stylesheetPrefix tiles
    Die Einstellungen liegen in der Datei <FHEM>/.tiles/<FHEMWEB-Name>.json
    (kein rotes "?" beim Speichern). Altbestand im Attribut styleData
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 1.2 2026-12-23 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 1.4 2026-12-25 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -525,6 +526,8 @@ var tl = (function($){
     return String(s == undefined ? "" : s).replace(/[&<>"']/g, function(c){
       return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; });
   }
+
+  var WAVES = '<span class="tl-wv" aria-hidden="true"><i></i><i></i><i></i></span>';   // Sprachsteuerung: Knopf
 
   // ---------------------------------------------------------------- Slider
   // FHEMs Slider misst seine Breite nur einmal und rechnet Mausbewegungen in Pixel um.
@@ -1440,7 +1443,7 @@ var tl = (function($){
   }
   // "type=status;filter=<devspec>;since=..." -> Geraete ergaenzen
   function infFilter(q) {
-    var m = /^type=status;filter=([^;]*)(;[\s\S]*)$/.exec(q), devs = Object.keys(hdrNeeds());
+    var m = /^type=status;filter=([^;]*)(;[\s\S]*)$/.exec(q), devs = Object.keys(hdrNeeds()).concat(Voice.specs());
     if(!m || !devs.length || m[1] == "room=all" || m[1] == ".*" || m[1] == "NAME=.*") return q;   // schon alle Geraete
     var base = m[1] == "room=Unsorted" ? "room!=.+" : m[1];       // Sonderfall, den FHEM nur alleinstehend kennt
     return "type=status;filter="+(base ? base+"," : "")+devs.join(",")+m[2];
@@ -1451,7 +1454,7 @@ var tl = (function($){
       // FHEM baut den Filter in FW_longpoll selbst zusammen; nur waehrend dieses Aufrufs greifen wir ihn ab
       var enc = window.encodeURIComponent;
       window.encodeURIComponent = function(v){ return enc(typeof v == "string" ? infFilter(v) : v); };
-      infDevs = hdrNeeds();
+      infDevs = hdrNeeds(); Voice.linked();
       try { return orig.apply(this, arguments); }
       finally {
         window.encodeURIComponent = enc;
@@ -1875,6 +1878,7 @@ var tl = (function($){
     var act = $('<div id="tl-actions"></div>').appendTo("body");
     $('<button type="button" id="tl-mic" class="tl-btn" title="Spracheingabe" aria-label="Spracheingabe">'+
         ic("mic")+'</button>').appendTo(act).on("click", startStt);
+    $('<button type="button" id="tl-voice" class="tl-btn" aria-label="Wakeword ein/aus">'+WAVES+'</button>').appendTo(act);
     $('<button type="button" id="tl-speaker" class="tl-btn" title="Audio-Ausgabe ein/aus" aria-label="Audio-Ausgabe">'+
         ic("volx")+'</button>').appendTo(act).on("click", function(){
           ls("f18_audioEnabled", !lsb("f18_audioEnabled", false)); applySpeaker(true);
@@ -1950,6 +1954,7 @@ var tl = (function($){
 
   function updateActions() {
     $("#tl-mic").toggle(lsb("showMicro", false));
+    $("#tl-voice").toggle(Voice.hasButton());
     $("#tl-speaker").toggle(lsb("showSpeaker", false));
     $("#tl-fs").toggle(lsb("tl_fs", false) && FullScr.supported());
     $("#tl-raw").toggle(lsb("tl_rawEdit", true));
@@ -1965,6 +1970,7 @@ var tl = (function($){
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if(!SR) return alertMsg("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt.");
     var stt = new SR(), txt = "";
+    Voice.hold(true);                                      // Wakeword gibt das Mikrofon frei
     stt.continuous = true; stt.interimResults = true;
     stt.lang = $("body").attr("data-language") == "EN" ? "en-US" : "de-DE";
     var d = openDlg(
@@ -1978,6 +1984,7 @@ var tl = (function($){
       '</form>',
       function(rv){
         try { stt.stop(); } catch(e) {}
+        Voice.hold(false);
         if(rv == "ok" && txt) sendStt(txt);
       });
     var st = $(d).find("[data-st]"), out = $(d).find("[data-txt]");
@@ -2028,10 +2035,12 @@ var tl = (function($){
       if(audio) audio.pause();
     }
   }
+  // "FHEM" wuerde buchstabiert (F-H-E-M) -> als ein Wort sprechen lassen
+  function spoken(txt) { return String(txt).replace(/\bfhem\b/gi, "Feem"); }
   function speak(txt) {
     var syn = window.speechSynthesis;
     if(!syn) return alertMsg("Keine Sprachausgabe verf\u00fcgbar");
-    var u = new SpeechSynthesisUtterance(txt);
+    var u = new SpeechSynthesisUtterance(spoken(txt));
     var v = syn.getVoices().filter(function(v){ return v.name == lsg("f18_voice"); })[0];
     if(v) { u.voice = v; u.lang = v.lang; }
     u.rate  = +(lsg("f18_rate")  || 1);
@@ -5334,6 +5343,7 @@ var tl = (function($){
         '<div class="tl-row tl-mid">'+chk("tl_motion", "Standby / Bewegungserkennung")+
           '<button type="button" class="tl-btn" data-motion>Einstellungen \u2026</button></div>'+
         chk("tl_fs", "Vollbild-Knopf oben anzeigen")+
+        '<hr>'+Voice.card()+
         '<label>Stimme<select class="tl-ls" name="voice"><option value="">Standard</option></select></label>'+
         '<div class="tl-row">'+
           '<label><span class="tl-lh">Tempo<b data-vo="rate"></b></span>'+
@@ -5381,6 +5391,7 @@ var tl = (function($){
     if(inl) cardCols($(f).children(".tl-cards")[0]);
     bindDashSettings(f, d);
     bindHdrSettings(f, function(){ read(); });
+    Voice.bindCard(f);
     f.theme.value = s.theme;
     f.pal.value = PALS[s.pal] ? s.pal : "";
     var palUi = function(){                                // fertiger Farbstil: Regler ohne Wirkung ausblenden
@@ -5481,7 +5492,7 @@ var tl = (function($){
     };
     $(f).on("click", "[data-rst]", function(e){ e.preventDefault(); setDef($(this).attr("data-rst")); read(); });
     $(f).on("click", "[data-motion]", function(){ Motion.dialog(); });
-    $(f).on("click", "[data-speaktest]", function(){ speak("Hallo, hier spricht FHEM."); });
+    $(f).on("click", "[data-speaktest]", function(){ Voice.test("Hallo, hier spricht FHEM."); });
     $(f).on("click", ".tl-sw:not([data-tx])", function(){ f.accent.value = $(this).attr("data-col"); read(); });
     $(f).on("click", "[data-import]", function(){
       try {
@@ -5796,7 +5807,7 @@ var tl = (function($){
     }
 
     function sleep(force) {
-      if(!force && (!enabled() || $("dialog[open],#tl-alarm").length)) { reset(); return; }   // Dialog offen: wach bleiben
+      if(!force && (!enabled() || $("dialog[open],#tl-alarm").length || Voice.busy())) { reset(); return; }   // Dialog offen: wach bleiben
       makeOverlay();
       ov.style.display = "block";
       $("html").toggleClass("tl-motion-dark", !!c.hidePage);
@@ -5912,6 +5923,495 @@ var tl = (function($){
     return { apply:apply, dialog:dialog, sleep:sleep, wake:wake, alarm:function(){ if(visible()) wake(); } };
   })();
 
+  // ---------------------------------------------------------------- Sprachsteuerung
+  // Wakeword (im Browser ueber das eigene Mikrofon und/oder per ESP als FHEM-Ereignis) -> "Ja?" -> Spracherkennung
+  // -> Reading in FHEM. Antworten aus FHEM werden vorgelesen (Browser/Fully) oder an ein Reading weitergegeben.
+  // Alles pro Geraet/Browser (localStorage), eigene Karte in den Einstellungen. An/aus: Knopf mit den drei Wellen.
+  // Die Erkennung selbst steckt in tiles_wakeword.js (gleicher Ordner) und wird nur bei Bedarf geladen.
+  var VC_SRC = (document.currentScript && document.currentScript.src || "").replace(/[?#].*$/, "");
+  var Voice = (function(){
+    var KEY = "tl_voiceCfg", ON = "tl_voice";
+    var DEF = { ww:false, model:"alexa", modelName:"Alexa", sens:"normal", lock:true,         // Wakeword im Browser
+                esp:false, espDev:"", espRd:"wakeword", espVal:"",                            // Wakeword per ESP
+                tts:false, out:"browser",                                                     // Antworten vorlesen
+                sttDev:"global", sttRd:"STT_output", sttId:true,                              // Pfade
+                inDev:"global", inRd:"TTS_input", outDev:"global", outRd:"TTS_output",
+                micDelay:1000, silence:1500, ttsMin:1800 };
+    var SENS = { low:  { n:"Niedrig",   f:function(p){ return p + (1 - p)*.5; } },
+                 normal:{ n:"Normal",    f:function(p){ return p; } },
+                 high: { n:"Hoch",      f:function(p){ return p*.9; } },
+                 max:  { n:"Sehr hoch", f:function(p){ return p*.75; } } };
+    var DEVRE = /^[\w.]+$/, RDRE = /^[\w.\-\/]+$/;
+    var c = load(), busy = false, speaking = false, fhemTalk = false, listening = false, sayId = 0, held = false;
+    var rec = null, finishCur = null, status = "aus", problem = false, bubT = null, inf = null;
+
+    function load() {
+      try { return $.extend({}, DEF, JSON.parse(localStorage.getItem(KEY) || "{}")); }
+      catch(e) { return $.extend({}, DEF); }
+    }
+    function store() { ls(KEY, JSON.stringify(c)); }
+    function hasWw() { return c.ww || c.esp; }                         // dann gibt es den Knopf
+    function active() { return !hasWw() || lsb(ON, true); }            // Knopf auf "an" (ohne Knopf: immer)
+    function isFully() { return typeof fully != "undefined" && typeof fully.textToSpeech == "function"; }
+    function SR() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
+    function shown() { return document.visibilityState == "visible"; }
+
+    // --- Knopf und Sprechblase
+    function draw() {
+      var on = active(), cl = !on ? "off" : listening ? "listen" : speaking || fhemTalk ? "speak" : busy ? "wait" : problem ? "err" : "on";
+      $("#tl-voice").attr({ "data-st":cl, "aria-pressed":String(on),
+        title:"Wakeword "+(on ? "ausschalten" : "einschalten")+(c.ww ? " ("+status+")" : "") });
+      $("[data-vcst]").text(status);
+    }
+    function setStatus(t, err) { status = t; problem = !!err; draw(); }
+    function bubble(t, ms) {
+      var b = $("#tl-vbub");
+      if(!b.length) b = $('<div id="tl-vbub" role="status" aria-live="polite"></div>').appendTo("body");
+      b.text(t).addClass("tl-show");
+      clearTimeout(bubT); bubT = setTimeout(function(){ b.removeClass("tl-show"); }, ms || 2500);
+    }
+
+    // --- An FHEM senden. ";" trennt in FHEM Befehle -> verdoppeln
+    function setReading(dev, rd, txt) {
+      if(typeof FW_cmd != "function" || !DEVRE.test(dev) || !RDRE.test(rd)) return;
+      txt = $.trim(String(txt).replace(/[\r\n]+/g, " ").replace(/;/g, ";;"));
+      FW_cmd(root()+"?cmd="+encodeURIComponent("setreading "+dev+" "+rd+" "+txt)+"&XHR=1");
+    }
+
+    // --- Sprachausgabe
+    function say(txt, cb) {
+      txt = $.trim(spoken(String(txt).replace(/_/g, " ")));
+      if(!txt) { if(cb) cb(); return; }
+      if(c.out == "fhem") {
+        // gleicher Pfad fuer Antwort und Ausgabe: wuerde sich endlos selbst ausloesen
+        if(c.tts && c.outDev == c.inDev && c.outRd == c.inRd) bubble("Pfade: Antwort und Ausgabe sind gleich", 5000);
+        else {
+          setReading(c.outDev, c.outRd, txt);
+          var sid = ++sayId;                                 // Ende unbekannt: Wellen fuer die geschaetzte Dauer bewegen
+          fhemTalk = true; draw();
+          setTimeout(function(){ if(sid == sayId) { fhemTalk = false; draw(); } }, Math.max(1500, txt.length*90 + 800));
+        }
+        if(cb) cb();
+        return;
+      }
+      var id = ++sayId, done = false, guard = null;
+      var end = function(){
+        if(done) return;
+        done = true; clearTimeout(guard);
+        if(id == sayId) { speaking = false; draw(); }
+        if(cb) cb();
+      };
+      speaking = true; fhemTalk = false; draw();
+      if(isFully()) {                                       // Fully meldet kein Ende -> Dauer schaetzen
+        try { fully.textToSpeech(txt); guard = setTimeout(end, Math.max(c.ttsMin, txt.length*90 + 800)); return; } catch(e) {}
+      }
+      var syn = window.speechSynthesis;
+      if(!syn) { bubble("Keine Sprachausgabe verf\u00fcgbar", 4000); end(); return; }
+      try {
+        // cancel() direkt vor speak() klingt auf Android abgehackt -> nur wenn wirklich noch etwas laeuft
+        if(syn.speaking || syn.pending) syn.cancel();
+        var u = new SpeechSynthesisUtterance(txt), vs = syn.getVoices();
+        var v = vs.filter(function(x){ return x.name == lsg("f18_voice"); })[0] ||
+                vs.filter(function(x){ return /^de/i.test(x.lang); })[0];
+        u.lang = v ? v.lang : "de-DE";
+        if(v) u.voice = v;
+        u.rate = +(lsg("f18_rate") || 1); u.pitch = +(lsg("f18_pitch") || 1);
+        u.onend = end;
+        u.onerror = function(e){
+          if(e && e.error == "not-allowed") bubble("Bitte einmal tippen (Sprachausgabe gesperrt)", 5000);
+          end();
+        };
+        guard = setTimeout(end, txt.length*150 + 5000);     // Android meldet manchmal nie ein Ende
+        syn.speak(u);
+      } catch(e) { end(); }
+    }
+
+    // --- Audio warmhalten: Android schaltet den Ausgang kurz nach dem letzten Ton ab, der Mikro-Ton klingt sonst
+    // abgehackt. Waehrend der Sitzung laeuft darum ein unhoerbarer Ton.
+    var kaCtx = null, kaOsc = null, kaT = null;
+    function keepAlive(on) {
+      clearTimeout(kaT);
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if(!AC) return;
+      if(on) try {
+        kaCtx = kaCtx || new AC();
+        if(!kaOsc) {
+          var g = kaCtx.createGain(); g.gain.value = .0001; g.connect(kaCtx.destination);
+          kaOsc = kaCtx.createOscillator(); kaOsc.frequency.value = 40; kaOsc.connect(g); kaOsc.start();
+        }
+        if(kaCtx.state == "suspended") kaCtx.resume().catch(function(){});
+      } catch(e) {}
+      else kaT = setTimeout(function(){                      // Endton und Antwort kommen noch
+        if(kaOsc) { try { kaOsc.stop(); kaOsc.disconnect(); } catch(e) {} kaOsc = null; }
+        if(kaCtx && kaCtx.state == "running") kaCtx.suspend().catch(function(){});
+      }, 4000);
+    }
+
+    // --- Wakeword im Browser. Das Mikro ist nur offen, solange gewartet wird: waehrend "Ja?" und Spracherkennung
+    // ist es frei, sonst bekommt Android/Google keins. sync() gleicht Soll und Ist ab, darf jederzeit gerufen werden.
+    var engP = null, wctx = null, wstream = null, wsrc = null, wnode = null, det = null, detKey = "";
+    var syncing = false, again = false, blocked = false, retryT = null, muted = false, muteTo = 0, lock = null, locking = false;
+    function wanted() { return c.ww && active() && !busy && !held && !blocked && shown(); }
+    function wkey() { return c.model+"/"+c.sens; }
+    function engine() {
+      if(window.VoiceWakeEngine) return Promise.resolve(window.VoiceWakeEngine);
+      if(!engP) {
+        engP = new Promise(function(ok, no){
+          var s = document.createElement("script");
+          s.src = (VC_SRC ? VC_SRC.replace(/[^\/]*$/, "") : root()+"/pgm2/")+"tiles_wakeword.js";
+          s.onload = function(){ window.VoiceWakeEngine ? ok(window.VoiceWakeEngine) : no(new Error("tiles_wakeword.js ist defekt")); };
+          s.onerror = function(){ no(new Error("tiles_wakeword.js nicht gefunden")); };
+          document.head.appendChild(s);
+        });
+        engP.catch(function(){ engP = null; });
+      }
+      return engP;
+    }
+    function sync() {
+      lockSync();
+      if(syncing) { again = true; return; }
+      syncing = true;
+      var step = function(){
+        again = false;
+        if(wstream && (!wanted() || detKey != wkey())) close();
+        return (wanted() && !wstream ? open() : Promise.resolve()).then(function(){ if(again) return step(); });
+      };
+      step().then(function(){
+        if(!wstream && !blocked) setStatus(!c.ww ? "aus" : !active() ? "ausgeschaltet" : "pausiert");
+      }).catch(fail).then(function(){
+        syncing = false;
+        if(again) sync();
+      });
+    }
+    function open() {
+      clearTimeout(retryT);
+      if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
+        var e = new Error("kein Mikrofonzugriff \u2013 die Seite muss \u00fcber https laufen"); e.fatal = true;
+        return Promise.reject(e);
+      }
+      setStatus("startet \u2026");
+      var eng, key = wkey();
+      return engine().then(function(x){
+        eng = x;
+        if(det && detKey == key) return;
+        return eng.createDetector(c.model, (SENS[c.sens] || SENS.normal).f).then(function(x){ det = x; detKey = key; });
+      }).then(function(){
+        if(wctx) return;
+        var ctx = new AudioContext({ sampleRate: eng.sampleRate });
+        return eng.addWorklet(ctx).then(function(){ wctx = ctx; }, function(e){ ctx.close(); throw e; });
+      }).then(function(){
+        if(!wanted()) return null;
+        // Echo-Unterdrueckung aus: sonst schaltet Android in den Telefonie-Modus (leiser, dumpfer Ton)
+        return navigator.mediaDevices.getUserMedia({ video:false,
+          audio:{ channelCount:1, echoCancellation:false, noiseSuppression:true, autoGainControl:true } });
+      }).then(function(s){
+        if(!s) return;
+        wstream = s;
+        if(!wanted()) { close(); return; }                   // inzwischen Sitzung gestartet oder ausgeschaltet
+        s.getAudioTracks()[0].onended = function(){ close(); clearTimeout(retryT); retryT = setTimeout(sync, 3000); };
+        det.reset();
+        var d = det;
+        wnode = new AudioWorkletNode(wctx, "voice-wake-frames");
+        wnode.port.onmessage = function(e){ if(wstream) frame(d, e.data); };
+        wsrc = wctx.createMediaStreamSource(s);
+        wsrc.connect(wnode); wnode.connect(wctx.destination);  // Ausgang ist stumm, haelt nur die Verarbeitung am Laufen
+        wctx.resume().then(ready, function(){});
+        // Ohne Beruehrung der Seite darf der Browser evtl. noch kein Audio starten
+        setTimeout(function(){
+          if(!wstream || wctx.state == "running") return;
+          setStatus("wartet auf Antippen", true);
+          bubble("Einmal tippen, um das Wakeword zu starten", 6000);
+        }, 700);
+      });
+    }
+    function ready() { if(wstream && wctx.state == "running") setStatus("h\u00f6rt auf \u201e"+c.modelName+"\u201c"); }
+    function close() {
+      if(wnode) { wnode.port.onmessage = null; try { wnode.disconnect(); } catch(e) {} wnode = null; }
+      if(wsrc) { try { wsrc.disconnect(); } catch(e) {} wsrc = null; }
+      if(wstream) { wstream.getTracks().forEach(function(t){ t.onended = null; t.stop(); }); wstream = null; }
+      if(wctx) wctx.suspend().catch(function(){});
+    }
+    function fail(err) {
+      if(window.console) console.warn("Wakeword:", err);
+      close();
+      var n = err && err.name, no = n == "NotAllowedError" || n == "SecurityError", old = n == "CompileError" || n == "LinkError";
+      blocked = no || old || !!(err && err.fatal);           // dauerhaft: erst nach Aus/An oder Einstellung neu versuchen
+      var t = no ? "Mikrofon nicht freigegeben" : old ? "Browser zu alt (Chrome 137 oder neuer n\u00f6tig)" : (err && err.message || String(err));
+      if(status != "Fehler: "+t && lastErr != t) bubble("Wakeword: "+t, 6000);
+      lastErr = t;
+      setStatus("Fehler: "+t, true);
+      clearTimeout(retryT);
+      if(!blocked) retryT = setTimeout(sync, 30000);
+    }
+    var lastErr = "";
+    function frame(d, data) {                                // 10 ms Ton
+      if(speaking || (window.speechSynthesis && speechSynthesis.speaking)) {   // eigene Ausgabe nicht mithoeren
+        muted = true; muteTo = performance.now() + 400; return;
+      }
+      if(muted) {
+        if(performance.now() < muteTo) return;
+        muted = false; d.reset();
+      }
+      if(!d.process(data)) return;
+      d.reset(); close();                                    // Mikro sofort freigeben
+      start();
+    }
+    function restart() { blocked = false; lastErr = ""; clearTimeout(retryT); if(wstream) close(); sync(); }
+    // Display anlassen, solange auf das Wakeword gehoert wird
+    function lockSync() {
+      var want = function(){ return c.ww && c.lock && active() && shown(); };
+      var free = function(){ if(lock) { lock.release().catch(function(){}); lock = null; } };
+      if(!navigator.wakeLock || locking) return;
+      if(!want()) return free();
+      if(lock && !lock.released) return;
+      locking = true;
+      navigator.wakeLock.request("screen").then(function(l){ lock = l; }, function(){}).then(function(){
+        locking = false; if(!want()) free();
+      });
+    }
+
+    // --- Sitzung: "Ja?" -> Spracherkennung -> Text an FHEM
+    function start() {
+      if(busy || !active()) return;
+      busy = true;
+      sync();
+      Motion.alarm();                                        // Standby-Vorhang weg
+      keepAlive(true);
+      bubble("Ja?", 6000);
+      var over = false;
+      var finish = finishCur = function(){
+        if(over) return;
+        over = true; busy = listening = false; finishCur = null;
+        keepAlive(false); draw();
+        setTimeout(sync, 500);                               // Android laesst das Mikro erst kurz danach los
+      };
+      say("Ja?", function(){
+        var t0 = Date.now(), wait = function(){              // manche Browser melden das Ende zu frueh
+          var syn = window.speechSynthesis;
+          if(c.out != "fhem" && !isFully() && syn && (syn.speaking || syn.pending) && Date.now() - t0 < 5000) return setTimeout(wait, 100);
+          setTimeout(function(){ if(!over) listen(finish); }, c.micDelay + (c.out == "fhem" ? 1000 : 0));
+        };
+        wait();
+      });
+    }
+    function listen(finish) {
+      var R = SR();
+      if(!R) { bubble("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt", 5000); return finish(); }
+      var r = new R(), txt = "", quiet = null, max = null, err = false;
+      r.lang = $("body").attr("data-language") == "EN" ? "en-US" : "de-DE";
+      r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+      var stop = function(){ clearTimeout(quiet); clearTimeout(max); try { r.stop(); } catch(e) {} };
+      // kurze Stille beendet den Satz erst, wenn schon etwas erkannt wurde - vorher laenger warten
+      var arm = function(){ clearTimeout(quiet); quiet = setTimeout(stop, txt ? c.silence : 6000); };
+      r.onaudiostart = function(){ listening = true; draw(); bubble("Sprich jetzt \u2026", 20000); max = setTimeout(stop, 20000); };
+      r.onspeechstart = arm;
+      r.onresult = function(e){
+        // Android liefert teils den ganzen Satz in jedem Teilergebnis erneut -> doppelte Teile weglassen
+        var parts = [];
+        for(var i = 0; i < e.results.length; i++) {
+          var t = $.trim(e.results[i][0].transcript || ""), acc = parts.join(" ").toLowerCase();
+          if(!t) continue;
+          if(acc && t.toLowerCase().indexOf(acc) === 0) parts = [t];
+          else if(!acc || acc.indexOf(t.toLowerCase()) < 0) parts.push(t);
+        }
+        txt = $.trim(parts.join(" ").replace(/\s+/g, " ")).toLowerCase();
+        if(txt) bubble(txt, 15000);
+        arm();
+      };
+      r.onend = function(){
+        clearTimeout(quiet); clearTimeout(max);
+        if(rec === r) rec = null;
+        listening = false;
+        if(txt && active()) {
+          bubble(txt, 3000);
+          setReading(c.sttDev, c.sttRd, txt+(c.sttId ? " ["+($("body").attr("fw_id") || "")+"]" : ""));
+        } else if(!err) $("#tl-vbub").removeClass("tl-show");
+        finish();
+      };
+      r.onerror = function(e){
+        var k = e && e.error;
+        if(k != "aborted") { err = true; bubble(k == "no-speech" ? "Nichts geh\u00f6rt" : k == "not-allowed" ? "Mikrofon nicht freigegeben" : "Fehler: "+k, 4000); }
+        setTimeout(finish, 2000);                            // onend folgt normalerweise noch
+      };
+      if(rec) try { rec.abort(); } catch(e) {}
+      rec = r;
+      try { r.start(); } catch(e) { rec = null; bubble("Fehler: "+e, 4000); finish(); }
+    }
+
+    // --- Ereignisse aus FHEM (Longpoll/Websocket): Wakeword vom ESP, Text zum Vorlesen
+    function onEvent(d) {
+      if(!d || typeof d[0] != "string" || d.length < 2) return;
+      var i = d[0].indexOf("-"), v = $.trim(String(d[1] == null ? "" : d[1]));
+      if(i < 1 || !active()) return;
+      var dev = d[0].substr(0, i), rd = d[0].substr(i+1);
+      if(c.esp && rd == c.espRd && (!c.espDev || dev == c.espDev) && (c.espVal ? v == c.espVal : v)) {
+        if(!busy && !speaking) start();
+      }
+      if(c.tts && dev == c.inDev && rd == c.inRd && v && v != "no" && v != "definition") {
+        Motion.alarm();
+        bubble(v.replace(/_/g, " "), Math.max(3000, v.length*80));
+        say(v);
+      }
+    }
+    // FHEM schickt nur Ereignisse der Geraete im Filter der Seite -> diese Geraete ergaenzen (infFilter)
+    function specs() {
+      var o = [];
+      if(c.esp) o.push(c.espDev || "r:"+c.espRd.replace(/[.]/g, "\\.")+"=.+");      // ohne Geraet: alle mit diesem Reading
+      if(c.tts) o.push(c.inDev);
+      return o;
+    }
+    function linked() { inf = specs().join(","); }           // offene Verbindung kennt diese Geraete
+    function relink() { if(inf !== null && inf != specs().join(",")) hdrReconnect(); }
+
+    function toggle() {
+      ls(ON, !lsb(ON, true));
+      var on = active();
+      if(!on) {
+        if(rec) try { rec.abort(); } catch(e) {}
+        if(window.speechSynthesis) speechSynthesis.cancel();
+        if(finishCur) finishCur();
+      }
+      restart(); draw();
+      bubble(on ? "Wakeword an" : "Wakeword aus", 2000);
+    }
+    var unlocked = false;
+    function unlock() {                                       // erste Beruehrung: Ton und Mikrofon-Verarbeitung freigeben
+      if(!unlocked && window.speechSynthesis && (c.tts || hasWw())) {
+        unlocked = true;
+        try { var u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch(e) {}
+      }
+      if(wstream && wctx && wctx.state != "running") wctx.resume().then(ready, function(){});
+    }
+    function init() {
+      if(typeof FW_widgets == "object") FW_widgets.tilesVoice = { updateLine: onEvent };
+      $("#tl-voice").on("click", toggle);
+      ["click", "touchend"].forEach(function(ev){ document.addEventListener(ev, unlock, { passive:true, capture:true }); });
+      document.addEventListener("visibilitychange", sync);
+      sync();
+    }
+
+    // --- Karte in den Einstellungen
+    function sw(k, t, sub) {
+      return '<label class="tl-switch"><input type="checkbox" class="tl-ls" data-vc="'+k+'"'+(c[k] ? " checked" : "")+'>'+
+        '<span class="tl-swk" aria-hidden="true"></span><span class="tl-swt"><b>'+t+'</b><small>'+sub+'</small></span></label>';
+    }
+    function ck(k, t) { return '<label class="tl-chk"><input type="checkbox" class="tl-ls" data-vc="'+k+'"'+(c[k] ? " checked" : "")+'> '+t+'</label>'; }
+    function tx(k, t, ph) {
+      return '<label>'+t+'<input type="text" class="tl-ls" data-vc="'+k+'" value="'+esc(c[k])+'" placeholder="'+esc(ph || "")+
+             '" autocomplete="off" autocapitalize="off" spellcheck="false"></label>';
+    }
+    function rg(k, t, min, max) {
+      return '<div class="tl-field"><span class="tl-lh">'+t+'<span class="tl-lhr"><b data-vcv="'+k+'">'+c[k]+' ms</b>'+
+             '<button type="button" class="tl-rst" data-vcrst="'+k+'" title="Auf Standard zur\u00fccksetzen ('+DEF[k]+' ms)" '+
+             'aria-label="'+t+' auf Standard zur\u00fccksetzen">'+ic("reset")+'</button></span></span>'+
+             '<input type="range" class="tl-ls" data-vc="'+k+'" min="'+min+'" max="'+max+'" step="100" value="'+c[k]+'" aria-label="'+t+'"></div>';
+    }
+    function path(t, sub, dk, rk) {
+      return '<div class="tl-field"><span class="tl-lh">'+t+'<small>'+sub+'</small></span>'+
+             '<div class="tl-row">'+tx(dk, "Ger\u00e4t", DEF[dk] || "alle")+tx(rk, "Reading", DEF[rk])+'</div><div class="tl-hint" data-vch="'+dk+'"></div></div>';
+    }
+    function modelOpts() {
+      return '<option value="alexa">Alexa</option>'+(c.model != "alexa" ? '<option value="'+esc(c.model)+'" selected>'+esc(c.modelName)+'</option>' : '');
+    }
+    function card() {
+      return '<div class="tl-sec">Sprachsteuerung <small>gilt sofort, nur in diesem Browser</small></div>'+
+        ($("#fhem-voice-btn").length ? '<div class="tl-hint" style="margin-top:0">Die alte voicecontrol.js ist noch geladen \u2013 bitte aus dem '+
+          'FHEMWEB-Attribut JavaScripts entfernen, sonst l\u00e4uft alles doppelt.</div>' : '')+
+        sw("ww", "Wakeword im Browser", "H\u00f6rt \u00fcber das Mikrofon dieses Ger\u00e4ts. Braucht https und Chrome 137 oder neuer.")+
+        (SR() ? '' : '<div class="tl-hint" data-vcs="hw">Dieser Browser hat keine Spracherkennung: Das Wakeword kann keine Befehle aufnehmen. Am besten Chrome verwenden.</div>')+
+        '<div class="tl-wxset" data-vcs="ww">'+
+          '<div class="tl-sub">Status: <span data-vcst>'+esc(status)+'</span></div>'+
+          '<label>Wakeword<select class="tl-ls" data-vc="model">'+modelOpts()+'</select></label>'+
+          '<label>Weitere Wakewords <small>werden bei Auswahl aus dem Internet geladen</small>'+
+            '<input type="search" class="tl-ls" data-vcq placeholder="Suchen, z.B. Computer" autocomplete="off"></label>'+
+          '<div class="tl-vcres" data-vcr></div>'+
+          '<label>Empfindlichkeit<select class="tl-ls" data-vc="sens">'+Object.keys(SENS).map(function(k){
+            return '<option value="'+k+'"'+(c.sens == k ? " selected" : "")+'>'+SENS[k].n+'</option>'; }).join("")+'</select></label>'+
+          ck("lock", "Display anlassen, solange zugeh\u00f6rt wird")+
+        '</div>'+
+        sw("esp", "Wakeword per ESP", "z.B. Atom Echo: der ESP erkennt das Wakeword und setzt in FHEM ein Reading.")+
+        '<div class="tl-wxset" data-vcs="esp">'+
+          path("Ausl\u00f6ser", "Ger\u00e4t leer = alle mit diesem Reading", "espDev", "espRd")+
+          tx("espVal", "Nur bei diesem Wert <small>leer = jeder Wert</small>", "z.B. wakeword_detected")+
+        '</div>'+
+        '<div class="tl-field" data-vcs="hw">'+
+          path("Erkannter Text", "geht an FHEM", "sttDev", "sttRd")+
+          ck("sttId", "Browser-Kennung anh\u00e4ngen <small>(\u201elicht an [fw_id]\u201c)</small>")+
+        '</div>'+
+        sw("tts", "Sprachantworten", "Liest vor, was FHEM in dieses Reading schreibt.")+
+        '<div class="tl-wxset" data-vcs="tts">'+path("Antwort", "kommt von FHEM", "inDev", "inRd")+'</div>'+
+        '<label>TTS-Ausgabe<select class="tl-ls" data-vc="out">'+
+          '<option value="browser"'+(c.out != "fhem" ? " selected" : "")+'>Dieses Ger\u00e4t (Browser / Fully)</option>'+
+          '<option value="fhem"'+(c.out == "fhem" ? " selected" : "")+'>\u00dcber FHEM (Reading)</option></select></label>'+
+        '<div data-vcs="fhem">'+path("Ausgabe", "Text, den FHEM sprechen soll", "outDev", "outRd")+'</div>'+
+        '<div class="tl-field" data-vcs="hw">'+
+          rg("micDelay", "Pause nach \u201eJa?\u201c", 0, 3000)+
+          rg("silence", "Satz fertig nach Stille", 600, 4000)+
+          (isFully() ? rg("ttsMin", "Sprechdauer \u201eJa?\u201c (Fully)", 800, 4000) : "")+
+        '</div>';
+    }
+    function bindCard(f) {
+      var vis = function(){
+        var o = { ww:c.ww, esp:c.esp, tts:c.tts, fhem:c.out == "fhem", hw:hasWw() };
+        $(f).find("[data-vcs]").each(function(){ $(this).prop("hidden", !o[$(this).attr("data-vcs")]); });
+      };
+      vis();
+      var checkDev = function(k){                            // Tippfehler sofort zeigen
+        var h = $(f).find("[data-vch="+k+"]").text("");
+        if(c[k]) fwQuery('$defs{"'+c[k]+'"}?1:0', function(r){ if($.trim(r) === "0") h.text("Ger\u00e4t \u201e"+c[k]+"\u201c gibt es in FHEM nicht."); });
+      };
+      ["espDev", "sttDev", "inDev", "outDev"].forEach(function(k){ if(c[k] != DEF[k]) checkDev(k); });
+      $(f).on("input", "input[type=range][data-vc]", function(){ $(f).find("[data-vcv="+$(this).attr("data-vc")+"]").text(this.value+" ms"); });
+      $(f).on("click", "[data-vcrst]", function(){
+        var k = $(this).attr("data-vcrst");
+        $(f).find("input[data-vc="+k+"]").val(DEF[k]).trigger("input").trigger("change");
+      });
+      $(f).on("change", "[data-vc]", function(){
+        var k = $(this).attr("data-vc"), v = this.type == "checkbox" ? this.checked : this.type == "range" ? +this.value : $.trim(this.value);
+        if(/(Dev|Rd)$/.test(k)) {
+          if(!v && k != "espDev") v = DEF[k];
+          if(v && !(/Dev$/.test(k) ? DEVRE : RDRE).test(v)) {
+            $(f).find("[data-vch="+k.replace(/Rd$/, "Dev")+"]").text("Nur Buchstaben, Ziffern, . und _"+(/Rd$/.test(k) ? " sowie - und /" : "")+" \u2013 nicht \u00fcbernommen.");
+            return;
+          }
+          this.value = v;
+        }
+        c[k] = v;
+        if(k == "model") c.modelName = $(this).find("option:selected").text();
+        if((k == "ww" || k == "esp") && v) ls(ON, true);     // frisch eingeschaltet: auch zuhoeren
+        store(); vis();
+        if(/(Dev|Rd)$/.test(k)) checkDev(k.replace(/Rd$/, "Dev"));
+        if(/^(ww|model|sens)$/.test(k)) restart(); else if(k == "esp" || k == "lock") sync();
+        relink(); updateActions(); draw();
+      });
+      // Katalog: Namen stecken in tiles_wakeword.js, das Modell wird erst bei Auswahl geladen
+      var norm = function(s){ return $.trim(s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()); };
+      $(f).on("input", "[data-vcq]", function(){
+        var inp = this, raw = inp.value, q = norm(raw), box = $(f).find("[data-vcr]");
+        if(!q) { box.empty(); return; }
+        engine().then(function(eng){
+          if(inp.value != raw) return;
+          var at = function(x){ return norm(x.name).indexOf(q); };
+          var hits = eng.catalog.filter(function(x){ return at(x) >= 0; })
+            .sort(function(a, b){ return (at(b) === 0) - (at(a) === 0); });
+          box.empty();
+          hits.slice(0, 24).forEach(function(x){ $('<button type="button" class="tl-btn tl-mini"></button>').attr("data-vcm", x.id).text(x.name).appendTo(box); });
+          if(!hits.length || hits.length > 24) $('<span class="tl-sub"></span>').text(hits.length ? "\u2026 "+(hits.length - 24)+" weitere, bitte genauer suchen" : "Nichts gefunden").appendTo(box);
+        }).catch(function(e){ box.text(e.message); });
+      }).on("keydown", "[data-vcq],[data-vc]", function(e){ if(e.key == "Enter") { e.preventDefault(); $(this).trigger("change"); } });
+      $(f).on("click", "[data-vcm]", function(){
+        c.model = $(this).attr("data-vcm"); c.modelName = $(this).text(); store();
+        $(f).find("[data-vc=model]").html(modelOpts());
+        $(f).find("[data-vcq]").val(""); $(f).find("[data-vcr]").empty();
+        restart();
+      });
+    }
+
+    return { init:init, card:card, bindCard:bindCard, hasButton:hasWw, specs:specs, linked:linked, test:say,
+             busy:function(){ return busy || speaking; },
+             hold:function(on){ held = on; if(on) sync(); else setTimeout(sync, 500); } };   // Mikro fuer die Spracheingabe freigeben
+  })();
+
   // ---------------------------------------------------------------- Vollbild (per Haken, pro Geraet)
   // Browser erlauben Vollbild nur direkt nach einer Benutzeraktion: der Klick auf den Haken schaltet es
   // sofort ein. Nach dem Neuladen einer Seite (FHEM laedt bei Raumwechsel neu) holt das erste
@@ -5989,6 +6489,7 @@ var tl = (function($){
     preload();
     bindEvents();
     Motion.apply();
+    Voice.init();
     FullScr.apply();
     tileDrag();
     applyTheme();

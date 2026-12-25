@@ -1913,3 +1913,37 @@ body.tl-kiosk #tl-alarm { top: 0; left: 0; }
 #tl-hitems .tl-hv { min-width: 0; }
 #tl-hitems .tl-hv > b { max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 600px) { #tl-hitems .tl-hv > b { max-width: 32vw; } }
+
+/* ---------- Sprachsteuerung: Knopf mit drei Wellen + Sprechblase ---------- */
+.tl-wv { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 18px; height: 20px; flex: none; }
+.tl-wv i { width: 4px; height: 6px; border-radius: 2px; background: currentColor; transition: height .2s; }
+#tl-voice { position: relative; color: var(--tl-accent); }
+#tl-voice[data-st=off] { color: var(--tl-muted); }
+#tl-voice[data-st=off]::after {                     /* durchgestrichen = aus */
+  content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 2px; border-radius: 1px;
+  background: currentColor; transform: translate(-50%, -50%) rotate(-45deg);
+}
+#tl-voice[data-st=err] { color: #e5484d; }
+#tl-voice[data-st=on] .tl-wv i:nth-child(2) { height: 12px; }
+#tl-voice[data-st=listen] { --tl-wvc: #2ecc71; }
+#tl-voice[data-st=listen] .tl-wv { color: var(--tl-wvc); }
+#tl-voice:is([data-st=listen], [data-st=speak], [data-st=wait]) .tl-wv i {
+  height: 18px; animation: tl-wave .8s ease-in-out infinite alternate;
+}
+#tl-voice .tl-wv i:nth-child(1) { animation-delay: -.5s !important; }
+#tl-voice .tl-wv i:nth-child(3) { animation-delay: -.25s !important; animation-duration: .65s !important; }
+@keyframes tl-wave { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+#tl-vbub {
+  position: fixed; top: calc(var(--tl-top2) + 8px); right: 14px; z-index: 75; box-sizing: border-box; pointer-events: none;
+  max-width: min(360px, calc(100vw - 28px)); padding: 10px 16px;
+  border-radius: 16px; background: var(--tl-surface); color: var(--tl-fg); border: 1px solid var(--tl-border);
+  box-shadow: var(--tl-shadow-hi); font-size: 15px; overflow-wrap: anywhere; opacity: 0; visibility: hidden; transition: opacity .15s;
+}
+#tl-vbub.tl-show { opacity: 1; visibility: visible; }
+body.tl-kiosk #tl-vbub { top: calc(8px + var(--tl-alh)); }
+.tl-form [data-vcs][hidden] { display: none; }
+.tl-form [data-vcs=hw] { gap: 12px; }
+.tl-vcres { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tl-vcres:empty { display: none; }
+.tl-vcres .tl-btn.tl-mini { margin-left: 0; height: 32px; }
+/* bewusst auch bei "Animationen reduzieren": die Bewegung zeigt, dass zugehoert bzw. gesprochen wird */
