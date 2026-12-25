@@ -5669,7 +5669,7 @@ removeFromNtfyHash($)
             !$defs{$toDel}{TYPE} ||
             !$modules{$defs{$toDel}{TYPE}}{NotifyFn});
   foreach my $d ( keys %ntfyHash) {
-    my @a = grep { $_ !~ m/^$toDel$/ } @{$ntfyHash{$d}};
+    my @a = grep { $_ ne $toDel } @{$ntfyHash{$d}};
     $ntfyHash{$d} = \@a;
   }
 }
