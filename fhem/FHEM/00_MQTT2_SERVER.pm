@@ -637,7 +637,7 @@ MQTT2_SERVER_doPublish($$$$;$$)
     my $r = $server->{retain};
     my $json = '{'.join(',', map {
       my $entry = $r->{$_};
-      $entry->{'.json'} //= toJSON($_).":".toJSON($entry->{val});
+      $entry->{json} //= toJSON($_).":".toJSON($entry->{val});
     } sort keys %{$r}).'}';
     my $rname = AttrVal($server->{NAME}, "hideRetain", 0) ? ".RETAIN":"RETAIN";
     setReadingsVal($server, $rname, $json,FmtDateTime($now));
