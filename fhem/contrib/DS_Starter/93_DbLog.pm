@@ -1,5 +1,5 @@
 ##############################################################################################################################
-# $Id: 93_DbLog.pm 29401 2026-09-06 14:26:00Z DS_Starter $
+# $Id: 93_DbLog.pm 32025 2026-12-19 18:45:23Z DS_Starter $
 ##############################################################################################################################
 # 93_DbLog.pm
 # written by Dr. Boris Neubert 2007-12-30
@@ -57,14 +57,7 @@ use SubProcess;
 use vars qw($FW_ME $FW_subdir);                                      # predeclare global variable names
 
 my %DbLog_vNotesIntern = (
-  "5.12.0"  => "08.09.2026 Einbau SVG Cache (benötigt FHEMWEB plotfork=0) ".
-                           "neues Attribut sampleDataCacheLifetime: Zwischenspeicherung Leseliste (DbLog_sampleDataFn) ".
-                           "In der SQL-Abfrage mit den Beispieldaten für die aktuelle Tabelle überflüssiges 'GROUP BY' entfernt ".
-                           "SVG-Cache: Hintergrundaktualisierung veralteter Cache-Einträge über SubProcess (stale-while-revalidate) ".
-                           "keine Blockierung bei Cache-Treffer oder Aktualisierung ".
-                           "neues Attribut plotCacheKeepalive: proaktive Hintergrundaktualisierung des Plot-Caches ".
-                           "(vermeidet kurzzeitig veraltete Anzeige nach Ablauf von plotCacheLifetime) ".
-                           "Attribut noSupportPK als varaltet gekennzeichnet ",                           
+  "5.12.2"  => "25.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",                       
   "1.7.1"   => "15.12.2016 initial rework "
 );
 
@@ -1144,18 +1137,18 @@ sub DbLog_Log {
 
   return if(IsDisabled($name) || !$hash->{HELPER}{COLSET} || $init_done != 1);
 
-  my ($net,$force);
-
-  my $nst = [gettimeofday];                                                     # Notify-Routine Startzeit
-
-  my $events = deviceEvents($dev_hash, AttrVal($name, "addStateEvent", 1));
+  my $events = deviceEvents ($dev_hash, AttrVal($name, "addStateEvent", 1));
   return if(!$events);
+  
+  my $nst = [gettimeofday];                                                     # Notify-Routine Startzeit
+  
+  my ($src_name, $src_type) = ($dev_name, $dev_type);							# Originale merken
 
   my $max      = int(@{$events});
   my $vb4show  = 0;
   my @vb4devs  = split ",", AttrVal ($name, 'verbose4Devs', '');                # verbose4 Logs nur für Devices in Attr "verbose4Devs"
   my $exc      = AttrVal ($name, 'excludeDevs', '');                            # attr <device> excludeDevs [<devspec>#]<Reading1>,[<devspec>#]<Reading2>,[<devspec>#]<Reading..>
-  
+    
   my @exdvs = ();
   if ($exc) {                                                                   # Excluded Devices & Readings
       $exc       =~ s/[\s\n]/,/g;
@@ -1194,7 +1187,7 @@ sub DbLog_Log {
       }
   }
 
-  my ($event, $reading, $value, $unit, $err, $DoIt, $epoch_seconds_begin);
+  my ($err, $DoIt, $net, $force);
 
   my $memcount           = 0;
   my $re                 = $hash->{REGEXP};
@@ -1218,10 +1211,11 @@ sub DbLog_Log {
 
   eval {                                                                               # one Transaction
       for (my $i = 0; $i < $max; $i++) {
-          my $next  = 0;
-          my $event = $events->[$i];
-          $event    = '' if(!defined($event));
-          $event    = DbLog_charfilter($event) if(AttrVal($name, "useCharfilter",0));
+		  ($dev_name, $dev_type) = ($src_name, $src_type);                             # valueFn kann die Originale überschrieben haben
+          my $next               = 0;
+          my $event              = $events->[$i];
+          $event                 = '' if(!defined($event));
+          $event                 = DbLog_charfilter ($event) if(AttrVal($name, "useCharfilter",0));
 
           Log3 ($name, 4, "$name - check Device: $dev_name , Event: $event") if($log4rel);
 
@@ -1249,9 +1243,9 @@ sub DbLog_Log {
               $event =~ s/\|/_ESC_/gxs;                                                                # escape Pipe "|"
 
               my @r = _DbLog_ParseEvent($name,$dev_name, $dev_type, $event);
-              $reading = $r[0];
-              $value   = $r[1];
-              $unit    = $r[2];
+              my $reading = $r[0];
+              my $value   = $r[1];
+              my $unit    = $r[2];
               if (!defined $reading)             {$reading = "";}
               if (!defined $value)               {$value = "";}
               if (!defined $unit || $unit eq "") {$unit = AttrVal("$dev_name", "unit", "");}
@@ -1325,7 +1319,7 @@ sub DbLog_Log {
                               my $lv = $defs{$dev_name}{Helper}{DBLOG}{$reading}{$name}{VALUE};
                               $lt    = 0  if(!$lt);
                               $lv    = '' if(!defined $lv);                                                     # Forum: #100344
-                              $force = ($v2[2] && $v2[2] =~ /force/i)?1:0;                                      # Forum: #97148
+                              $force = ($v2[2] && $v2[2] =~ /force/i) ? 1 : 0;                                  # Forum: #97148
 
                               if(($now-$lt < $v2[1]) && ($lv eq $value || $force)) {                            # innerhalb MinIntervall und LastValue=Value
                                   $DoIt = 0;
@@ -5501,9 +5495,11 @@ return;
 ################################################################################
 sub DbLog_SBP_Read {
   my $hash = shift;
+  
+  return if $$ != $hash->{PID};																# v5.12.1
 
   my $subprocess = $hash->{".fhem"}{subprocess};
-  my $retserial  = $subprocess->readFromChild();                                              # hier lesen wir aus der globalen Select-Schleife, was in der onRun-Funktion geschrieben wurde
+  my $retserial  = $subprocess->readFromChild();                                          	# hier lesen wir aus der globalen Select-Schleife, was in der onRun-Funktion geschrieben wurde
 
   if(defined $retserial) {
       my $ret = eval { thaw ($retserial) };
@@ -5513,8 +5509,8 @@ sub DbLog_SBP_Read {
       my $name     = $ret->{name};
       my $msg      = $ret->{msg};
       my $ot       = $ret->{ot};
-      my $reqdbdat = $ret->{reqdbdat};                                                        # 1 = Request Übertragung DB Verbindungsparameter
-      my $oper     = $ret->{oper};                                                            # aktuell ausgeführte Operation
+      my $reqdbdat = $ret->{reqdbdat};                                                     	# 1 = Request Übertragung DB Verbindungsparameter
+      my $oper     = $ret->{oper};                                                          # aktuell ausgeführte Operation
 
       ## Log3Parent - Log3() Ausgabe
       ################################
@@ -5532,7 +5528,7 @@ sub DbLog_SBP_Read {
       # Log3 ($name, 1, "$name - Read result of operation: $oper");
       # Log3 ($name, 1, "$name - DbLog_SBP_Read: name: $name, msg: $msg, ot: $ot, rowlback: ".Dumper $rowlback);
 
-      if($reqdbdat) {                                                                         # Übertragung DB Verbindungsparameter ist requested
+      if($reqdbdat) {                                                                      	# Übertragung DB Verbindungsparameter ist requested
           my $rst = DbLog_SBP_sendConnectionData ($hash);
           if (!$rst) {
               Log3 ($name, 3, "$name - requested DB connection parameters are transmitted");
@@ -9562,13 +9558,13 @@ sub DbLog_setVersionInfo {
 
   if($modules{$type}{META}{x_prereqs_src} && !$hash->{HELPER}{MODMETAABSENT}) {       # META-Daten sind vorhanden
       $modules{$type}{META}{version} = "v".$v;                                        # Version aus META.json überschreiben, Anzeige mit {Dumper $modules{DbLog}{META}}
-      if($modules{$type}{META}{x_version}) {                                          # {x_version} ( nur gesetzt wenn $Id: 93_DbLog.pm 29401 2024-12-05 14:26:00Z DS_Starter $ im Kopf komplett! vorhanden )
+      if($modules{$type}{META}{x_version}) {                                          # {x_version} ( nur gesetzt wenn $Id: 93_DbLog.pm 32025 2026-12-19 18:45:23Z DS_Starter $ im Kopf komplett! vorhanden )
           $modules{$type}{META}{x_version} =~ s/1\.1\.1/$v/xsg;
       }
       else {
           $modules{$type}{META}{x_version} = $v;
       }
-      return $@ unless (FHEM::Meta::SetInternals($hash));                             # FVERSION wird gesetzt ( nur gesetzt wenn $Id: 93_DbLog.pm 29401 2024-12-05 14:26:00Z DS_Starter $ im Kopf komplett! vorhanden )
+      return $@ unless (FHEM::Meta::SetInternals($hash));                             # FVERSION wird gesetzt ( nur gesetzt wenn $Id: 93_DbLog.pm 32025 2026-12-19 18:45:23Z DS_Starter $ im Kopf komplett! vorhanden )
       if(__PACKAGE__ eq "FHEM::$type" || __PACKAGE__ eq $type) {
           # es wird mit Packages gearbeitet -> Perl übliche Modulversion setzen
           # mit {<Modul>->VERSION()} im FHEMWEB kann Modulversion abgefragt werden
@@ -11200,7 +11196,7 @@ attr SMA_Energymeter DbLogValueFn
      <a id="DbLog-attr-noSupportPK"></a>
      <li><b>noSupportPK [1|0] </b> <br><br>
      <ul>
-       Deprecated, do not use it - Deactivates the support of a set primary key by the module.<br>
+       This attribute is deprecated and no longer serves any purpose. Please delete it, as it will be removed soon. <br>
      </ul>
      </li>
   </ul>
@@ -11359,8 +11355,7 @@ attr SMA_Energymeter DbLogValueFn
     <a id="DbLog-attr-suppressAddLogV3"></a>
     <li><b>suppressAddLogV3 [1|0] </b> <br><br>
     <ul>
-
-      If set, verbose 3 Logfileentries done by the addLog-function will be suppressed.  <br>
+      If set, verbose 3 log entries from the addLog function are suppressed. <br>
     </ul>
     </li>
   </ul>
@@ -11470,7 +11465,8 @@ attr SMA_Energymeter DbLogValueFn
       or exclude the record from logging. <br><br>
 
       It is possible to access the variables $TIMESTAMP, $DEVICE (source device), $DEVICETYPE, $EVENT, $READING, 
-      $VALUE (reading value) and $UNIT (unit of reading value) can be accessed and modified before logging to the database. <br>
+      $VALUE (reading value) and $UNIT (unit of reading value) can be accessed and modified before logging to the database. 
+	  <b>Important:</b> A $DEVICE that is modified within the function must be defined in FHEM! <br>
       Read only access exists to $LASTTIMESTAMP, $LASTVALUE and $NAME (Name of the DbLog Device). <br><br>
 
       The variables $LASTTIMESTAMP and $LASTVALUE contain time and value of the last logged record of
@@ -13171,10 +13167,10 @@ attr SMA_Energymeter DbLogValueFn
 
   <ul>
      <a id="DbLog-attr-noSupportPK"></a>
-     <li><b>noSupportPK [1|0] </b> <br><br>
+     <li><b>noSupportPK </b> <br><br>
 
      <ul>
-       Veraltet, nicht mehr verwenden - Deaktiviert die programmtechnische Unterstützung eines gesetzten Primary Key durch das Modul.<br>
+       Das Attribut ist veraltet und hat keine Funktion mehr. Bitte löschen da es demnächst entfernt wird. <br>
      </ul>
      </li>
   </ul>
@@ -13338,7 +13334,7 @@ attr SMA_Energymeter DbLogValueFn
     <li><b>suppressAddLogV3 [1|0] </b> <br><br>
 
     <ul>
-      Wenn gesetzt werden verbose 3 Logeinträge durch die addLog-Funktion unterdrückt.  <br>
+      Wenn gesetzt, werden verbose 3 Logeinträge der addLog-Funktion unterdrückt.  <br>
     </ul>
     </li>
   </ul>
@@ -13449,7 +13445,7 @@ attr SMA_Energymeter DbLogValueFn
 
        Es kann auf die Variablen $TIMESTAMP, $DEVICE (Quellendevice), $DEVICETYPE, $EVENT, $READING, $VALUE 
        (Wert des Readings) und $UNIT (Einheit des Readingswert) zugegriffen und diese vor dem Loggen in die Datenbank 
-       verändert werden. <br>
+       verändert werden. <b>Wichtig:</b> Ein in der Funktion verändertes $DEVICE muß in FHEM definiert sein! <br>
        Nur Lesezugriff besteht auf $LASTTIMESTAMP, $LASTVALUE und $NAME (Name des DbLog Devices). <br><br>
 
        Die Variablen $LASTTIMESTAMP und $LASTVALUE enthalten Zeit und Wert des zuletzt protokollierten Datensatzes von
