@@ -633,11 +633,14 @@ MQTT2_SERVER_doPublish($$$$;$$)
     } else {
       $server->{retain}{$tp} = { ts=>$now, val=>$val, props=>$props };
     }
-    # Save it
-    my %nots = map { $_ => $server->{retain}{$_}{val} }
-               keys %{$server->{retain}};
+    # Save it #146243
+    my $r = $server->{retain};
+    my $json = '{'.join(',', map {
+      my $entry = $r->{$_};
+      $entry->{'.json'} //= toJSON($_).":".toJSON($entry->{val});
+    } sort keys %{$r}).'}';
     my $rname = AttrVal($server->{NAME}, "hideRetain", 0) ? ".RETAIN":"RETAIN";
-    setReadingsVal($server, $rname, toJSON(\%nots),FmtDateTime($now));
+    setReadingsVal($server, $rname, $json,FmtDateTime($now));
   }
 
   foreach my $clName (keys %{$server->{clients}}) {
