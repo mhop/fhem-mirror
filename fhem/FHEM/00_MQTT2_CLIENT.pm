@@ -7,7 +7,7 @@ use warnings;
 use DevIo;
 
 sub MQTT2_CLIENT_Read($@);
-sub MQTT2_CLIENT_Write($$$);
+sub MQTT2_CLIENT_Write($$$;$);
 sub MQTT2_CLIENT_Undef($@);
 sub MQTT2_CLIENT_doPublish($@);
 sub MQTT2_CLIENT_Disco($;$$);
@@ -694,9 +694,9 @@ MQTT2_CLIENT_send($$;$$)
 }
 
 sub
-MQTT2_CLIENT_Write($$$)
+MQTT2_CLIENT_Write($$$;$)
 {
-  my ($hash, $function, $topicMsg) = @_;
+  my ($hash, $function, $topicMsg, $src) = @_;
 
   if($function eq "publish") {
     return "Ignoring the message as $hash->{NAME} is not yet connected"
@@ -710,7 +710,13 @@ MQTT2_CLIENT_Write($$$)
     MQTT2_CLIENT_doPublish($hash, $topic, $msg, $retain);
 
   } elsif($function eq "subscriptions") {
-    $hash->{".subscriptions"} = $topicMsg;
+    $src = $src ? $src->{NAME} : "unnamed";
+    $hash->{".subscrBySrc"}{$src} = $topicMsg;
+    my %tp=();
+    foreach $src (keys %{$hash->{".subscrBySrc"}}) {
+      map { $tp{$_} = 1 } split(" ", $hash->{".subscrBySrc"}{$src});
+    }
+    $hash->{".subscriptions"} = join(" ", keys %tp);
     MQTT2_CLIENT_Disco($hash) if(!$hash->{connecting}||$hash->{connecting}>2);
 
   } else {
