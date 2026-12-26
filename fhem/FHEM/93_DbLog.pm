@@ -57,7 +57,7 @@ use SubProcess;
 use vars qw($FW_ME $FW_subdir);                                      # predeclare global variable names
 
 my %DbLog_vNotesIntern = (
-  "5.12.1"  => "19.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",                       
+  "5.12.2"  => "26.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",                       
   "1.7.1"   => "15.12.2016 initial rework "
 );
 
@@ -382,7 +382,7 @@ sub DbLog_Attr {
   my $hash = $defs{$name};
   my $do   = 0;
 
-  if ($cmd eq "set") {
+  if ($cmd eq 'set') {
       if ($aName eq "syncInterval"            ||
           $aName eq "cacheLimit"              ||
           $aName eq "cacheOverflowThreshold"  ||
@@ -1137,18 +1137,18 @@ sub DbLog_Log {
 
   return if(IsDisabled($name) || !$hash->{HELPER}{COLSET} || $init_done != 1);
 
-  my ($net,$force);
-
-  my $nst = [gettimeofday];                                                     # Notify-Routine Startzeit
-
-  my $events = deviceEvents($dev_hash, AttrVal($name, "addStateEvent", 1));
+  my $events = deviceEvents ($dev_hash, AttrVal($name, "addStateEvent", 1));
   return if(!$events);
+  
+  my $nst = [gettimeofday];                                                     # Notify-Routine Startzeit
+  
+  my ($src_name, $src_type) = ($dev_name, $dev_type);							# Originale merken
 
   my $max      = int(@{$events});
   my $vb4show  = 0;
   my @vb4devs  = split ",", AttrVal ($name, 'verbose4Devs', '');                # verbose4 Logs nur für Devices in Attr "verbose4Devs"
   my $exc      = AttrVal ($name, 'excludeDevs', '');                            # attr <device> excludeDevs [<devspec>#]<Reading1>,[<devspec>#]<Reading2>,[<devspec>#]<Reading..>
-  
+    
   my @exdvs = ();
   if ($exc) {                                                                   # Excluded Devices & Readings
       $exc       =~ s/[\s\n]/,/g;
@@ -1187,7 +1187,7 @@ sub DbLog_Log {
       }
   }
 
-  my ($event, $reading, $value, $unit, $err, $DoIt, $epoch_seconds_begin);
+  my ($err, $DoIt, $net, $force);
 
   my $memcount           = 0;
   my $re                 = $hash->{REGEXP};
@@ -1203,18 +1203,18 @@ sub DbLog_Log {
   my $clim               = AttrVal ($name,     'cacheLimit',  $dblog_cachedef);
   my $ce                 = AttrVal ($name,     'cacheEvents',               0);
 
-  ($err, $DbLogValueFn) = DbLog_checkSyntaxValueFn ($name, $DbLogValueFn, $dev_name);  # Funktion aus Device spezifischer DbLogValueFn validieren
-  $DbLogValueFn = '' if($err);
-
-  ($err, $value_fn) = DbLog_checkSyntaxValueFn ($name, $value_fn);                     # Funktion aus Attr valueFn validieren
-  $value_fn = '' if($err);
+  $DbLogValueFn = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{'.ValueFnSyntax'}{device}{$dev_name} //= {}),
+                                             $name, $DbLogValueFn, $dev_name);
+  $value_fn     = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{'.ValueFnSyntax'}{global} //= {}),
+                                             $name, $value_fn);
 
   eval {                                                                               # one Transaction
       for (my $i = 0; $i < $max; $i++) {
-          my $next  = 0;
-          my $event = $events->[$i];
-          $event    = '' if(!defined($event));
-          $event    = DbLog_charfilter($event) if(AttrVal($name, "useCharfilter",0));
+		  ($dev_name, $dev_type) = ($src_name, $src_type);                             # valueFn kann die Originale überschrieben haben
+          my $next               = 0;
+          my $event              = $events->[$i];
+          $event                 = '' if(!defined($event));
+          $event                 = DbLog_charfilter ($event) if(AttrVal($name, "useCharfilter",0));
 
           Log3 ($name, 4, "$name - check Device: $dev_name , Event: $event") if($log4rel);
 
@@ -1242,9 +1242,9 @@ sub DbLog_Log {
               $event =~ s/\|/_ESC_/gxs;                                                                # escape Pipe "|"
 
               my @r = _DbLog_ParseEvent($name,$dev_name, $dev_type, $event);
-              $reading = $r[0];
-              $value   = $r[1];
-              $unit    = $r[2];
+              my $reading = $r[0];
+              my $value   = $r[1];
+              my $unit    = $r[2];
               if (!defined $reading)             {$reading = "";}
               if (!defined $value)               {$value = "";}
               if (!defined $unit || $unit eq "") {$unit = AttrVal("$dev_name", "unit", "");}
@@ -1318,7 +1318,7 @@ sub DbLog_Log {
                               my $lv = $defs{$dev_name}{Helper}{DBLOG}{$reading}{$name}{VALUE};
                               $lt    = 0  if(!$lt);
                               $lv    = '' if(!defined $lv);                                                     # Forum: #100344
-                              $force = ($v2[2] && $v2[2] =~ /force/i)?1:0;                                      # Forum: #97148
+                              $force = ($v2[2] && $v2[2] =~ /force/i) ? 1 : 0;                                  # Forum: #97148
 
                               if(($now-$lt < $v2[1]) && ($lv eq $value || $force)) {                            # innerhalb MinIntervall und LastValue=Value
                                   $DoIt = 0;
@@ -9221,6 +9221,30 @@ sub DbLog_checkUsePK {
 return ($upkh,$upkc,$pkh,$pkc);
 }
 
+######################################################################
+# Cache pro DbLog-Instanz und Attributquelle. Der unveraenderte
+# Attributtext dient als Schluessel, auch bei leerem oder 
+# fehlerhaftem Code.
+######################################################################
+sub DbLog_cachedSyntaxValueFn {
+  my ($cache, $name, $source, $devname) = @_;
+  $source //= '';
+
+  return $cache->{func} if(defined $cache->{source} && $cache->{source} eq $source);
+
+  my $func = '';
+  
+  if ($source ne '') {
+      my ($err, $checked) = DbLog_checkSyntaxValueFn ($name, $source, $devname);
+      $func = $checked if(!$err && defined $checked);
+  }
+
+  $cache->{source} = $source;
+  $cache->{func}   = $func;
+
+return $func;
+}
+
 ################################################################
 # Syntaxcheck von Attr valueFn und DbLogValueFn
 # Rückgabe von Error oder der gesäuberten Funktion
@@ -9233,6 +9257,10 @@ sub DbLog_checkSyntaxValueFn {
   my $err = q{};
 
   if ($func !~ m/^\s*(\{.*\})\s*$/s) {
+	  if ($devname) {
+	      Log3 ($name, 1, "$name - Error while syntax checking <$devname> attribute DbLogValueFn. The function has to be enclosed by curly brackets.");
+	  }
+	  
       return "Error while syntax checking. The function has to be enclosed by curly brackets.";
   }
 
