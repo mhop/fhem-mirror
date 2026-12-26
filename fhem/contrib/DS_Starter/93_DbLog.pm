@@ -57,7 +57,7 @@ use SubProcess;
 use vars qw($FW_ME $FW_subdir);                                      # predeclare global variable names
 
 my %DbLog_vNotesIntern = (
-  "5.12.2"  => "25.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",                       
+  "5.12.2"  => "26.12.2026 Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",                       
   "1.7.1"   => "15.12.2016 initial rework "
 );
 
@@ -1203,9 +1203,9 @@ sub DbLog_Log {
   my $clim               = AttrVal ($name,     'cacheLimit',  $dblog_cachedef);
   my $ce                 = AttrVal ($name,     'cacheEvents',               0);
 
-  $DbLogValueFn = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{ValueFnSyntax}{device}{$dev_name} //= {}),
+  $DbLogValueFn = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{'.ValueFnSyntax'}{device}{$dev_name} //= {}),
                                              $name, $DbLogValueFn, $dev_name);
-  $value_fn     = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{ValueFnSyntax}{global} //= {}),
+  $value_fn     = DbLog_cachedSyntaxValueFn (($hash->{HELPER}{'.ValueFnSyntax'}{global} //= {}),
                                              $name, $value_fn);
 
   eval {                                                                               # one Transaction
@@ -9257,11 +9257,11 @@ sub DbLog_checkSyntaxValueFn {
   my $err = q{};
 
   if ($func !~ m/^\s*(\{.*\})\s*$/s) {
-      return "Error while syntax checking. The function has to be enclosed by curly brackets.";
-	  
 	  if ($devname) {
 	      Log3 ($name, 1, "$name - Error while syntax checking <$devname> attribute DbLogValueFn. The function has to be enclosed by curly brackets.");
 	  }
+	  
+      return "Error while syntax checking. The function has to be enclosed by curly brackets.";
   }
 
   my %specials= (
