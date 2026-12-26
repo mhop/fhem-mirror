@@ -3857,15 +3857,16 @@ deviceEvents($$)
   if($withState) {
     my $cws = $hash->{CHANGEDWITHSTATE};
     if(defined($cws)){
-      if(int(@{$cws}) == 0) {
+      my $done = int(@{$cws}); # 146250
+      my $max = int(@{$hash->{CHANGED}});
+      if($done < $max) {
+        my @new = @{$hash->{CHANGED}}[$done..$max-1];
         if($hash->{READINGS} && $hash->{READINGS}{state}) {
           my $ostate = $hash->{READINGS}{state}{VAL};
           my $mstate = ReplaceEventMap($hash->{NAME}, $ostate, 1);
-          @{$cws} = map { $_ eq $mstate ? "state: $ostate" : $_ }
-                        @{$hash->{CHANGED}};
-        } else {
-          @{$cws} = @{$hash->{CHANGED}};
+          @new = map { $_ eq $mstate ? "state: $ostate" : $_ } @new;
         }
+        push @{$cws}, @new;
       }
       return $cws;
     }
