@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 1.4 2026-12-25 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 1.4 2026-12-26 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -5931,16 +5931,21 @@ var tl = (function($){
   var VC_SRC = (document.currentScript && document.currentScript.src || "").replace(/[?#].*$/, "");
   var Voice = (function(){
     var KEY = "tl_voiceCfg", ON = "tl_voice";
-    var DEF = { ww:false, model:"alexa", modelName:"Alexa", sens:"normal", lock:true,         // Wakeword im Browser
+    var DEF = { ww:false, model:"alexa", modelName:"Alexa", sens:"normal", vad:true, strict:null, dbg:false, lock:true,         // Wakeword im Browser
                 esp:false, espDev:"", espRd:"wakeword", espVal:"",                            // Wakeword per ESP
                 tts:false, out:"browser",                                                     // Antworten vorlesen
                 sttDev:"global", sttRd:"STT_output", sttId:true,                              // Pfade
                 inDev:"global", inRd:"TTS_input", outDev:"global", outRd:"TTS_output",
                 micDelay:1000, silence:1500, ttsMin:1800 };
-    var SENS = { low:  { n:"Niedrig",   f:function(p){ return p + (1 - p)*.5; } },
+    // f: Schwelle des Modells anpassen, w: ueber so viele Modellwerte mitteln (mehr = ruhiger, Modell selbst: meist 5)
+    var SENS = { low:  { n:"Niedrig (unruhiger Raum)", w:8, f:function(p){ return p + (1 - p)*.5; } },
                  normal:{ n:"Normal",    f:function(p){ return p; } },
                  high: { n:"Hoch",      f:function(p){ return p*.9; } },
                  max:  { n:"Sehr hoch", f:function(p){ return p*.75; } } };
+    // Strenge Pruefung: das Modell muss ueber laengere Zeit sicher sein, ein halbes Wakeword ("James") reicht dann nicht.
+    // Passt nur zu Modellen, die lange genug ausschlagen -> automatisch an bei "Hey James", sonst per Haken
+    var STRICT_W = 30, STRICT_AUTO = { "tater:hey_james":1 };
+    function strict() { return c.strict == null ? !!STRICT_AUTO[c.model] : !!c.strict; }
     var DEVRE = /^[\w.]+$/, RDRE = /^[\w.\-\/]+$/;
     var c = load(), busy = false, speaking = false, fhemTalk = false, listening = false, sayId = 0, held = false;
     var rec = null, finishCur = null, status = "aus", problem = false, bubT = null, inf = null;
@@ -5969,6 +5974,33 @@ var tl = (function($){
       if(!b.length) b = $('<div id="tl-vbub" role="status" aria-live="polite"></div>').appendTo("body");
       b.text(t).addClass("tl-show");
       clearTimeout(bubT); bubT = setTimeout(function(){ b.removeClass("tl-show"); }, ms || 2500);
+    }
+
+    // --- Debug-Protokoll: nur in diesem Browser, letzte 200 Zeilen, keine Tonaufnahmen und kein gesprochener Text
+    var LOG = "tl_voiceLog";
+    function logGet() { try { return localStorage.getItem(LOG) || ""; } catch(e) { return ""; } }
+    function log(t) {
+      if(!c.dbg) return;
+      var d = new Date(), z = function(n){ return ("0"+n).slice(-2); };
+      var a = logGet().split("\n").filter(Boolean);
+      a.push(z(d.getDate())+"."+z(d.getMonth()+1)+". "+z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds())+"  "+t);
+      try { localStorage.setItem(LOG, a.slice(-200).join("\n")); } catch(e) {}
+      logShow();
+    }
+    function logShow() { var x = $("[data-vclog]"); if(x.length) { x.val(logGet()); x[0].scrollTop = x[0].scrollHeight; } }
+    function logHit(x) {
+      var p = function(v){ return Math.round(v*100)+"%"; };
+      log((x.hit ? "AUSGEL\u00d6ST " : "verworfen  ")+" Spitze "+p(x.peak)+" | Dauer "+x.ms+" ms | Mittel "+p(x.avg)+" (Schwelle "+(x.cut*100).toFixed(1)+"%) | Sprache "+
+        p(x.speech)+" | Pegel "+Math.round(20*Math.log10(Math.max(1, x.level)/32768))+" dB"+
+        (x.hit ? "" : " | Grund: "+(!x.crossed ? "zu kurz oder unsicher" : x.start ? "direkt nach Mikrofonstart" : "keine Sprache")));
+    }
+    function logHead() {
+      var m = {};
+      try { m = wstream ? wstream.getAudioTracks()[0].getSettings() : {}; } catch(e) {}
+      return "tiles Wakeword-Protokoll ("+(typeof FW_version == "object" && FW_version["tiles.js"] || "")+")\n"+
+        "Modell: "+withVer(c.modelName, modelVer(c.model))+" ("+c.model+") | Empfindlichkeit: "+c.sens+" | streng: "+strict()+" | Filter: "+c.vad+" | Browser-Wakeword: "+c.ww+" | ESP: "+c.esp+"\n"+
+        "Mikro: "+JSON.stringify({ rate:m.sampleRate, noiseSuppression:m.noiseSuppression, autoGainControl:m.autoGainControl, echoCancellation:m.echoCancellation })+"\n"+
+        "Browser: "+navigator.userAgent+"\n\n";
     }
 
     // --- An FHEM senden. ";" trennt in FHEM Befehle -> verdoppeln
@@ -6052,7 +6084,7 @@ var tl = (function($){
     var engP = null, wctx = null, wstream = null, wsrc = null, wnode = null, det = null, detKey = "";
     var syncing = false, again = false, blocked = false, retryT = null, muted = false, muteTo = 0, lock = null, locking = false;
     function wanted() { return c.ww && active() && !busy && !held && !blocked && shown(); }
-    function wkey() { return c.model+"/"+c.sens; }
+    function wkey() { return [c.model, c.sens, c.vad, strict(), c.dbg].join("/"); }
     function engine() {
       if(window.VoiceWakeEngine) return Promise.resolve(window.VoiceWakeEngine);
       if(!engP) {
@@ -6094,7 +6126,8 @@ var tl = (function($){
       return engine().then(function(x){
         eng = x;
         if(det && detKey == key) return;
-        return eng.createDetector(c.model, (SENS[c.sens] || SENS.normal).f).then(function(x){ det = x; detKey = key; });
+        var se = SENS[c.sens] || SENS.normal;
+        return eng.createDetector(c.model, strict() ? function(p){ return se.f(p) - .05; } : se.f, { window:strict() ? STRICT_W : se.w, vad:c.vad, dither:strict(), log:c.dbg ? logHit : null }).then(function(x){ det = x; detKey = key; });
       }).then(function(){
         if(wctx) return;
         var ctx = new AudioContext({ sampleRate: eng.sampleRate });
@@ -6245,7 +6278,7 @@ var tl = (function($){
       if(i < 1 || !active()) return;
       var dev = d[0].substr(0, i), rd = d[0].substr(i+1);
       if(c.esp && rd == c.espRd && (!c.espDev || dev == c.espDev) && (c.espVal ? v == c.espVal : v)) {
-        if(!busy && !speaking) start();
+        if(!busy && !speaking) { log("AUSGEL\u00d6ST  durch ESP/FHEM: "+dev+" "+rd+" = "+v); start(); }
       }
       if(c.tts && dev == c.inDev && rd == c.inRd && v && v != "no" && v != "definition") {
         Motion.alarm();
@@ -6310,8 +6343,16 @@ var tl = (function($){
       return '<div class="tl-field"><span class="tl-lh">'+t+'<small>'+sub+'</small></span>'+
              '<div class="tl-row">'+tx(dk, "Ger\u00e4t", DEF[dk] || "alle")+tx(rk, "Reading", DEF[rk])+'</div><div class="tl-hint" data-vch="'+dk+'"></div></div>';
     }
+    // Version steckt im Katalog (tiles_wakeword.js): "Hey James (V7)"; Alexa ohne Katalog ist das eingebaute Modell
+    function modelVer(id) {
+      if(id == "alexa") return "eingebaut";
+      var x = window.VoiceWakeEngine && VoiceWakeEngine.catalog.filter(function(m){ return m.id == id; })[0];
+      return x && x.ver || "";
+    }
+    function withVer(n, v) { return n+(v ? " ("+v+")" : ""); }
     function modelOpts() {
-      return '<option value="alexa">Alexa</option>'+(c.model != "alexa" ? '<option value="'+esc(c.model)+'" selected>'+esc(c.modelName)+'</option>' : '');
+      var o = function(id, n){ return '<option value="'+esc(id)+'" data-n="'+esc(n)+'"'+(c.model == id ? " selected" : "")+'>'+esc(withVer(n, modelVer(id)))+'</option>'; };
+      return o("alexa", "Alexa")+(c.model != "alexa" ? o(c.model, c.modelName) : "");
     }
     function card() {
       return '<div class="tl-sec">Sprachsteuerung <small>gilt sofort, nur in diesem Browser</small></div>'+
@@ -6327,7 +6368,17 @@ var tl = (function($){
           '<div class="tl-vcres" data-vcr></div>'+
           '<label>Empfindlichkeit<select class="tl-ls" data-vc="sens">'+Object.keys(SENS).map(function(k){
             return '<option value="'+k+'"'+(c.sens == k ? " selected" : "")+'>'+SENS[k].n+'</option>'; }).join("")+'</select></label>'+
+          '<label class="tl-chk"><input type="checkbox" class="tl-ls" data-vc="strict"'+(strict() ? " checked" : "")+'> '+
+            'Ganzes Wakeword verlangen <small>(\u201eJames\u201c allein reicht dann nicht)</small></label>'+
+          ck("vad", "Ger\u00e4usche ausfiltern <small>(l\u00f6st nur aus, wenn jemand spricht)</small>")+
+          '<div class="tl-hint">Oft Fehlausl\u00f6sungen? Ein Wakeword aus zwei W\u00f6rtern w\u00e4hlen, z.B. \u201eHey James\u201c statt \u201eJames\u201c.</div>'+
           ck("lock", "Display anlassen, solange zugeh\u00f6rt wird")+
+        '</div>'+
+        '<div data-vcs="hw">'+
+          ck("dbg", "Debug-Protokoll <small>(schreibt mit, warum das Wakeword ausl\u00f6st)</small>")+
+          '<div data-vcs="dbg"><textarea data-vclog readonly rows="8" wrap="off" aria-label="Debug-Protokoll" style="width:100%;box-sizing:border-box;font-size:11px"></textarea>'+
+            '<div class="tl-vcres"><button type="button" class="tl-btn tl-mini" data-vclc>Kopieren</button>'+
+            '<button type="button" class="tl-btn tl-mini" data-vclx>Leeren</button></div></div>'+
         '</div>'+
         sw("esp", "Wakeword per ESP", "z.B. Atom Echo: der ESP erkennt das Wakeword und setzt in FHEM ein Reading.")+
         '<div class="tl-wxset" data-vcs="esp">'+
@@ -6352,10 +6403,24 @@ var tl = (function($){
     }
     function bindCard(f) {
       var vis = function(){
-        var o = { ww:c.ww, esp:c.esp, tts:c.tts, fhem:c.out == "fhem", hw:hasWw() };
+        var o = { ww:c.ww, esp:c.esp, tts:c.tts, fhem:c.out == "fhem", hw:hasWw(), dbg:c.dbg };
         $(f).find("[data-vcs]").each(function(){ $(this).prop("hidden", !o[$(this).attr("data-vcs")]); });
       };
-      vis();
+      vis(); logShow();
+      if(c.ww && c.model != "alexa" && !window.VoiceWakeEngine)          // Version erst bekannt, wenn der Katalog geladen ist
+        engine().then(function(){ $(f).find("[data-vc=model]").html(modelOpts()); }, function(){});
+      $(f).on("click", "[data-vclx]", function(){ try { localStorage.removeItem(LOG); } catch(e) {} logShow(); });
+      $(f).on("click", "[data-vclc]", function(){
+        var b = $(this), txt = logHead()+(logGet() || "(noch keine Eintr\u00e4ge)");
+        var ok = function(){ b.text("Kopiert"); setTimeout(function(){ b.text("Kopieren"); }, 2000); };
+        var alt = function(){                                // ohne https oder ohne Freigabe: Text markieren und klassisch kopieren
+          var x = $(f).find("[data-vclog]").val(txt)[0], r = false;
+          x.focus(); x.select();
+          try { r = document.execCommand("copy"); } catch(e) {}
+          if(r) { ok(); logShow(); } else b.text("Text ist markiert, bitte selbst kopieren");
+        };
+        if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, alt); else alt();
+      });
       var checkDev = function(k){                            // Tippfehler sofort zeigen
         var h = $(f).find("[data-vch="+k+"]").text("");
         if(c[k]) fwQuery('$defs{"'+c[k]+'"}?1:0', function(r){ if($.trim(r) === "0") h.text("Ger\u00e4t \u201e"+c[k]+"\u201c gibt es in FHEM nicht."); });
@@ -6377,11 +6442,13 @@ var tl = (function($){
           this.value = v;
         }
         c[k] = v;
-        if(k == "model") c.modelName = $(this).find("option:selected").text();
+        if(k == "model") { c.modelName = $(this).find("option:selected").attr("data-n"); c.strict = null; }
         if((k == "ww" || k == "esp") && v) ls(ON, true);     // frisch eingeschaltet: auch zuhoeren
         store(); vis();
+        if(k == "model") $(f).find("[data-vc=strict]").prop("checked", strict());
+        if(k == "dbg") logShow();
         if(/(Dev|Rd)$/.test(k)) checkDev(k.replace(/Rd$/, "Dev"));
-        if(/^(ww|model|sens)$/.test(k)) restart(); else if(k == "esp" || k == "lock") sync();
+        if(/^(ww|model|sens|vad|strict|dbg)$/.test(k)) restart(); else if(k == "esp" || k == "lock") sync();
         relink(); updateActions(); draw();
       });
       // Katalog: Namen stecken in tiles_wakeword.js, das Modell wird erst bei Auswahl geladen
@@ -6395,12 +6462,13 @@ var tl = (function($){
           var hits = eng.catalog.filter(function(x){ return at(x) >= 0; })
             .sort(function(a, b){ return (at(b) === 0) - (at(a) === 0); });
           box.empty();
-          hits.slice(0, 24).forEach(function(x){ $('<button type="button" class="tl-btn tl-mini"></button>').attr("data-vcm", x.id).text(x.name).appendTo(box); });
+          hits.slice(0, 24).forEach(function(x){ $('<button type="button" class="tl-btn tl-mini"></button>').attr({ "data-vcm":x.id, "data-n":x.name }).text(withVer(x.name, x.ver)).appendTo(box); });
           if(!hits.length || hits.length > 24) $('<span class="tl-sub"></span>').text(hits.length ? "\u2026 "+(hits.length - 24)+" weitere, bitte genauer suchen" : "Nichts gefunden").appendTo(box);
         }).catch(function(e){ box.text(e.message); });
       }).on("keydown", "[data-vcq],[data-vc]", function(e){ if(e.key == "Enter") { e.preventDefault(); $(this).trigger("change"); } });
       $(f).on("click", "[data-vcm]", function(){
-        c.model = $(this).attr("data-vcm"); c.modelName = $(this).text(); store();
+        c.model = $(this).attr("data-vcm"); c.modelName = $(this).attr("data-n"); c.strict = null; store();
+        $(f).find("[data-vc=strict]").prop("checked", strict());
         $(f).find("[data-vc=model]").html(modelOpts());
         $(f).find("[data-vcq]").val(""); $(f).find("[data-vcr]").empty();
         restart();
