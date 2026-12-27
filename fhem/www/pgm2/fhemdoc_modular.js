@@ -91,6 +91,9 @@ loadOneDoc(mname, lang)
 
   if(fd_modLinks[mname])
     mname = fd_modLinks[mname];
+  // static files: no german doc available, load the english one instead
+  if(fd_mode == "static" && fd_modLangs[mname] && !fd_modLangs[mname][lang])
+    lang = "EN";
   if(fd_loadedHash[mname] && fd_loadedHash[mname] == lang)
     return done(false, false);
 
@@ -115,11 +118,11 @@ loadOneDoc(mname, lang)
     var idx=0;
     while(fd_loadedList[idx] != mname)
       idx++;
-    var toIns = "perl";
+    var toIns = "a[name=perl]";
     if(idx < fd_loadedList.length-1)
-      toIns = fd_loadedList[idx+1];
+      toIns = "div#FD_"+fd_loadedList[idx+1];
     console.log("insert "+mname+" before "+toIns);
-    $(ret).insertBefore("a[name="+toIns+"]");
+    $(ret).insertBefore(toIns)
     addAHooks("div#FD_"+mname);
     return done(false, true);
   });
@@ -150,7 +153,8 @@ calcOffsets()
 {
   fd_offsets=[];
   for(var i1=0; i1<fd_loadedList.length; i1++) {
-    var cr = $("a[name="+fd_loadedList[i1]+"]").offset();
+    var m = fd_loadedList[i1];
+    var cr = $("a[name="+m+"],a[id="+m+"]").offset();
     fd_offsets.push(cr ? cr.top : -1);
   }
   checkScroll();
