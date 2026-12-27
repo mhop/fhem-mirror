@@ -798,12 +798,22 @@ sub ElsnerWS_cdmClearTimer {
 # Ready
 sub ElsnerWS_Ready {
   my ($hash) = @_;
-  return DevIo_OpenDev($hash, 1, undef) if($hash->{STATE} eq "disconnected");
+  my $ret;
+  $ret = DevIo_OpenDev($hash, 1, undef, "ElsnerWS_Callback") if ($hash->{STATE} eq "disconnected");
+  return $ret if (defined $ret);
   # This is relevant for windows/USB only
   my $po = $hash->{USBDev};
-  return undef if(!$po);
+  return $ret if(!$po);
   my ($BlockingFlags, $InBytes, $OutBytes, $ErrorFlags) = $po->status;
-  return ($InBytes>0);
+  return ($InBytes > 0);
+}
+
+sub ElsnerWS_Callback($) {
+  my ($hash, $error) = @_;
+  my $name = $hash->{NAME};
+  # create a log emtry with the error message
+  Log3 $name, 1, "ElsnerWS $name error while connecting: $error" if ($error);
+  return undef; 
 }
 
 # Attributes check
