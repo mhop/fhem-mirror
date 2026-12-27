@@ -940,7 +940,11 @@ FW_answerCall($)
 
   my ($dir1, $dirN, $ofile) = ($1, $2, $3)
              if($arg =~ m,^$FW_ME/([^/]*)(.*/)([^/]*)$,);
-  if($arg =~ m,\brobots.txt$,) {
+
+  if($arg =~ m,^/.well-known/appspecific/com.chrome.devtools.json$,) {
+    return 0
+
+  } elsif($arg =~ m,\brobots.txt$,) {
     Log3 $FW_wname, 1, "NOTE: $FW_wname is probed by a search engine";
     $FW_RETTYPE = "text/plain; charset=$FW_encoding";
     FW_pO "User-agent: *\r";
@@ -999,11 +1003,11 @@ FW_answerCall($)
       if(-r "$ldir/$fname" || $static); # no return for FLOORPLAN
     $arg = "/$dir/$ofile";
 
+  } elsif($arg =~ m,^($FW_ME)?/manifest.json$,) {
+    return FW_serveSpecial("manifest", "json", "$FW_cssdir", 1);
+
   } elsif($arg =~ m/^$FW_ME(.*)/s) {
     $arg = $1; # The stuff behind FW_ME, continue to check for commands/FWEXT
-
-  } elsif($arg =~ m,^/manifest.json$,) {
-    return FW_serveSpecial("manifest", "json", "$FW_cssdir", 1);
 
   } elsif($arg =~ m,^/favicon.ico$,) {
     return FW_serveSpecial("favicon", "ico", "$FW_icondir/default", 1);
