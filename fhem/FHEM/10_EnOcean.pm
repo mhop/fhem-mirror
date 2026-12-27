@@ -825,6 +825,7 @@ sub EnOcean_Initialize($) {
   $hash->{NotifyFn} = "EnOcean_Notify";
   #$hash->{NotifyOrderPrefix} = "45-";
   $hash->{ParseFn} = "EnOcean_Parse";
+  $hash->{RenameFn} = "EnOcean_Rename";
   $hash->{SetFn} = "EnOcean_Set";
  #$hash->{StateFn} = "EnOcean_State";
   $hash->{UndefFn} = "EnOcean_Undef";
@@ -904,6 +905,43 @@ sub EnOcean_Initialize($) {
 }
 
 # Define
+# Attributes used as event sources by EnOcean_Notify.
+my @EnO_notifyRefAttrs = qw(observeRefDev demandRespRefDev humidityRefDev
+                            motionRefDev temperatureRefDev setpointRefDev
+                            setpointTempRefDev summerModeTempRefDev);
+
+sub EnOcean_UpdateNotifyDev {
+  my ($hash, $cmd, $attrName, $attrVal) = @_;
+  my $name = $hash->{NAME};
+  my @notifyDev = ("global", $name);
+
+  foreach my $refAttr (@EnO_notifyRefAttrs) {
+    # AttrFn runs before FHEM stores or deletes the attribute.
+    next if (defined($cmd) && $cmd eq "del" &&
+             (!defined($attrName) || $refAttr =~ m/^$attrName$/));
+    my $ref = (defined($cmd) && $cmd eq "set" && $refAttr eq $attrName)
+            ? $attrVal : AttrVal($name, $refAttr, undef);
+    next if (!defined($ref) || $ref eq "");
+    if ($refAttr eq "observeRefDev" || $refAttr eq "demandRespRefDev") {
+      push @notifyDev, split(/[ \t]+/, $ref);
+    } elsif ($refAttr eq "summerModeTempRefDev") {
+      push @notifyDev, (split(/:/, $ref, 2))[0];
+    } else {
+      push @notifyDev, $ref;
+    }
+  }
+
+  my %seen;
+  my $notifyDev = join(",", grep { defined($_) && goodDeviceName($_) && !$seen{$_}++ } @notifyDev);
+  setNotifyDev($hash, $notifyDev) if (($hash->{NOTIFYDEV} // "") ne $notifyDev);
+}
+
+sub EnOcean_Rename {
+  my ($name, $oldName) = @_;
+  EnOcean_UpdateNotifyDev($defs{$name});
+  return undef;
+}
+
 sub EnOcean_Define($$) {
   my ($hash, $def) = @_;
   my @a = split("[ \t][ \t]*", $def);
@@ -1329,8 +1367,7 @@ sub EnOcean_Define($$) {
     #delete $hash->{helper}{adjust};
   }
 
-  # all notifys needed
-  #$hash->{NOTIFYDEV} = "global";
+  EnOcean_UpdateNotifyDev($hash);
   Log3 $name, 5, "EnOcean_define for device $name executed.";
   return undef;
 }
@@ -14324,8 +14361,13 @@ sub EnOcean_Parse($$) {
 sub EnOcean_Attr(@) {
   my ($cmd, $name, $attrName, $attrVal) = @_;
   my $hash = $defs{$name};
-  # return if attribute list is incomplete
-  return undef if (!$init_done);
+  my $updateNotifyDev = $cmd eq "del" ||
+                        (defined($attrName) && grep { $_ eq $attrName } @EnO_notifyRefAttrs);
+  # Build the event source list even while loading the configuration.
+  if (!$init_done) {
+    EnOcean_UpdateNotifyDev($hash, $cmd, $attrName, $attrVal) if ($updateNotifyDev);
+    return undef;
+  }
   my $err;
   my $loglevel = 2;
   my $waitingCmds = AttrVal($name, "waitingCmds", 0);
@@ -15343,6 +15385,7 @@ sub EnOcean_Attr(@) {
       }
     }
   }
+  EnOcean_UpdateNotifyDev($hash, $cmd, $attrName, $attrVal) if (!$err && $updateNotifyDev);
   return $err;
 }
 
@@ -15350,6 +15393,9 @@ sub EnOcean_Notify(@) {
   my ($hash, $dev) = @_;
   my $name = $hash->{NAME};
   my $devName = $dev->{NAME};
+  if ($devName eq "global" && grep { defined($_) && /^(?:INITIALIZED|REREADCFG)$/ } @{$dev->{CHANGED}}) {
+    EnOcean_UpdateNotifyDev($hash);
+  }
   return undef if (AttrVal($name ,"disable", 0) > 0);
 
   my $max = int(@{$dev->{CHANGED}});
