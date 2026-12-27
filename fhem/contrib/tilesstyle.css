@@ -1933,14 +1933,41 @@ body.tl-kiosk #tl-alarm { top: 0; left: 0; }
 #tl-voice .tl-wv i:nth-child(1) { animation-delay: -.5s !important; }
 #tl-voice .tl-wv i:nth-child(3) { animation-delay: -.25s !important; animation-duration: .65s !important; }
 @keyframes tl-wave { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+/* Sprechblase: sieht aus wie eine Kachel (Symbolkasten + Text), waagrecht mittig, ein Sechstel unter dem oberen Rand.
+   Farbe = Zustand: gruen = sprechen bzw. verstanden, orange = warten, rot = Mikro zu; sonst Akzentfarbe */
 #tl-vbub {
-  position: fixed; top: calc(var(--tl-top2) + 8px); right: 14px; z-index: 75; box-sizing: border-box; pointer-events: none;
-  max-width: min(360px, calc(100vw - 28px)); padding: 10px 16px;
-  border-radius: 16px; background: var(--tl-surface); color: var(--tl-fg); border: 1px solid var(--tl-border);
-  box-shadow: var(--tl-shadow-hi); font-size: 15px; overflow-wrap: anywhere; opacity: 0; visibility: hidden; transition: opacity .15s;
+  --tl-vb: var(--tl-accent);
+  position: fixed; z-index: 75; left: 0; right: 0; margin: 0 auto;
+  top: max(calc(100vh / 6), calc(var(--tl-alh) + 8px)); width: fit-content; max-width: min(440px, calc(100vw - 28px));
+  box-sizing: border-box; padding: 10px 16px 10px 10px; overflow: hidden; pointer-events: none;
+  display: flex; align-items: center; gap: 12px;
+  border: 1px solid color-mix(in srgb, var(--tl-vb) 45%, var(--tl-surface)); border-radius: var(--tl-radius);
+  background: color-mix(in srgb, var(--tl-vb) 13%, var(--tl-surface)); color: var(--tl-fg); box-shadow: var(--tl-shadow-hi);
+  font-size: 15px; font-weight: 600; line-height: 1.35;
+  opacity: 0; visibility: hidden; transform: translateY(-8px);
+  transition: opacity .16s ease-out, transform .22s ease-out, background-color .3s, border-color .3s, visibility 0s .2s;
 }
-#tl-vbub.tl-show { opacity: 1; visibility: visible; }
-body.tl-kiosk #tl-vbub { top: calc(8px + var(--tl-alh)); }
+#tl-vbub.tl-show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+#tl-vbub:is([data-st=speak], [data-st=ok]) { --tl-vb: #1f8f50; }
+#tl-vbub[data-st=think] { --tl-vb: #c96a00; }
+#tl-vbub[data-st=bad] { --tl-vb: #d13438; }
+.tl-vi { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--tl-vb); color: #fff; transition: background-color .3s; }
+/* bewegt = Mikro offen oder es wird vorgelesen, ruhig = warten */
+#tl-vbub:is([data-st=speak], .tl-talking) .tl-wv i { height: 18px; animation: tl-wave .8s ease-in-out -.5s infinite alternate; }
+#tl-vbub:is([data-st=speak], .tl-talking) .tl-wv i:nth-child(2) { animation-delay: 0s; }
+#tl-vbub:is([data-st=speak], .tl-talking) .tl-wv i:nth-child(3) { animation-delay: -.25s; animation-duration: .65s; }
+.tl-vc { min-width: 0; }
+.tl-vt { overflow-wrap: anywhere; text-wrap: balance; }
+.tl-vt.tl-swap { animation: tl-vswap .3s ease-out; }
+@keyframes tl-vswap { from { opacity: 0; } to { opacity: 1; } }
+/* Tonspur mit dB-Wert (PC), eine schmale Zeile */
+.tl-vm { display: flex; align-items: center; gap: 10px; margin-top: 4px; width: min(280px, calc(100vw - 110px)); }
+.tl-vm > span { flex: 1; display: flex; align-items: center; gap: 2px; height: 18px; color: var(--tl-vb); }
+.tl-vm b { flex: 1; min-width: 0; height: 100%; border-radius: 1px; background: currentColor; transform: scaleY(.08); }
+.tl-vm em { flex: none; width: 104px; font: 500 12px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-align: right; color: var(--tl-muted); }
+/* Restzeit zum Lossprechen: Linie am unteren Rand */
+.tl-vbar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--tl-vb); transform-origin: 0 50%; animation: tl-vbar linear forwards; }
+@keyframes tl-vbar { to { transform: scaleX(0); } }
 .tl-form [data-vcs][hidden] { display: none; }
 .tl-form [data-vcs=hw] { gap: 12px; }
 .tl-vcres { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

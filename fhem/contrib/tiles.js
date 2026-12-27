@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 1.4 2026-12-26 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 3.3-zeitmessung 2026-12-27 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -5936,7 +5936,10 @@ var tl = (function($){
                 tts:false, out:"browser",                                                     // Antworten vorlesen
                 sttDev:"global", sttRd:"STT_output", sttId:true,                              // Pfade
                 inDev:"global", inRd:"TTS_input", outDev:"global", outRd:"TTS_output",
-                micDelay:1000, silence:1500, ttsMin:1800 };
+                micDelay:1000, silence:1500, ttsMin:1800,
+                stt:"cloud",                                                                  // Spracherkennung: cloud = Google, local = im Geraet (Chrome am PC ab 139)
+                pcm:"tab",                                                                    // Aufnahme am PC: tab = genau wie am Tablet, db = eigenes Mikro mit Pegelanzeige
+                ack:"ja" };                                                                   // Quittung: ja = "Ja?", ton = kurzer Ton, aus = nichts
     // f: Schwelle des Modells anpassen, w: ueber so viele Modellwerte mitteln (mehr = ruhiger, Modell selbst: meist 5)
     var SENS = { low:  { n:"Niedrig (unruhiger Raum)", w:8, f:function(p){ return p + (1 - p)*.5; } },
                  normal:{ n:"Normal",    f:function(p){ return p; } },
@@ -5959,6 +5962,25 @@ var tl = (function($){
     function active() { return !hasWw() || lsb(ON, true); }            // Knopf auf "an" (ohne Knopf: immer)
     function isFully() { return typeof fully != "undefined" && typeof fully.textToSpeech == "function"; }
     function SR() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
+    function isPc() { return !/Android|Mobile/i.test(navigator.userAgent); }
+    function lang() { return $("body").attr("data-language") == "EN" ? "en-US" : "de-DE"; }
+    // Erkennung direkt im Geraet: braucht einmalig ein Sprachpaket (laedt der Browser), danach geht kein Ton ins Internet
+    function canLocal() { var R = SR(); return !!R && typeof R.available == "function" && typeof R.install == "function"; }
+    function isLocal() { return c.stt == "local" && canLocal(); }
+    function sttState(load) {
+      var h = $("[data-vcstt]"), R = SR(), o = function(){ return { langs:[lang()], processLocally:true }; };
+      if(!isLocal()) { h.text(""); return; }
+      var ok = "\u2713 Sprachpaket ist da. Der Ton bleibt auf diesem Ger\u00e4t.", bad = "Sprachpaket fehlt: ";
+      h.text("Pr\u00fcfe Sprachpaket \u2026");
+      Promise.resolve().then(function(){ return R.available(o()); }).then(function(a){
+        log("SPRACHPAKET "+lang()+": "+a);
+        if(a == "available") return ok;
+        if(a == "unavailable") return bad+"Dieser Browser bietet "+lang()+" nicht an. Bitte wieder Google w\u00e4hlen.";
+        if(!load) return bad+(a == "downloading" ? "wird gerade geladen." : "bitte einmal auf Google und wieder zur\u00fcck stellen.");
+        h.text("Lade Sprachpaket \u2026 (einmalig, kann etwas dauern)");
+        return R.install(o()).then(function(y){ log("SPRACHPAKET Installation: "+y); return y ? ok : bad+"Laden hat nicht geklappt."; });
+      }).catch(function(e){ log("SPRACHPAKET Fehler: "+e); return bad+e; }).then(function(t){ if(isLocal()) h.text(t); });
+    }
     function shown() { return document.visibilityState == "visible"; }
 
     // --- Knopf und Sprechblase
@@ -5969,11 +5991,34 @@ var tl = (function($){
       $("[data-vcst]").text(status);
     }
     function setStatus(t, err) { status = t; problem = !!err; draw(); }
-    function bubble(t, ms) {
+    var mouthOn = false;
+    function mouth(on) { mouthOn = on; $("#tl-vbub").toggleClass("tl-talking", on); }
+    // st: speak = gruen, jetzt sprechen | think = orange, warten | bad = nicht verstanden | ok = gesendet; bar: Restzeit als Balken
+    var bubA = null;
+    function bubble(t, ms, st, bar) {
       var b = $("#tl-vbub");
-      if(!b.length) b = $('<div id="tl-vbub" role="status" aria-live="polite"></div>').appendTo("body");
-      b.text(t).addClass("tl-show");
-      clearTimeout(bubT); bubT = setTimeout(function(){ b.removeClass("tl-show"); }, ms || 2500);
+      if(!b.length) b = $('<div id="tl-vbub"><span class="tl-vi" aria-hidden="true"><span class="tl-wv"><i></i><i></i><i></i></span></span><div class="tl-vc" role="status" aria-live="polite"></div></div>').appendTo("body");
+      // Die Blase bleibt stehen und verwandelt sich: Groesse gleitet von alt nach neu, Farbe blendet
+      var k = b.children(".tl-vc"), open = b.hasClass("tl-show"), old = open ? b[0].getBoundingClientRect() : null;
+      var swap = open && b.attr("data-st") != (st || "");
+      if(bubA) { bubA.cancel(); bubA = null; }
+      k.css({ width:"", flex:"" });
+      k.empty().append($('<div class="tl-vt"></div>').toggleClass("tl-swap", swap).text(t));
+      b.attr("data-st", st || "").toggleClass("tl-talking", mouthOn).toggleClass("tl-lv", !!mic).addClass("tl-show");
+      if(st == "speak" && mic && mic.box) k.append(mic.box);
+      if(bar > 0) $('<i class="tl-vbar"></i>').css("animation-duration", Math.round(bar)+"ms").appendTo(k);
+      if(old && b[0].animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        var nw = b[0].getBoundingClientRect();
+        if(Math.abs(nw.width - old.width) > 1 || Math.abs(nw.height - old.height) > 1) {
+          k.css({ width:Math.ceil(k[0].getBoundingClientRect().width)+"px", flex:"none" });       // Text bricht unterwegs nicht um
+          var an = bubA = b[0].animate([{ width:old.width+"px", height:old.height+"px" }, { width:nw.width+"px", height:nw.height+"px" }],
+                                       { duration:320, easing:"cubic-bezier(.3, .9, .3, 1)" });
+          an.onfinish = function(){ if(bubA === an) { bubA = null; k.css({ width:"", flex:"" }); } };
+        }
+      }
+      clearTimeout(bubT); bubT = setTimeout(function hide(){
+        if(speaking || fhemTalk) bubT = setTimeout(hide, 500); else b.removeClass("tl-show");     // stehen lassen, bis fertig vorgelesen
+      }, ms || 2500);
     }
 
     // --- Debug-Protokoll: nur in diesem Browser, letzte 200 Zeilen, keine Tonaufnahmen und kein gesprochener Text
@@ -5999,9 +6044,24 @@ var tl = (function($){
       try { m = wstream ? wstream.getAudioTracks()[0].getSettings() : {}; } catch(e) {}
       return "tiles Wakeword-Protokoll ("+(typeof FW_version == "object" && FW_version["tiles.js"] || "")+")\n"+
         "Modell: "+withVer(c.modelName, modelVer(c.model))+" ("+c.model+") | Empfindlichkeit: "+c.sens+" | streng: "+strict()+" | Filter: "+c.vad+" | Browser-Wakeword: "+c.ww+" | ESP: "+c.esp+"\n"+
-        "Mikro: "+JSON.stringify({ rate:m.sampleRate, noiseSuppression:m.noiseSuppression, autoGainControl:m.autoGainControl, echoCancellation:m.echoCancellation })+"\n"+
+        "Mikro: "+JSON.stringify({ name:(function(){ try { return wstream.getAudioTracks()[0].label; } catch(e) { return "?"; } })(), rate:m.sampleRate, noiseSuppression:m.noiseSuppression, autoGainControl:m.autoGainControl, echoCancellation:m.echoCancellation })+"\n"+
         "Browser: "+navigator.userAgent+"\n\n";
     }
+
+    // --- Zeitmessung (nur mit Debug-Protokoll): eine Zeile je Sitzung, Millisekunden ab dem Ausloesen
+    var mt = null, lastMt = 0, fr = 0, frBase = 0, frLag = null, muteAt = 0;
+    function mark(t) { if(mt) mt.s.push(t+" +"+Math.round(performance.now() - mt.t0)); }
+    function markStart() {
+      var now = performance.now();
+      mt = c.dbg ? { t0:now, s:[] } : null;
+      if(mt) {
+        mt.s.push("Pause davor "+(lastMt ? Math.round((now - lastMt)/60000)+" min" : "erste Sitzung"));
+        if(frLag !== null) mt.s.push("Audio-R\u00fcckstau "+Math.round(frLag)+" ms");
+        setTimeout(function(){ mark("Seite reagiert"); }, 0);
+      }
+      lastMt = now; frLag = null;
+    }
+    function markEnd() { if(mt) { log("ZEITEN ms  "+mt.s.join(" | ")); mt = null; } }
 
     // --- An FHEM senden. ";" trennt in FHEM Befehle -> verdoppeln
     function setReading(dev, rd, txt) {
@@ -6020,42 +6080,46 @@ var tl = (function($){
         else {
           setReading(c.outDev, c.outRd, txt);
           var sid = ++sayId;                                 // Ende unbekannt: Wellen fuer die geschaetzte Dauer bewegen
-          fhemTalk = true; draw();
-          setTimeout(function(){ if(sid == sayId) { fhemTalk = false; draw(); } }, Math.max(1500, txt.length*90 + 800));
+          fhemTalk = true; draw(); mouth(true);
+          setTimeout(function(){ if(sid == sayId) { fhemTalk = false; draw(); mouth(false); } }, Math.max(1500, txt.length*90 + 800));
         }
         if(cb) cb();
         return;
       }
-      var id = ++sayId, done = false, guard = null;
-      var end = function(){
+      var id = ++sayId, done = false, guard = null, mk = cb ? mark : function(){};
+      var end = function(why){
         if(done) return;
+        mk("Ansage Ende ("+why+")");
         done = true; clearTimeout(guard);
-        if(id == sayId) { speaking = false; draw(); }
+        if(id == sayId) { speaking = false; draw(); mouth(false); }
         if(cb) cb();
       };
       speaking = true; fhemTalk = false; draw();
       if(isFully()) {                                       // Fully meldet kein Ende -> Dauer schaetzen
-        try { fully.textToSpeech(txt); guard = setTimeout(end, Math.max(c.ttsMin, txt.length*90 + 800)); return; } catch(e) {}
+        try { fully.textToSpeech(txt); mouth(true); mk("an Fully \u00fcbergeben"); guard = setTimeout(end, Math.max(c.ttsMin, txt.length*90 + 800), "Dauer gesch\u00e4tzt"); return; } catch(e) {}
       }
       var syn = window.speechSynthesis;
-      if(!syn) { bubble("Keine Sprachausgabe verf\u00fcgbar", 4000); end(); return; }
+      if(!syn) { bubble("Keine Sprachausgabe verf\u00fcgbar", 4000); end("keine Ausgabe"); return; }
       try {
         // cancel() direkt vor speak() klingt auf Android abgehackt -> nur wenn wirklich noch etwas laeuft
-        if(syn.speaking || syn.pending) syn.cancel();
+        if(syn.speaking || syn.pending) { mk("alte Ausgabe hing noch"); syn.cancel(); }
         var u = new SpeechSynthesisUtterance(txt), vs = syn.getVoices();
         var v = vs.filter(function(x){ return x.name == lsg("f18_voice"); })[0] ||
                 vs.filter(function(x){ return /^de/i.test(x.lang); })[0];
         u.lang = v ? v.lang : "de-DE";
         if(v) u.voice = v;
         u.rate = +(lsg("f18_rate") || 1); u.pitch = +(lsg("f18_pitch") || 1);
-        u.onend = end;
+        mk("Stimme "+(v ? v.name+(v.localService ? " (lokal)" : " (ONLINE)") : "Standard"));
+        u.onstart = function(){ if(!done && id == sayId) mouth(true); mk("Ansage h\u00f6rbar"); };
+        u.onend = function(){ end("gemeldet"); };
         u.onerror = function(e){
           if(e && e.error == "not-allowed") bubble("Bitte einmal tippen (Sprachausgabe gesperrt)", 5000);
-          end();
+          end("Fehler "+(e && e.error));
         };
-        guard = setTimeout(end, txt.length*150 + 5000);     // Android meldet manchmal nie ein Ende
+        guard = setTimeout(end, txt.length*150 + 5000, "NOTBREMSE, Browser meldete kein Ende");     // Android meldet manchmal nie ein Ende
         syn.speak(u);
-      } catch(e) { end(); }
+        mk("speak() aufgerufen");
+      } catch(e) { end("Fehler "+e); }
     }
 
     // --- Audio warmhalten: Android schaltet den Ausgang kurz nach dem letzten Ton ab, der Mikro-Ton klingt sonst
@@ -6078,6 +6142,84 @@ var tl = (function($){
         if(kaCtx && kaCtx.state == "running") kaCtx.suspend().catch(function(){});
       }, 4000);
     }
+
+    // --- "Wueuet": kurzer aufsteigender Ton statt "Ja?" - braucht keine Sprachausgabe. Nutzt den Ausgang von keepAlive
+    function chime(cb) {
+      var done = false, guard = null, end = function(why){
+        if(done) return;
+        done = true; clearTimeout(guard);
+        mark("Ton Ende ("+why+")");
+        if(cb) cb();
+      };
+      if(!kaCtx) return end("kein Audio");
+      guard = setTimeout(end, 1500, "NOTBREMSE, Ton nicht m\u00f6glich");
+      kaCtx.resume().then(function(){
+        if(done) return;                                     // zu spaet: nicht mehr ins offene Mikro toenen
+        var t = kaCtx.currentTime + .02, len = .35, o = kaCtx.createOscillator(), g = kaCtx.createGain();
+        o.type = "sine";
+        o.frequency.setValueAtTime(380, t); o.frequency.exponentialRampToValueAtTime(1050, t + len);
+        g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .05);
+        g.gain.setValueAtTime(.35, t + len - .1); g.gain.exponentialRampToValueAtTime(.0001, t + len);
+        o.connect(g); g.connect(kaCtx.destination);
+        o.onended = function(){ g.disconnect(); end("gemeldet"); };
+        o.start(t); o.stop(t + len);
+        mark("Ton gestartet");
+      }).catch(function(e){ end("Fehler "+e); });
+    }
+
+    // --- Eigenes Mikro waehrend der Spracherkennung (nur PC, Android gibt es nicht zweimal her): Pegelanzeige, Pegel im
+    // Protokoll, und dasselbe Signal wie beim Wakeword geht (verstaerkt) an die Erkennung.
+    // WAYS: eigenes Signal oder Standardmikro, Einzelsatz oder Dauermodus. Jeder Versuch nimmt den naechsten Weg,
+    // begonnen wird mit dem, der zuletzt Text geliefert hat.
+    var mic = null, WAY = "tl_voiceWay", WAYS = [{ n:"eigenes Signal/Satz", own:1 }, { n:"eigenes Signal/Dauer", own:1, cont:1 },
+                                                { n:"Standardmikro/Satz" }, { n:"Standardmikro/Dauer", cont:1 }];
+    var peakDb = -45;                                        // lautester Sprachpegel der letzten Sitzung -> Verstaerkung
+    function db(x) { return 20*Math.log10(Math.max(x, 1e-5)); }
+    function micOpen() {
+      if(mic) return Promise.resolve();
+      if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve();
+      var fc = finishCur;
+      return navigator.mediaDevices.getUserMedia({ video:false,
+        audio:{ channelCount:1, echoCancellation:false, noiseSuppression:true, autoGainControl:true } }).then(function(s){
+        if(finishCur !== fc || !fc) { s.getTracks().forEach(function(t){ t.stop(); }); return; }
+        var x = new AudioContext(), src = x.createMediaStreamSource(s), an = x.createAnalyser(), g = x.createGain(),
+            lim = x.createDynamicsCompressor(), out = x.createMediaStreamDestination();
+        an.fftSize = 2048;
+        var gain = Math.max(1, Math.min(20, Math.pow(10, (-22 - peakDb)/20)));
+        g.gain.value = gain; lim.threshold.value = -8; lim.ratio.value = 20; lim.attack.value = .002; lim.release.value = .1;
+        src.connect(an); src.connect(g); g.connect(lim); lim.connect(out);
+        var m = mic = { s:s, x:x, out:out, gain:gain, buf:new Float32Array(an.fftSize), now:-100, max:-100, floor:0, loud:0, quiet:0, spoke:false, tick:null, on:false, win:[], hist:[] };
+        m.box = $('<div class="tl-vm" aria-hidden="true"><span>'+new Array(37).join("<b></b>")+'</span><em></em></div>')[0];
+        m.bars = [].slice.call(m.box.firstChild.children); m.lv = m.bars.map(function(){ return 0; });
+        m.t = setInterval(function(){                        // alle 50 ms
+          an.getFloatTimeDomainData(m.buf);
+          for(var i = 0, e = 0; i < m.buf.length; i++) e += m.buf[i]*m.buf[i];
+          var d = m.now = db(Math.sqrt(e/m.buf.length));
+          if(!m.on) return;
+          m.max = Math.max(m.max, d); m.floor = Math.min(m.floor, d);
+          m.win.push(d); if(m.win.length >= 10) { m.hist.push(Math.round(Math.max.apply(null, m.win))); m.win = []; }
+          var talk = d > Math.max(-60, m.floor + 12) && d > m.max - 25;
+          if(talk) { if(m.spoke && m.quiet >= 600) m.pauses++; m.loud += 50; m.quiet = 0; } else m.quiet += 50;
+          if(m.loud >= 250) m.spoke = true;
+          if(m.box) {
+            // Tonspur: laeuft von rechts nach links, laute Stellen hoch
+            m.lv.shift(); m.lv.push(Math.max(.08, Math.min(1, (d + 65)/55)));
+            for(i = 0; i < m.bars.length; i++) m.bars[i].style.transform = "scaleY("+m.lv[i].toFixed(2)+")";
+            m.box.lastChild.textContent = Math.round(d)+" dB \u00b7 "+(!talk ? (m.spoke ? "Pause "+(m.quiet/1000).toFixed(1).replace(".", ",")+" s" : "still") : d < -45 ? "sehr leise" : d < -8 ? "Sprache" : "zu laut");
+          }
+          if(m.tick) m.tick();
+        }, 50);
+        return x.resume();
+      }).catch(function(e){ log("PEGEL nicht m\u00f6glich: "+(e && e.name || e)); micClose(); });
+    }
+    function micClose() {
+      if(!mic) return;
+      var m = mic; mic = null;
+      clearInterval(m.t); m.s.getTracks().forEach(function(t){ t.stop(); });
+      if(m.spoke) peakDb = m.max;
+      m.x.close().catch(function(){});
+    }
+    function micArm(on) { if(!mic) return; mic.on = on; if(on) { mic.max = -100; mic.floor = 0; mic.loud = mic.quiet = 0; mic.spoke = false; mic.pauses = 0; mic.win = []; mic.hist = []; } }
 
     // --- Wakeword im Browser. Das Mikro ist nur offen, solange gewartet wird: waehrend "Ja?" und Spracherkennung
     // ist es frei, sonst bekommt Android/Google keins. sync() gleicht Soll und Ist ab, darf jederzeit gerufen werden.
@@ -6145,7 +6287,14 @@ var tl = (function($){
         det.reset();
         var d = det;
         wnode = new AudioWorkletNode(wctx, "voice-wake-frames");
-        wnode.port.onmessage = function(e){ if(wstream) frame(d, e.data); };
+        fr = 0; frBase = Infinity; muteAt = 0;
+        wnode.port.onmessage = function(e){
+          if(!wstream) return;
+          var lag = wctx.currentTime - ++fr*.01;             // Audio-Uhr gegen verarbeitete 10-ms-Bloecke
+          if(lag < frBase) frBase = lag;
+          frLag = (lag - frBase)*1000;
+          frame(d, e.data);
+        };
         wsrc = wctx.createMediaStreamSource(s);
         wsrc.connect(wnode); wnode.connect(wctx.destination);  // Ausgang ist stumm, haelt nur die Verarbeitung am Laufen
         wctx.resume().then(ready, function(){});
@@ -6179,11 +6328,14 @@ var tl = (function($){
     var lastErr = "";
     function frame(d, data) {                                // 10 ms Ton
       if(speaking || (window.speechSynthesis && speechSynthesis.speaking)) {   // eigene Ausgabe nicht mithoeren
+        if(!muteAt) muteAt = performance.now();
         muted = true; muteTo = performance.now() + 400; return;
       }
       if(muted) {
         if(performance.now() < muteTo) return;
         muted = false; d.reset();
+        if(muteAt && performance.now() - muteAt > 15000) log("TAUB  "+Math.round((performance.now() - muteAt)/1000)+" s nicht zugeh\u00f6rt (Sprachausgabe lief oder hing)");
+        muteAt = 0;
       }
       if(!d.process(data)) return;
       d.reset(); close();                                    // Mikro sofort freigeben
@@ -6207,68 +6359,178 @@ var tl = (function($){
     function start() {
       if(busy || !active()) return;
       busy = true;
+      markStart();
       sync();
       Motion.alarm();                                        // Standby-Vorhang weg
       keepAlive(true);
-      bubble("Ja?", 6000);
+      if(c.ack == "ja") bubble("Ja?", 12000, "think"); else bubble("Einen Moment \u2026", 6000, "think");
       var over = false;
       var finish = finishCur = function(){
         if(over) return;
         over = true; busy = listening = false; finishCur = null;
+        micClose();
+        mark("beendet, Mikro ging nicht auf"); markEnd();    // schon geschrieben, wenn das Mikro offen war
         keepAlive(false); draw();
         setTimeout(sync, 500);                               // Android laesst das Mikro erst kurz danach los
       };
+      if(c.ack != "ja") {
+        var go = function(){ setTimeout(function(){ if(!over) listen(finish); }, 100); };
+        return c.ack == "ton" ? chime(go) : go();
+      }
       say("Ja?", function(){
         var t0 = Date.now(), wait = function(){              // manche Browser melden das Ende zu frueh
           var syn = window.speechSynthesis;
           if(c.out != "fhem" && !isFully() && syn && (syn.speaking || syn.pending) && Date.now() - t0 < 5000) return setTimeout(wait, 100);
+          mark("Ausgabe frei, dann Pause "+(c.micDelay + (c.out == "fhem" ? 1000 : 0)));
           setTimeout(function(){ if(!over) listen(finish); }, c.micDelay + (c.out == "fhem" ? 1000 : 0));
         };
         wait();
       });
     }
-    function listen(finish) {
-      var R = SR();
+    // until: am PC wird bis dahin neu gestartet, falls nichts verstanden wurde ("Sprich jetzt" gilt die ganze Zeit)
+    function listen(finish, until, nr) {
+      if(SR() && isPc())                                     // Pegel misst am PC immer mit: er bestimmt, wann du fertig bist
+        micOpen().then(function(){ if(finishCur === finish) hear(finish, until, nr, c.pcm == "db"); });
+      else hear(finish, until, nr, false);
+    }
+    function hear(finish, until, nr, pc) {
+      var R = SR(), ev = [], wi = 0, way = null, track = null;
+      nr = nr || 1;
       if(!R) { bubble("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt", 5000); return finish(); }
-      var r = new R(), txt = "", quiet = null, max = null, err = false;
-      r.lang = $("body").attr("data-language") == "EN" ? "en-US" : "de-DE";
-      r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
-      var stop = function(){ clearTimeout(quiet); clearTimeout(max); try { r.stop(); } catch(e) {} };
+      var r = new R(), txt = "", quiet = null, max = null, err = false, ended = false, late = null, micOn = false, heard = false, shut = 0, idle = null, isFin = false, meter = isPc() && !!mic;
+      // Messung ab offenem Mikro (nur Debug-Protokoll, ohne den gesprochenen Text)
+      var o0 = 0, first = 0, last = 0, same = 0, why = "vom Browser beendet", since = function(t){ return "+"+Math.round((t || performance.now()) - o0); };
+      r.lang = lang();
+      if(isLocal()) r.processLocally = true;
+      // Chrome am PC liefert im Dauermodus teils erst nach dem Stopp Text -> einzelner Satz: beendet sich dann selbst
+      if(pc) {
+        wi = ((+(lsg(WAY) || 0) || 0) + nr - 1) % WAYS.length; way = WAYS[wi];
+        if(way.own && mic) track = mic.out.stream.getAudioTracks()[0].clone();
+      }
+      r.continuous = !pc || !!way.cont; r.interimResults = true; r.maxAlternatives = 1;
+      var note = function(t){ if(c.dbg && ev.length < 14) ev.push(t+" "+(o0 ? since() : "vor Mikro")); };
+      r.onsoundstart = function(){ note("Ger\u00e4usch"); };
+      r.onspeechend = function(){ note("Sprache Ende"); };
+      r.onnomatch = function(){ note("nicht verstanden"); };
+      // Ende: Text senden, Sitzung schliessen - genau einmal
+      var fin = function(){
+        if(ended) return;
+        ended = true;
+        clearTimeout(quiet); clearTimeout(max); clearTimeout(late); clearTimeout(idle);
+        if(rec === r) rec = null;
+        listening = false;
+        micArm(false); if(mic) mic.tick = null;
+        if(track) track.stop();
+        if(pc && txt) ls(WAY, String(wi));
+        if(o0) log("AUFNAHME ms ab Mikro offen  "+(first ? "erster Text "+since(first)+" | letzte \u00c4nderung "+since(last) : "kein Text")+
+          " | "+(isLocal() ? "lokal" : "Google")+" | W\u00f6rter "+(txt ? txt.split(" ").length : 0)+" | Wiederholungen "+same+" | "+why+" | "+(txt ? "gesendet " : "zu ")+since()+(shut ? " | Warten auf Antwort nach Mikro zu "+Math.round(performance.now() - shut)+" ms" : "")+" | Versuch "+nr+" | Verlauf: "+(ev.join(", ") || "nichts geh\u00f6rt")+
+          (pc ? " | Weg: "+way.n+(way.own && !track ? " (nicht verf\u00fcgbar)" : "") : " | Weg: "+(isPc() ? "wie Tablet" : "Tablet/Handy"))+
+          (mic ? " | Pegel max "+Math.round(mic.max)+" dB, Ruhe "+Math.round(mic.floor)+" dB, gesprochen "+mic.loud+" ms, Pausen "+mic.pauses+", Verst\u00e4rkung x"+mic.gain.toFixed(1)+
+            " | dB je 0,5 s: "+mic.hist.slice(0, 80).join(" ") : ""));
+        var none = !txt && (!err || err == "no-speech");     // nichts verstanden, aber kein echter Fehler
+        var lazy = !heard && !(mic && mic.spoke);            // Chrome gibt nach etwa 8 s ohne Sprache auf: weiter zuhoeren
+        if((pc || (isPc() && lazy)) && none && active() && nr < 4) {
+          var now = performance.now();
+          if(shut) until += now - shut;                      // Wartezeit auf Google geht nicht von der Sprechzeit ab
+          if(heard) until = Math.max(until, now + 7000);     // gesprochen, nicht verstanden: Zeit zum Wiederholen
+          if(until - now > 2500) {
+            if(!lazy) bubble("Nicht verstanden \u2026", 4000, "think");
+            setTimeout(function(){ if(finishCur === finish) listen(finish, until, nr + 1); }, 150);
+            return;
+          }
+        }
+        if(txt && active()) {
+          bubble("\u2713 \u201e"+txt+"\u201c", 5000, "ok");
+          setReading(c.sttDev, c.sttRd, txt+(c.sttId ? " ["+($("body").attr("fw_id") || "")+"]" : ""));
+        } else if(none && active()) bubble((heard ? "Nicht verstanden" : "Nichts geh\u00f6rt")+" \u2013 Mikro ist zu. Bitte wieder "+
+            (c.ww ? "\u201e"+c.modelName+"\u201c" : "das Wakeword")+" sagen.", 6000, "bad");
+        else if(err && err != "aborted") bubble(err == "not-allowed" ? "Mikrofon nicht freigegeben" : err == "language-not-supported" ? "Sprachpaket fehlt \u2013 siehe Einstellungen, Spracherkennung" : "Fehler: "+err, 5000, "bad");
+        else $("#tl-vbub").removeClass("tl-show");
+        draw();
+        finish();
+      };
+      // Nach stop() auf den letzten Text warten: kurz, wenn schon welcher da ist, sonst laenger (kommt teils erst jetzt)
+      var stop = function(){
+        clearTimeout(quiet); clearTimeout(max); clearTimeout(late);
+        if(ended) return;
+        why = "Stille/Zeit um "+since();
+        try { r.stop(); } catch(e) {}
+        late = setTimeout(function(){ why += ", Browser antwortet nicht"; fin(); try { r.abort(); } catch(e) {} }, txt ? 700 : isPc() ? 12000 : 6000);
+        if(txt && isPc()) settle();
+        if(!txt && o0) bubble("Wird erkannt \u2026 bitte warten", 13000, "think");
+      };
+      // PC, nach dem Stopp: der Text hinkt Sekunden hinterher -> senden, wenn er feststeht und nichts mehr nachkommt.
+      // Bei Sprechpausen liefert Chrome mehrere Teile, dann etwas laenger warten
+      var settle = function(){
+        clearTimeout(late);
+        late = setTimeout(function(){ why += isFin ? ", Endergebnis" : ", ohne Endergebnis"; fin(); try { r.abort(); } catch(e) {} },
+          !isFin ? 9000 : mic && mic.pauses ? 1500 : 300);
+      };
       // kurze Stille beendet den Satz erst, wenn schon etwas erkannt wurde - vorher laenger warten
-      var arm = function(){ clearTimeout(quiet); quiet = setTimeout(stop, txt ? c.silence : 6000); };
-      r.onaudiostart = function(){ listening = true; draw(); bubble("Sprich jetzt \u2026", 20000); max = setTimeout(stop, 20000); };
-      r.onspeechstart = arm;
+      var arm = function(){ clearTimeout(quiet); if(meter && r.continuous) return; quiet = setTimeout(stop, txt ? c.silence : 6000); };
+      r.onaudiostart = function(){
+        if(ended) return;
+        o0 = performance.now(); micOn = listening = true;
+        if(!until) until = o0 + 15000;
+        mark("MIKRO OFFEN"); markEnd(); draw(); micArm(true);
+// Dauermodus beendet sich nicht selbst: fertig ist, wer laut Pegel so lange still war wie eingestellt
+        if(mic && r.continuous) mic.tick = function(){ if(!late && mic.spoke && mic.quiet >= c.silence) { note("Stille laut Pegel"); stop(); } };
+        bubble(nr > 1 && pc ? "Bitte noch einmal sprechen" : "Jetzt sprechen", 45000, "speak", isPc() ? until - o0 : 0);
+        max = setTimeout(stop, isPc() ? 45000 : 20000);
+        if(isPc()) idle = setTimeout(function(){                 // Balken abgelaufen und nichts gesagt: wirklich zu
+          if(heard || txt || (mic && mic.spoke)) return;
+          why = "Sprechzeit abgelaufen"; fin(); try { r.abort(); } catch(e) {}
+        }, until - o0);
+      };
+      r.onaudioend = function(){                             // ab hier hoert niemand mehr zu -> sofort zeigen
+        note("Mikro zu");
+        if(ended) return;
+        micOn = listening = false; shut = performance.now(); draw();
+        if(mic) mic.on = false;
+        if(txt) bubble("\u201e"+txt+"\u201c \u2026", 12000, "ok"); else bubble("Wird erkannt \u2026 bitte warten", 12000, "think");
+        if(!pc) return;
+        clearTimeout(quiet); clearTimeout(idle); clearTimeout(late);
+        late = setTimeout(function(){ why += ", keine Antwort"; fin(); try { r.abort(); } catch(e) {} }, 9000);
+        if(txt) settle();
+      };
+      r.onspeechstart = function(){
+        note("Sprache");
+        if(ended) return;
+        heard = true;
+        if(micOn && !txt) bubble("Ich h\u00f6re dich \u2026", 45000, "speak");
+        if(!txt && !late) arm();
+      };
       r.onresult = function(e){
         // Android liefert teils den ganzen Satz in jedem Teilergebnis erneut -> doppelte Teile weglassen
-        var parts = [];
+        if(ended) return;
+        var parts = [], key = function(x){ return x.replace(/[^\w\u00e4\u00f6\u00fc\u00df]/g, ""); }, old = key(txt);
         for(var i = 0; i < e.results.length; i++) {
           var t = $.trim(e.results[i][0].transcript || ""), acc = parts.join(" ").toLowerCase();
           if(!t) continue;
+          if(isPc()) { parts.push(t); continue; }
           if(acc && t.toLowerCase().indexOf(acc) === 0) parts = [t];
           else if(!acc || acc.indexOf(t.toLowerCase()) < 0) parts.push(t);
         }
         txt = $.trim(parts.join(" ").replace(/\s+/g, " ")).toLowerCase();
-        if(txt) bubble(txt, 15000);
-        arm();
+        if(txt) bubble("\u201e"+txt+"\u201c", 45000, micOn ? "speak" : "ok");   // Gesprochenes immer gruen, mit Punkt = Mikro noch offen
+        isFin = !!txt && e.results[e.results.length - 1].isFinal;
+        if(isPc() && late && txt) settle();
+        // Chrome am PC meldet denselben Text mehrfach: die Stille zaehlt nur bei neuem Text von vorn
+        if(txt && key(txt) == old) { same++; return; }
+        last = performance.now(); if(txt && !first) first = last;
+        if(!late) arm(); else if(txt && !isPc()) { clearTimeout(late); late = setTimeout(function(){ fin(); try { r.abort(); } catch(e) {} }, 700); }
       };
-      r.onend = function(){
-        clearTimeout(quiet); clearTimeout(max);
-        if(rec === r) rec = null;
-        listening = false;
-        if(txt && active()) {
-          bubble(txt, 3000);
-          setReading(c.sttDev, c.sttRd, txt+(c.sttId ? " ["+($("body").attr("fw_id") || "")+"]" : ""));
-        } else if(!err) $("#tl-vbub").removeClass("tl-show");
-        finish();
-      };
+      r.onend = fin;
       r.onerror = function(e){
         var k = e && e.error;
-        if(k != "aborted") { err = true; bubble(k == "no-speech" ? "Nichts geh\u00f6rt" : k == "not-allowed" ? "Mikrofon nicht freigegeben" : "Fehler: "+k, 4000); }
-        setTimeout(finish, 2000);                            // onend folgt normalerweise noch
+        mark("Fehler "+k); note("Fehler "+k);
+        err = k || "unbekannt";                              // Meldung oder neuer Versuch: siehe fin()
+        setTimeout(fin, 2000);                            // onend folgt normalerweise noch
       };
       if(rec) try { rec.abort(); } catch(e) {}
       rec = r;
-      try { r.start(); } catch(e) { rec = null; bubble("Fehler: "+e, 4000); finish(); }
+      mark("Mikro angefordert");
+      try { track ? r.start(track) : r.start(); } catch(e) { if(track) track.stop(); rec = null; bubble("Fehler: "+e, 4000, "bad"); finish(); }
     }
 
     // --- Ereignisse aus FHEM (Longpoll/Websocket): Wakeword vom ESP, Text zum Vorlesen
@@ -6282,7 +6544,7 @@ var tl = (function($){
       }
       if(c.tts && dev == c.inDev && rd == c.inRd && v && v != "no" && v != "definition") {
         Motion.alarm();
-        bubble(v.replace(/_/g, " "), Math.max(3000, v.length*80));
+        bubble(v.replace(/_/g, " "), Math.max(3000, v.length*80), "ok");
         say(v);
       }
     }
@@ -6396,17 +6658,27 @@ var tl = (function($){
           '<option value="fhem"'+(c.out == "fhem" ? " selected" : "")+'>\u00dcber FHEM (Reading)</option></select></label>'+
         '<div data-vcs="fhem">'+path("Ausgabe", "Text, den FHEM sprechen soll", "outDev", "outRd")+'</div>'+
         '<div class="tl-field" data-vcs="hw">'+
-          rg("micDelay", "Pause nach \u201eJa?\u201c", 0, 3000)+
-          rg("silence", "Satz fertig nach Stille", 600, 4000)+
-          (isFully() ? rg("ttsMin", "Sprechdauer \u201eJa?\u201c (Fully)", 800, 4000) : "")+
+          (isPc() ? '<label>Aufnahme am PC<select class="tl-ls" data-vc="pcm">'+
+            [["tab", "Einfach (empfohlen)"], ["db", "Verst\u00e4rktes Signal, mehrere Versuche"]].map(function(x){
+              return '<option value="'+x[0]+'"'+(c.pcm == x[0] ? " selected" : "")+'>'+x[1]+'</option>'; }).join("")+'</select></label>' : "")+
+          (canLocal() ? '<label>Spracherkennung<select class="tl-ls" data-vc="stt">'+
+            [["cloud", "Google (Internet)"], ["local", "Auf diesem Ger\u00e4t (ohne Internet)"]].map(function(x){
+              return '<option value="'+x[0]+'"'+(c.stt == x[0] ? " selected" : "")+'>'+x[1]+'</option>'; }).join("")+
+            '</select></label><div class="tl-sub" data-vcstt></div>' : "")+
+          '<label>Antwort auf das Wakeword<select class="tl-ls" data-vc="ack">'+
+            [["ja", "\u201eJa?\u201c sprechen"], ["ton", "Kurzer Ton (schneller)"], ["aus", "Nichts, Mikrofon sofort \u00f6ffnen"]].map(function(x){
+              return '<option value="'+x[0]+'"'+(c.ack == x[0] ? " selected" : "")+'>'+x[1]+'</option>'; }).join("")+'</select></label>'+
+          '<div class="tl-field" data-vcs="ja">'+rg("micDelay", "Pause nach \u201eJa?\u201c", 0, 3000)+
+            (isFully() ? rg("ttsMin", "Sprechdauer \u201eJa?\u201c (Fully)", 800, 4000) : "")+'</div>'+
+          rg("silence", "Satz fertig nach Stille", 600, 6000)+
         '</div>';
     }
     function bindCard(f) {
       var vis = function(){
-        var o = { ww:c.ww, esp:c.esp, tts:c.tts, fhem:c.out == "fhem", hw:hasWw(), dbg:c.dbg };
+        var o = { ww:c.ww, esp:c.esp, tts:c.tts, fhem:c.out == "fhem", hw:hasWw(), dbg:c.dbg, ja:c.ack == "ja" };
         $(f).find("[data-vcs]").each(function(){ $(this).prop("hidden", !o[$(this).attr("data-vcs")]); });
       };
-      vis(); logShow();
+      vis(); logShow(); sttState();
       if(c.ww && c.model != "alexa" && !window.VoiceWakeEngine)          // Version erst bekannt, wenn der Katalog geladen ist
         engine().then(function(){ $(f).find("[data-vc=model]").html(modelOpts()); }, function(){});
       $(f).on("click", "[data-vclx]", function(){ try { localStorage.removeItem(LOG); } catch(e) {} logShow(); });
@@ -6447,6 +6719,8 @@ var tl = (function($){
         store(); vis();
         if(k == "model") $(f).find("[data-vc=strict]").prop("checked", strict());
         if(k == "dbg") logShow();
+        if(k == "stt") sttState(true);
+        if(k == "ack" && v == "ton" && !busy) { keepAlive(true); chime(function(){ if(!busy) keepAlive(false); }); }   // Hoerprobe
         if(/(Dev|Rd)$/.test(k)) checkDev(k.replace(/Rd$/, "Dev"));
         if(/^(ww|model|sens|vad|strict|dbg)$/.test(k)) restart(); else if(k == "esp" || k == "lock") sync();
         relink(); updateActions(); draw();
