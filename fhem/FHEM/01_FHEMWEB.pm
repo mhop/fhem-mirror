@@ -101,6 +101,7 @@ my %FW_use;
 my $FW_activateInform = 0;
 my $FW_lastWebName = "";  # Name of last FHEMWEB instance, for caching
 my $FW_lastHashUpdate = 0;
+my $FW_lastNtfyDevs = "";
 my $FW_httpRetCode = "";
 my %FW_csrfTokenCache;
 
@@ -696,14 +697,25 @@ FW_initInform($$)
 
   my $addInform = AttrVal($FW_wname, "additionalInform", undef); #144147
   map {$h{$_} = 1} split(',', $addInform) if($addInform);
-
   $h{"#FHEMWEB:$FW_wname"} = 1;
   $me->{inform}{devices} = \%h;
   %FW_visibleDeviceHash = FW_visibleDevices();
 
+  my $ntfyDevs = join("\n", $lastDefChange,          # 146277
+                map  { join(" ", $_, $defs{$_}{NOTIFYDEV} // "",
+                                     $defs{$_}{disableNotifyFn} // "") }
+                sort grep { $defs{$_}{NOTIFYDEV} || $defs{$_}{disableNotifyFn} }
+                keys %defs);
+  if(%ntfyHash && $FW_lastNtfyDevs eq $ntfyDevs) {
+  if(%ntfyHash && !$me->{NTFY_ORDER} && $FW_lastNtfyDevs eq $ntfyDevs) {
+    map { push @{$_}, $FW_cname } values %ntfyHash;
+  } else {
+    %ntfyHash = ();
+    $FW_lastNtfyDevs = $ntfyDevs;
+  }
+
   # NTFY_ORDER is larger than the normal order (50-)
   $me->{NTFY_ORDER} = $FW_cname;   # else notifyfn won't be called
-  %ntfyHash = ();
   $me->{inform}{since} = time()-5
       if(!defined($me->{inform}{since}) || $me->{inform}{since} !~ m/^\d+$/);
 

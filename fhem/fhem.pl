@@ -1310,7 +1310,7 @@ devspec2array($;$$)
       next;
     }
 
-    my @names = $initialList ? @{$initialList} : sort keys %defs;
+    my @names = $initialList ? @{$initialList} : keys %defs;
     my @res;
     foreach my $dName (split(":FILTER=", $l)) {
       my ($n,$op,$re) = ("NAME","=",$dName);
@@ -1325,6 +1325,13 @@ devspec2array($;$$)
         $fType = $1;
         $n = $2;
       }
+
+      if($n eq "NAME" && $op eq "=" && !$fType) { #146277
+        my $nre = eval { qr/^($re)$/s };
+        @names = grep { $_ =~ $nre } @names if($nre);
+      }
+      @names = sort @names if(!$initialList);
+
       @res=();
       foreach my $d (@names) {
         next if($attr{$d} && $attr{$d}{ignore});
