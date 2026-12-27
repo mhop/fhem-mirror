@@ -706,7 +706,6 @@ FW_initInform($$)
                                      $defs{$_}{disableNotifyFn} // "") }
                 sort grep { $defs{$_}{NOTIFYDEV} || $defs{$_}{disableNotifyFn} }
                 keys %defs);
-  if(%ntfyHash && $FW_lastNtfyDevs eq $ntfyDevs) {
   if(%ntfyHash && !$me->{NTFY_ORDER} && $FW_lastNtfyDevs eq $ntfyDevs) {
     map { push @{$_}, $FW_cname } values %ntfyHash;
   } else {
