@@ -73,7 +73,7 @@ sub TCM_Define($$) {
   my $model = $a[2];
   return "TCM: wrong syntax, correct is: define <name> TCM [ESP2|ESP3] {devicename[\@baudrate]|ip:port|none}"
     if (@a != 4 || $model !~ m/^(ESP2|ESP3|120|310)$/);
-  DevIo_CloseDev($hash);
+  DevIo_CloseDev($hash) if (DevIo_IsOpen($hash));
   my $dev = $a[3];
   $hash->{DeviceName} = $dev;
   # old model names replaced
@@ -83,6 +83,7 @@ sub TCM_Define($$) {
   $hash->{BaseID} = "00000000";
   $hash->{LastID} = "00000000";
   $hash->{NOTIFYDEV} = "global";
+  $hash->{nextOpenDelay} = 30;
   $modules{$modulesType}{devHash}{$name} = $hash;
   if($dev eq "none") {
     Log3 $name, 1, "TCM $name device is none, commands will be echoed only";
@@ -91,6 +92,7 @@ sub TCM_Define($$) {
   }
   InternalTimer(time() + 60, 'TCM_msgCounter', $hash, 0);
   my $ret = DevIo_OpenDev($hash, 0, undef);
+  Log3 $name, 1, "TCM $name error while connecting: $ret" if ($ret);
   return $ret;
 }
 
@@ -788,20 +790,21 @@ sub TCM_Parse310($$$) {
 # Ready
 sub TCM_Ready($) {
   my ($hash) = @_;
-  my $ret;
-  if ($hash->{STATE} eq "disconnected") {
-  #if($hash->{STATE} ne "opened") {
-    $ret = DevIo_OpenDev($hash, 1, undef);
-    return $ret if (defined $ret);
-    TCM_InitSerialCom($hash) if (DevIo_IsOpen($hash));
-    return $ret;
-  }
-
+  my $ret = DevIo_OpenDev($hash, 1, "TCM_InitSerialCom", "TCM_Callback");
+  return $ret if (defined $ret);
   # This is relevant for windows/USB only
   my $po = $hash->{USBDev};
-  return undef if(!$po);
+  return $ret if(!$po);
   my ($BlockingFlags, $InBytes, $OutBytes, $ErrorFlags) = $po->status;
   return ($InBytes > 0);
+}
+
+sub TCM_Callback($) {
+  my ($hash, $error) = @_;
+  my $name = $hash->{NAME};
+  # create a log emtry with the error message
+  Log3 $name, 1, "TCM $name error while connecting: $error" if ($error);
+  return undef; 
 }
 
 # Get commands TCM 120
