@@ -72,7 +72,7 @@ use MIME::Base64;
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.15.3" => "21.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.15.4" => "28.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "0.1.0"  => "09.12.2020  initiale Version "
 );
 
@@ -17617,6 +17617,7 @@ sub _createSummaries {
   my $dayslot = $data{$name}{pvhist}{$day} // {};
   
   my $conReExUp2Now = 0;
+  my $aialpha       = CurrentVal ($name, 'aiConAlpha', 1);
   my @csmkeys       = keys %{$data{$name}{consumers} // {}};
   my $exclact       = CurrentVal ($name, 'conFcExclActive', 0);
 
@@ -17633,16 +17634,16 @@ sub _createSummaries {
       $todaySumRe->{PV}          += $pvrl;
       $todaySumFc->{Consumption} += $confc;
       $todaySumRe->{Consumption} += $con;
-	 
+     
       my $conex = $con;
-	  
-      if ($exclact && !defined $slot->{conaifc}) {
+      
+      if ($exclact && (!defined $slot->{conaifc} || $aialpha == 0)) {
           for my $c (@csmkeys) {
               next if(($slot->{'exconfc'.$c} // 0) != 1);
               $conex -= $slot->{'csme'.$c} // 0;
           }
       }
-	  
+      
       $conReExUp2Now += max (0, $conex);
 
       if ($th <= $chour) {                                                                              # Werte bis 1 Stunde vor aktueller Stunde (pvHistory nutzt hod)
@@ -20470,28 +20471,33 @@ sub _calcConsForecast_legacy {
       my $isToday  = NexthoursVal ($name, $nh, 'today', 0);
       my $hod      = NexthoursVal ($name, $nh, 'hourofday', undef);
       my $nhn      = (split 'NextHour', $nh)[1];
-	  
-      my $u        = $isToday																		# v2.15.2
+      
+      my $u        = $isToday                                                                       # v2.15.2
                    ? $usage->{nxt}{$hod}
-                   : ($usage->{tomh}{$hod} // $usage->{nxt}{$hod});									# Für tomorrow-Stunden das Profil des Folgetags verwenden. Fehlt dafür ein Wert, auf das bisherige nxt-Profil zurückfallen.  
+                   : ($usage->{tomh}{$hod} // $usage->{nxt}{$hod});                                 # Für tomorrow-Stunden das Profil des Folgetags verwenden. Fehlt dafür ein Wert, auf das bisherige nxt-Profil zurückfallen.  
 
-      my $con_base = $u->{con};                                                                    	# v2.15.2
+      my $con_base = $u->{con};                                                                     # v2.15.2
       my $conraw   = $con_base;
 
       my ($msg1, $msg2, $msg3, $msg4) = ('', '', '', '');
 
-      if (defined $u->{histnum}) {                                                                  # Exclude
-          my $exhcon = $u->{histcon} / $u->{histnum};
+      if (defined $u->{histdays}) {                                                                 # Exclude
+          my $exhcon = $u->{histcon} / $u->{histdays};                                              # Summe aller exconfc-Consumer / betrachtete Tage
           $con_base -= $exhcon;
-          $msg1      = "EXCLUDE hist " . round0($exhcon) . " Wh (entities=$u->{histnum}), ";
+          $msg1      = "EXCLUDE hist " . round0($exhcon) . " Wh (days=$u->{histdays}, entries=$u->{histnum}), ";
       }
 
       my $conex = $con_base;                                                                        # Ausgangswert vor Plan-Inklusion
 
-      if (defined $u->{plannum}) {                                                                  # Include geplante Verbräuche
-          my $inhcon = $u->{plancon} / $u->{plannum};
-          $con_base += $inhcon;
-          $msg2      = "INCLUDE planned " . round0($inhcon) . " Wh (entities=$u->{plannum}), ";
+      if ($data{$name}{current}{conFcExclActive}) {                                                 # Include geplante Verbräuche (heute und Folgetage)
+          my ($inhcon, $inhnum) = __inclPlannedCon ({ name      => $name,
+                                                      starttime => NexthoursVal ($name, $nh, 'starttime', undef),
+                                                      fcld      => $fcld,
+                                                   });
+          if ($inhnum) {
+              $con_base += $inhcon;
+              $msg2      = "INCLUDE planned " . round0($inhcon) . " Wh (entities=$inhnum), ";
+          }
       }
 
       $con_base = round0 ($con_base);                                                               # Finalen Verbrauch runden
@@ -20656,6 +20662,44 @@ return;
 }
 
 ################################################################
+#  geplante Verbräuche einer Stunde (NextHour) summieren
+#    exconfc=2, bei consForecastLastDays=0 auch exconfc=0
+################################################################
+sub __inclPlannedCon {
+  my $paref     = shift;
+  my $name      = $paref->{name};
+  my $starttime = $paref->{starttime};
+  my $fcld      = $paref->{fcld};
+
+  my ($sum, $num) = (0, 0);
+  return ($sum, $num) if(!$starttime);
+
+  my $rt = timestringToTimestamp ($defs{$name}, $starttime);                                   # Beginn der Stunde
+
+  for my $c (sort{$a<=>$b} keys %{$data{$name}{consumers}}) {
+      my $exconfc = ConsumerVal ($name, $c, 'exconfc', 0);
+      next if(!($exconfc == 2 || (!$exconfc && $fcld == 0)));
+
+      my $plson  = ConsumerVal ($name, $c, 'planswitchon',  undef);
+      my $plsoff = ConsumerVal ($name, $c, 'planswitchoff', undef);
+      next if(!$plson || !$plsoff || $rt < $plson || $rt > $plsoff);
+
+      my $elem = int (($rt - $plson) / 3600) + 1;                                             # wievielte Planstunde
+      my $plancon = $data{$name}{consumers}{$c}{epiecAVG}{$elem}
+                 // $data{$name}{consumers}{$c}{epieces}{1}
+                 // 0;
+      $sum += $plancon;
+      $num++;
+	  
+	  if (($paref->{debug} // '') =~ /consumption_long/xs) {
+          Log3 ($name, 1, "$name DEBUG> consumer '$c' register include $starttime -> planned $plancon Wh");
+	  }
+  }
+
+return ($sum, $num);
+}
+
+################################################################
 #  historische Consumerverbräuche exkludieren sofern nicht
 #  zu berücksichtigen und geplante Verbräuche inkludieren
 ################################################################
@@ -20666,7 +20710,7 @@ sub __exincl_from_pvHistory {
   my $todayname  = $paref->{todayname};                     # aktueller Tagname
   my $tomdayname = $paref->{tomdayname};                    # Tagname morgen
   my $st         = $paref->{st};
-  my $cofciwd    = $paref->{cofciwd};						# consForecastIdentWeekdays (default: 0)
+  my $cofciwd    = $paref->{cofciwd};                       # consForecastIdentWeekdays (default: 0)
   my $fcld       = $paref->{fcld};
   my $usage      = $paref->{usage};                         # Referenz von %usage
   my $debug      = $paref->{debug};
@@ -20682,7 +20726,7 @@ sub __exincl_from_pvHistory {
       my @days_after = sort { $a <=> $b } grep { $_ > $mday } keys %$ph;                                    # Tage sortieren (Vormonat + aktueller Monat) ohne aktuellen Tag
       my @days_upto  = sort { $a <=> $b } grep { $_ < $mday } keys %$ph;
       @days          = (@days_after, @days_upto);
-	  
+      
       if ($cofciwd) {                                                                                       # je Wochentag die letzten fcld Tage
           my %seen;
           @days = reverse grep { my $dn = HistoryVal ($name, $_, 99, 'dayname', '');
@@ -20694,11 +20738,25 @@ sub __exincl_from_pvHistory {
       }
   }
 
+  my %ndays;                                                                                                # betrachtete hist. Tage je Profil und Stunde
+
   my $lap = 1;                                                                                              # V2.5.1
 
   for my $dhist (@days) {                                                                                   # Tagesdatum (01..31)
       my $do  = 1;
 
+      my $dnh = HistoryVal ($name, $dhist, 99, 'dayname', '');
+      my %valid;                                                                                            # Stunden dieses Tages die in die Basis eingehen
+
+      for my $num (1..24) {
+          my $hod  = sprintf "%02d", $num;
+          my $hcon = HistoryVal ($name, $dhist, $hod, 'con', undef);
+          next if($fcld && (!defined $hcon || $hcon < 0));                                                  # gleiche Regel wie in _addCon2CircArray
+          $valid{$hod} = 1;
+          $ndays{nxt}{$hod}++  if(!$cofciwd || $dnh eq $todayname);
+          $ndays{tomh}{$hod}++ if(!$cofciwd || $dnh eq $tomdayname);
+      }
+      
       for my $c (sort{$a<=>$b} keys %{$data{$name}{consumers}}) {                                           # historischer Verbrauch aller registrierten Verbraucher aufaddieren
           my $exconfc = ConsumerVal ($name, $c, 'exconfc', 0);
 
@@ -20719,10 +20777,10 @@ sub __exincl_from_pvHistory {
                   for my $num (1..24) {
                       my $hod  = sprintf "%02d", $num;
 
-                      if ($exconfc == 1) {
+                      if ($exconfc == 1 || $exconfc == 2) {
                           my $cegy = HistoryVal ($name, $dhist, $hod, "csme${c}", undef);
 
-                          if (defined $cegy) {                                                              # historische Con und Anzahl für späteres Exclude zusammenfassen
+                          if (defined $cegy && $valid{$hod}) {                                              # historische Con und Anzahl für späteres Exclude zusammenfassen
                               $cegy = round2 ($cegy);
                               
                               if (!$cofciwd || ($hdn && $hdn eq $todayname)) {
@@ -20741,36 +20799,20 @@ sub __exincl_from_pvHistory {
                           }
                       }
 
-                      if ((!$exconfc || $exconfc == 2) && $lap == 1) {                                      # AVG-Daten des Consumers inkludieren
-                          my $rt     = $st + (3600 * ($num - 1));                                           # Schleifenlaufzeit
-                          my $plson  = ConsumerVal ($name, $c, 'planswitchon',  $st + 86400);               # geplante Switch-on Zeit des Consumers
-                          my $plsoff = ConsumerVal ($name, $c, 'planswitchoff',           0);               # geplante Switch-off Zeit des Consumers
-
-                          if ($rt >= $plson && $rt <= $plsoff) {
-                              my $plancon = defined $data{$name}{consumers}{$c}{epiecAVG}{$epiecelem}
-                                          ? $data{$name}{consumers}{$c}{epiecAVG}{$epiecelem}
-                                          : defined $data{$name}{consumers}{$c}{epieces}{$lap}
-                                          ? $data{$name}{consumers}{$c}{epieces}{$lap}
-                                          : 0;
-
-                              if (defined $plancon) {
-                                  $usage->{nxt}{$hod}{plancon} += $plancon;
-                                  $usage->{nxt}{$hod}{plannum}++;
-
-                                  if ($debug =~ /consumption_long/xs) {
-                                      Log3 ($name, 1, "$name DEBUG> day=$dhist, hod=$hod, consumer '$c' register include -> planned $plancon Wh");
-                                  }
-
-                                  $epiecelem++;
-                              }
-                          }
-                      }
+                      # Include geplanter Verbräuche: jetzt in __inclPlannedCon je NextHour
                   }
               }
           }
       }
 
       $lap++;
+  }
+
+  for my $p (qw(nxt tomh)) {                                                                                # Teiler für das Exclude bereitstellen
+      for my $hod (keys %{ $usage->{$p} // {} }) {
+          next if(!defined $usage->{$p}{$hod}{histcon});
+          $usage->{$p}{$hod}{histdays} = $ndays{$p}{$hod};
+      }
   }
 
 return;
@@ -29318,22 +29360,22 @@ sub aiFannConInfer {
       # Ableitungen und Normierungen
       ################################
       my $month              = int ((split '-', $starttime)[1]);
-      $weekday               = $hwdmap{$weekday};                                        # Wochentag numerisch (1..7)
-      my $intlegacyconfc     = int ($legacyconfc);
-      my $inthod             = int ($hod);                                               # Stunde des Tages numerisch (1..24)
-      my $hour_norm          = ($inthod - 1) / 24;                                       # Stunde des Tages normiert 0..1
+      $weekday               = $hwdmap{$weekday};                                           # Wochentag numerisch (1..7)
+      my $intlegacyconfc     = int (NexthoursVal ($name, $nhstr, 'confc', $legacyconfc));   # Legacy inkl. Exclude/Include, von _calcConsForecast_legacy im selben Lauf gesetzt
+      my $inthod             = int ($hod);                                                  # Stunde des Tages numerisch (1..24)
+      my $hour_norm          = ($inthod - 1) / 24;                                          # Stunde des Tages normiert 0..1
       $wcc                   = clampValue (int $wcc,   0, 100);
       $temp                  = clampValue (int $temp, -40, 40);
       $pv                    = clampValue ($pv, 0, $pv_max_limit);
 
-      my $sunalt_norm        = _aiFannNormSunalt ($sunalt,      $range);                 # Sonnenaltitude normalisieren im Bereich 0..+1
-      my $wcc_norm           = _aiFannNormWcc    ($wcc,         $range);                 # Bewölkung symmetrisch oder asymmetriech normalisieren
-      my $temp_norm          = _aiFannNormTemp   ($temp,        $range);                 # Temperatur symmetrisch oder asymmetriech normalisieren
-      my $temp_comfort_norm  = _aiFannNormTemp   ($comftemp,    $range);                 # Komforttemperatur / Solltemperatur mit Wärmepumpenbetrieb
-      my $pv_norm            = _aiFannNormPv     ($pv, $pv_max_limit, $range);           # PV symmetrisch oder asymmetriech normalisieren
+      my $sunalt_norm        = _aiFannNormSunalt ($sunalt,      $range);                    # Sonnenaltitude normalisieren im Bereich 0..+1
+      my $wcc_norm           = _aiFannNormWcc    ($wcc,         $range);                    # Bewölkung symmetrisch oder asymmetriech normalisieren
+      my $temp_norm          = _aiFannNormTemp   ($temp,        $range);                    # Temperatur symmetrisch oder asymmetriech normalisieren
+      my $temp_comfort_norm  = _aiFannNormTemp   ($comftemp,    $range);                    # Komforttemperatur / Solltemperatur mit Wärmepumpenbetrieb
+      my $pv_norm            = _aiFannNormPv     ($pv, $pv_max_limit, $range);              # PV symmetrisch oder asymmetriech normalisieren
       my $pv_norm_prev       = _aiFannNormPv     ($pv_prev, $pv_max_limit, $range);
-      my $day_hour_norm      = $isday  ? $hour_norm : 0;                                 # Tagstunden normiert, sonst 0
-      my $night_hour_norm    = !$isday ? $hour_norm : 0;                                 # Nachtstunden normiert, sonst 0
+      my $day_hour_norm      = $isday  ? $hour_norm : 0;                                    # Tagstunden normiert, sonst 0
+      my $night_hour_norm    = !$isday ? $hour_norm : 0;                                    # Nachtstunden normiert, sonst 0
 
 
       # Monat 1..12 -> 0..11
@@ -29640,7 +29682,7 @@ sub aiFannConInfer {
 
       if ($debug =~ /aiData/xs) {
           my $dthr = (split ':', $starttime, 2)[0];
-          $msg     = "AI FANN con fc - $dthr, hod: $hod -> AI=$denorm_val, legacy=$legacyconfc, ".
+          $msg     = "AI FANN con fc - $dthr, hod: $hod -> AI=$denorm_val, legacy=$intlegacyconfc, ".
                      "final: $confc_final Wh (alpha=$alpha, tot_corr=$tc Wh, bias/drift zone=$bias_zone/$drift_zone)";
           Log3 ($name, 1, "$name DEBUG> $msg") if(askLogtime ($name, "${dthr}_$hod", 1813));
       }
@@ -36041,6 +36083,29 @@ sub checkPlantConfig {
       $result->{'Plant Control'}{note}   .= qq{(see this <a href='https://wiki.fhem.de/wiki/SolarForecast_-_Solare_Prognose_(PV_Erzeugung)_und_Verbrauchersteuerung#PV-Prognose_und_Verbrauch_optimierte_Beladungssteuerung_unter_Ber%C3%BCcksichtigung_einer_Wirkleistungsbegrenzung' target='_blank'>section</a> in the german Wiki) <br>};
       $result->{'Plant Control'}{info}    = 1;
   }
+  
+  ## exconfc benötigt genügend Tage in pvHistory
+  if (grep { ConsumerVal ($name, $_, 'exconfc', 0) } keys %{$data{$name}{consumers} // {}}) {
+      my $cofciwd = CurrentVal ($name, 'consForecastIdentWeekdays',        0);
+      my $fcld    = CurrentVal ($name, 'consForecastLastDays',   CONSFCLDAYS);
+      my $need    = ($cofciwd ? $fcld * 7 : $fcld) + 1;                                       # hist. Tage + aktueller Tag
+      my $nhist   = scalar keys %{$data{$name}{pvhist} // {}};
+      my $maxfcld = $cofciwd ? 4 : 30;                                                        # pvHistory fasst max. 31 Tage
+
+      if ($need > 31) {
+          $result->{'Plant Control'}{state}   = $warn;
+          $result->{'Plant Control'}{result} .= qq{Consumer key 'exconfc' has no effect with the current settings. <br>};
+          $result->{'Plant Control'}{note}   .= qq{'exconfc' needs $need days, but pvHistory holds 31 days at most. }.
+                                                qq{Set 'plantControl->consForecastLastDays' to $maxfcld or less (current: $fcld). <br>};
+          $result->{'Plant Control'}{warn}    = 1;
+      }
+      elsif ($need > $nhist) {
+          $result->{'Plant Control'}{state}   = $info if(!$result->{'Plant Control'}{warn});
+          $result->{'Plant Control'}{result} .= qq{Consumer key 'exconfc' is not effective yet. <br>};
+          $result->{'Plant Control'}{note}   .= qq{'exconfc' needs $need days in pvHistory, $nhist are available. It takes effect automatically. <br>};
+          $result->{'Plant Control'}{info}    = 1;
+      }
+  }
 
   if (!$result->{'Plant Control'}{info} && !$result->{'Plant Control'}{warn} && !$result->{'Plant Control'}{fault}) {
        $result->{'Plant Control'}{result} .= $hqtxt{fulfd}{$lang}.'<br>';
@@ -41722,7 +41787,7 @@ to ensure that the system configuration is correct.
             <tr><td> <b>conbiascorr</b>     </td><td>combined bias and drift correction included in the AI consumption forecast (Wh)        </td></tr>
             <tr><td> <b>conlegfc</b>        </td><td>conventional energy consumption forecast without AI (Wh)                               </td></tr>
             <tr><td> <b>confc</b>           </td><td>expected energy consumption including the shares of registered consumers (Wh)          </td></tr>
-            <tr><td> <b>confcEx</b>         </td><td>expected energy consumption without consumer shares with set key exconfc=1 (Wh)        </td></tr>
+            <tr><td> <b>confcEx</b>         </td><td>expected energy consumption without consumer shares with set key exconfc=1 or 2 (Wh)   </td></tr>
             <tr><td> <b>crange</b>          </td><td>calculated cloud area                                                                  </td></tr>
             <tr><td> <b>correff</b>         </td><td>correction factor/quality used                                                         </td></tr>
             <tr><td>                        </td><td>&lt;factor&gt;/- -> no quality defined                                                 </td></tr>
@@ -44926,44 +44991,44 @@ die ordnungsgemäße Anlagenkonfiguration geprüft werden.
       <ul>
          <table>
          <colgroup> <col width="20%"> <col width="80%"> </colgroup>
-            <tr><td> <b>aihit</b>           </td><td>Lieferstatus der KI für die PV Vorhersage (0-keine Lieferung, 1-Lieferung)                 </td></tr>
-            <tr><td> <b>conaifc</b>         </td><td>durch KI prognostizierter Energieverbrauch (Wh)                                            </td></tr>
-            <tr><td> <b>conbiascorr</b>     </td><td>in der KI Verbrauchsprognose enthaltene kombinierte Bias- und Driftkorrektur (Wh)          </td></tr>
-            <tr><td> <b>conlegfc</b>        </td><td>herkömmlich ohne KI prognostizierter Energieverbrauch (Wh)                                 </td></tr>
-            <tr><td> <b>confc</b>           </td><td>erwarteter Energieverbrauch inklusive der Anteile registrierter Verbraucher (Wh)           </td></tr>
-            <tr><td> <b>confcEx</b>         </td><td>erwarteter Energieverbrauch ohne Anteile Verbraucher mit gesetztem Schlüssel exconfc=1 (Wh)</td></tr>
-            <tr><td> <b>crange</b>          </td><td>berechneter Bewölkungsbereich                                                              </td></tr>
-            <tr><td> <b>correff</b>         </td><td>verwendeter Korrekturfaktor/Qualität                                                       </td></tr>
-            <tr><td>                        </td><td>&lt;Faktor&gt;/- -> keine Qualität definiert                                               </td></tr>
-            <tr><td>                        </td><td>&lt;Faktor&gt;/0..1 - Qualität der PV Prognose (1 = beste Qualität)                        </td></tr>
-            <tr><td> <b>day</b>             </td><td>Tagesdatum                                                                                 </td></tr>
-            <tr><td> <b>DaysInRange</b>     </td><td>bisher aufgezeichnete Tage mit vergleichbaren Sonnenstand und Bewölkungen zu dieser Zeit   </td></tr>
-            <tr><td> <b>DoN</b>             </td><td>Sonnenauf- und untergangsstatus (0 - Nacht, 1 - Tag)                                       </td></tr>
-            <tr><td> <b>holiday</b>         </td><td>Urlaub oder Feiertag                                                                       </td></tr>
-            <tr><td> <b>hourofday</b>       </td><td>laufende Stunde des Tages                                                                  </td></tr>
-            <tr><td> <b>pvapifcraw</b>      </td><td>erwartete PV Erzeugung (Wh) der verwendeten API (raw)                                      </td></tr>
-            <tr><td> <b>pvapifc</b>         </td><td>erwartete PV Erzeugung (Wh) der verwendeten API inkl. einer eventuellen Korrektur          </td></tr>
-            <tr><td> <b>pvaifc</b>          </td><td>erwartete PV Erzeugung der KI (Wh)                                                         </td></tr>
-            <tr><td> <b>pvfc</b>            </td><td>verwendete PV Erzeugungsprognose (Wh)                                                      </td></tr>
-            <tr><td> <b>pvfcfeedlim</b>     </td><td>der prognostizierte PV Ertrag (Wh) unter Berücksichtigung eines gesetzten Einspeiselimits  </td></tr>
-            <tr><td> <b>rad1h</b>           </td><td>vorhergesagte Globalstrahlung                                                              </td></tr>
-            <tr><td> <b>starttime</b>       </td><td>Startzeit des Datensatzes                                                                  </td></tr>
-            <tr><td> <b>sunaz</b>           </td><td>Azimuth der Sonne (in Dezimalgrad)                                                         </td></tr>
-            <tr><td> <b>sunalt</b>          </td><td>Höhe der Sonne (in Dezimalgrad)                                                            </td></tr>
-            <tr><td> <b>temp</b>            </td><td>vorhergesagte Außentemperatur                                                              </td></tr>
-            <tr><td> <b>today</b>           </td><td>hat Wert '1' wenn Startdatum am aktuellen Tag                                              </td></tr>
-            <tr><td> <b>rcdchargebatXX</b>  </td><td>Aufladeempfehlung mit voller Leistung für Batterie XX (1 - Ja, 0 - Nein)                   </td></tr>
-            <tr><td> <b>lcintimebatXX</b>   </td><td>Lademanagement für Batterie XX ist aktiviert bzw. wird aktiviert sein (1 - Ja, 0 - Nein)   </td></tr>
-            <tr><td> <b>strategybatXX</b>   </td><td>die gewählte Ladestrategie                                                                 </td></tr>
-            <tr><td> <b>rr1c</b>            </td><td>Gesamtniederschlag in der letzten Stunde kg/m2                                             </td></tr>
-            <tr><td> <b>rrange</b>          </td><td>Bereich des Gesamtniederschlags                                                            </td></tr>
-            <tr><td> <b>socXX</b>           </td><td>aktueller (NextHour00) oder prognostizierter SoC (%) der Batterie XX                       </td></tr>
-            <tr><td> <b>socprogwhsum</b>    </td><td>aktueller (NextHour00) oder prognostizierter SoC (Wh) zusammengefasst über alle Batterien  </td></tr>
-            <tr><td> <b>weatherid</b>       </td><td>ID des vorhergesagten Wetters                                                              </td></tr>
-            <tr><td> <b>weekday</b>         </td><td>Kürzel des Wochentags                                                                      </td></tr>
-            <tr><td> <b>wcc</b>             </td><td>vorhergesagter Grad der Bewölkung                                                          </td></tr>
-            <tr><td> <b>windspeed</b>       </td><td>Windgeschwindigkeit Großwetterlage / Trend (m/s)                                           </td></tr>
-            <tr><td> <b>windspeed_fast</b>  </td><td>Windgeschwindigkeit kurzfristige Glättung (m/s)                                            </td></tr>
+            <tr><td> <b>aihit</b>           </td><td>Lieferstatus der KI für die PV Vorhersage (0-keine Lieferung, 1-Lieferung)                         </td></tr>
+            <tr><td> <b>conaifc</b>         </td><td>durch KI prognostizierter Energieverbrauch (Wh)                                                    </td></tr>
+            <tr><td> <b>conbiascorr</b>     </td><td>in der KI Verbrauchsprognose enthaltene kombinierte Bias- und Driftkorrektur (Wh)                  </td></tr>
+            <tr><td> <b>conlegfc</b>        </td><td>herkömmlich ohne KI prognostizierter Energieverbrauch (Wh)                                         </td></tr>
+            <tr><td> <b>confc</b>           </td><td>erwarteter Energieverbrauch inklusive der Anteile registrierter Verbraucher (Wh)                   </td></tr>
+            <tr><td> <b>confcEx</b>         </td><td>erwarteter Energieverbrauch ohne Anteile Verbraucher mit gesetztem Schlüssel exconfc=1 oder 2 (Wh) </td></tr>
+            <tr><td> <b>crange</b>          </td><td>berechneter Bewölkungsbereich                                                                      </td></tr>
+            <tr><td> <b>correff</b>         </td><td>verwendeter Korrekturfaktor/Qualität                                                               </td></tr>
+            <tr><td>                        </td><td>&lt;Faktor&gt;/- -> keine Qualität definiert                                                       </td></tr>
+            <tr><td>                        </td><td>&lt;Faktor&gt;/0..1 - Qualität der PV Prognose (1 = beste Qualität)                                </td></tr>
+            <tr><td> <b>day</b>             </td><td>Tagesdatum                                                                                         </td></tr>
+            <tr><td> <b>DaysInRange</b>     </td><td>bisher aufgezeichnete Tage mit vergleichbaren Sonnenstand und Bewölkungen zu dieser Zeit           </td></tr>
+            <tr><td> <b>DoN</b>             </td><td>Sonnenauf- und untergangsstatus (0 - Nacht, 1 - Tag)                                               </td></tr>
+            <tr><td> <b>holiday</b>         </td><td>Urlaub oder Feiertag                                                                               </td></tr>
+            <tr><td> <b>hourofday</b>       </td><td>laufende Stunde des Tages                                                                          </td></tr>
+            <tr><td> <b>pvapifcraw</b>      </td><td>erwartete PV Erzeugung (Wh) der verwendeten API (raw)                                              </td></tr>
+            <tr><td> <b>pvapifc</b>         </td><td>erwartete PV Erzeugung (Wh) der verwendeten API inkl. einer eventuellen Korrektur                  </td></tr>
+            <tr><td> <b>pvaifc</b>          </td><td>erwartete PV Erzeugung der KI (Wh)                                                                 </td></tr>
+            <tr><td> <b>pvfc</b>            </td><td>verwendete PV Erzeugungsprognose (Wh)                                                              </td></tr>
+            <tr><td> <b>pvfcfeedlim</b>     </td><td>der prognostizierte PV Ertrag (Wh) unter Berücksichtigung eines gesetzten Einspeiselimits          </td></tr>
+            <tr><td> <b>rad1h</b>           </td><td>vorhergesagte Globalstrahlung                                                                      </td></tr>
+            <tr><td> <b>starttime</b>       </td><td>Startzeit des Datensatzes                                                                          </td></tr>
+            <tr><td> <b>sunaz</b>           </td><td>Azimuth der Sonne (in Dezimalgrad)                                                                 </td></tr>
+            <tr><td> <b>sunalt</b>          </td><td>Höhe der Sonne (in Dezimalgrad)                                                                    </td></tr>
+            <tr><td> <b>temp</b>            </td><td>vorhergesagte Außentemperatur                                                              		</td></tr>
+            <tr><td> <b>today</b>           </td><td>hat Wert '1' wenn Startdatum am aktuellen Tag                                              		</td></tr>
+            <tr><td> <b>rcdchargebatXX</b>  </td><td>Aufladeempfehlung mit voller Leistung für Batterie XX (1 - Ja, 0 - Nein)                   		</td></tr>
+            <tr><td> <b>lcintimebatXX</b>   </td><td>Lademanagement für Batterie XX ist aktiviert bzw. wird aktiviert sein (1 - Ja, 0 - Nein)   		</td></tr>
+            <tr><td> <b>strategybatXX</b>   </td><td>die gewählte Ladestrategie                                                                 		</td></tr>
+            <tr><td> <b>rr1c</b>            </td><td>Gesamtniederschlag in der letzten Stunde kg/m2                                             		</td></tr>
+            <tr><td> <b>rrange</b>          </td><td>Bereich des Gesamtniederschlags                                                            		</td></tr>
+            <tr><td> <b>socXX</b>           </td><td>aktueller (NextHour00) oder prognostizierter SoC (%) der Batterie XX                       		</td></tr>
+            <tr><td> <b>socprogwhsum</b>    </td><td>aktueller (NextHour00) oder prognostizierter SoC (Wh) zusammengefasst über alle Batterien  		</td></tr>
+            <tr><td> <b>weatherid</b>       </td><td>ID des vorhergesagten Wetters                                                              		</td></tr>
+            <tr><td> <b>weekday</b>         </td><td>Kürzel des Wochentags                                                                      		</td></tr>
+            <tr><td> <b>wcc</b>             </td><td>vorhergesagter Grad der Bewölkung                                                          		</td></tr>
+            <tr><td> <b>windspeed</b>       </td><td>Windgeschwindigkeit Großwetterlage / Trend (m/s)                                           		</td></tr>
+            <tr><td> <b>windspeed_fast</b>  </td><td>Windgeschwindigkeit kurzfristige Glättung (m/s)                                            		</td></tr>
          </table>
       </ul>
       </li>
