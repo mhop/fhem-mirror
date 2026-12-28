@@ -398,8 +398,10 @@ sub firstInit {
         Log3( $hash, 1, "[$name] no suitable IO found, please define one and/or also add :RHASSPY: to clientOrder");
         $hash->{ERRORS} = 'no suitable IO found, please define one and/or also add :RHASSPY: to clientOrder!';
     }
-    IOWrite($hash, 'subscriptions', join q{ }, @topics) #, $hash) 
-        if InternalVal($IODev, 'TYPE', 'none') eq 'MQTT2_CLIENT';
+    if (InternalVal($IODev, 'TYPE', 'none') eq 'MQTT2_CLIENT') {
+        my $subsc = join q{ }, @topics;
+        IOWrite($hash, 'subscriptions', $subsc , $hash) 
+    }
     initialize_devicemap($hash);
     initialize_msgDialog($hash);
     initialize_SpeechDialog($hash);
@@ -702,12 +704,17 @@ sub Attr {
 
     # IODev Attribut gesetzt
     if ($attribute eq 'IODev') {
+        IOWrite($hash, 'subscriptions', '' , $hash) 
+            if $command ne 'set' && InternalVal(AttrVal($name,'IODev','uNkNoWn'), 'TYPE', 'none') eq 'MQTT2_CLIENT';
+    
         return if $command ne 'set' || !$init_done;
         if ( !defined $defs{$value} || InternalVal($value, 'TYPE', 'none') !~ m{MQTT2_(CLIENT|SERVER)}xms ) {
             return "$value is no suitable IODev!";
         }
-        IOWrite($hash, 'subscriptions', join q{ }, @topics) #, $hash) 
-            if InternalVal($value, 'TYPE', 'none') eq 'MQTT2_CLIENT';
+        if ( InternalVal($value, 'TYPE', 'none') eq 'MQTT2_CLIENT' ) {
+            my $subsc = join q{ }, @topics;
+            IOWrite($hash, 'subscriptions', $subsc , $hash) 
+        }
         return;
     }
 
