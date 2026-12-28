@@ -215,6 +215,8 @@ sub BOSEST_Get($$) {
 #
 #############################################################################
 
+#------------------------------------
+# Process device commands
 sub BOSEST_Set($@) {   
     my ($hash, $name, $workType, @params) = @_;
     #Log3 $hash, 3, "BOSEST: BOSEST_Set: $name, $workType\n".Dumper(\@params) if ($workType ne "?");
@@ -260,6 +262,11 @@ sub BOSEST_Set($@) {
         return "Searching for BOSE SoundTouch, try again later...";
     }
     
+    #-- Invalidate delayed source commands on a new transport request
+    if ($workType =~ /\A(?:origin|on|off|power|channel|source|recent|playTrack|play|playPause|stop|pause|speak|speakOff|restoreState|restoreVolAndOff)\z/) {
+        ++$hash->{helper}{sourceRequestGeneration};
+    }
+
     if($workType eq "volume") {
         return "BOSEST: volume requires volume as additional parameter" if(int(@params) < 1);
         #params[0] = volume value
@@ -342,7 +349,8 @@ sub BOSEST_Set($@) {
         BOSEST_on($hash);
     } elsif($workType eq "off") {
         BOSEST_off($hash);
-        InternalTimer(gettimeofday()+2, "BOSEST_off", $hash, 0);
+        my $ctx = { hash => $hash, generation => $hash->{helper}{sourceRequestGeneration} };
+        InternalTimer(gettimeofday()+2, "BOSEST_offRetry", $ctx, 0);
     } elsif($workType eq "nextTrack") {
         BOSEST_next($hash);
     } elsif($workType eq "prevTrack") {
@@ -396,19 +404,21 @@ sub BOSEST_Set($@) {
         #params[0] = deviceID channel
         BOSEST_removeFromZone($hash, $params[0]);
     } elsif($workType eq "origin"){
+        #-- end missing origin
         return "BOSEST: origin requires string as additional parameter" if(int(@params) < 1);
-        if( lc($params[0]) =~ /(tv)|(bluetooth)|(aux)/ ){
-          readingsSingleUpdate($hash,"origin",uc($params[0]),0);
-          return BOSEST_setSource($hash, lc($params[0]));
+        my $origin = join(" ",@params);
+        if(lc($origin) =~ /^(tv|bluetooth|aux)$/){
+          readingsSingleUpdate($hash,"origin",uc($origin),0);
+          return BOSEST_setSource($hash,lc($origin));
         }
-        readingsSingleUpdate($hash,"origin",$params[0],1);
-        my $handler = AttrVal($hash->{NAME}, "originHandler",undef);
+        readingsSingleUpdate($hash,"origin",$origin,1);
+        my $handler = AttrVal($hash->{NAME},"originHandler",undef);
         if(defined($handler)){
           $handler =~ s/\$DEVICE/$name/;
-          $handler =~ s/\$ORIGIN/$params[0]/;
+          $handler =~ s/\$ORIGIN/$origin/;
           eval($handler);
         } else{
-          Log 3,"BOSEST: no originHandler defined, would call originHandler(\"$name\",\"$params[0]\")";
+          Log 3,"BOSEST: no originHandler defined, would call originHandler(\"$name\",\"$origin\")";
         }
     } elsif($workType eq "saveState") {
         BOSEST_saveCurrentState($hash);
@@ -690,6 +700,60 @@ sub BOSEST_off($) {
 
 #############################################################################
 
+#------------------------------------
+# Retry standby only if no newer transport command has arrived
+sub BOSEST_offRetry {
+    my ($ctx) = @_;
+    my $hash = $ctx->{hash};
+    #-- end superseded standby request
+    return if ($hash->{helper}{sourceRequestGeneration} // 0) != $ctx->{generation};
+    BOSEST_off($hash);
+}
+
+#------------------------------------
+# Bind external metadata to the exact content item of a channel
+sub BOSEST_bindPlayInfo {
+    my ($hash,$channel,$url) = @_;
+    delete $hash->{helper}{playInfoBinding};
+    #-- end no external metadata requested
+    return 1 if !defined($url) || $url eq '' || $url eq 'none';
+    my ($src,$acc,$loc);
+    if ($channel >= 1 && $channel <= 6) {
+        my $xml = BOSEST_HTTPGET($hash,$hash->{helper}{IP},'/presets');
+        #-- end preset query failed
+        return 0 unless ref($xml) eq 'HASH' && ref($xml->{presets}{preset}) eq 'ARRAY';
+        for my $preset (@{$xml->{presets}{preset}}) {
+            next unless $preset->{id} == $channel;
+            my $item = $preset->{ContentItem};
+            last unless ref($item) eq 'HASH';
+            ($src,$acc,$loc) = @{$item}{qw(source sourceAccount location)};
+            last;
+        }
+    } elsif ($channel >= 7 && $channel <= 20) {
+        my @item = split(/\|/,AttrVal($hash->{NAME},sprintf('channel_%02d',$channel),''),-1);
+        ($loc,$src,$acc) = @item[2,3,4];
+    }
+    #-- end incomplete source identity
+    return 0 unless defined($src) && length($src) && defined($loc) && length($loc);
+    $hash->{helper}{playInfoBinding} = { url=>$url, source=>$src, account=>($acc // ''), location=>$loc };
+    return 1;
+}
+
+#------------------------------------
+# Check external metadata against the actual playback source
+sub BOSEST_playInfoMatches {
+    my ($hash,$url) = @_;
+    my $binding = $hash->{helper}{playInfoBinding};
+    #-- end no matching metadata configuration
+    return 0 unless ref($binding) eq 'HASH' && $binding->{url} eq $url;
+    my $name = $hash->{NAME};
+    return ReadingsVal($name,'contentItemSource','') eq $binding->{source}
+        && ReadingsVal($name,'contentItemSourceAccount','') eq $binding->{account}
+        && ReadingsVal($name,'contentItemLocation','') eq $binding->{location};
+}
+
+#------------------------------------
+# Select a recent content item
 sub BOSEST_setRecent($$) {
     my ($hash, $nr) = @_;
     
@@ -1475,6 +1539,8 @@ sub BOSEST_playTrack($$) {
 #
 #############################################################################
 
+#------------------------------------
+# Format playback metadata for the current source
 sub BOSEST_playInfo($){  
   my ($hash) = @_;
   my $name = $hash->{NAME};
@@ -1502,12 +1568,15 @@ sub BOSEST_playInfo($){
     #-- STORED_MUSIC: 
     if( $src =~ /STORED.*/ ){
       #-- really stored music => pli is empty or == none
-      if( $pli eq "" || $pli eq "none"){
+      if( $pli eq "" || $pli eq "none" || !BOSEST_playInfoMatches($hash,$pli)){
           $retl = "playing <i>".$trk."</i><br>by <i>".$art."</i>";
       }else{
         #Log 1,"BOSEST: Obtaining title / track from $pli";
         if ($pli =~ /scraper\.onlineradio/i){
           ($trk,$art,$cov) = BOSEST_SCRAPERGET($pli);
+          #-- end source changed during metadata retrieval
+          return "playing <i>".ReadingsVal($name,"track","")."</i><br>by <i>".ReadingsVal($name,"artist","")."</i>"
+              unless BOSEST_playInfoMatches($hash,$pli) && ReadingsVal($name,"playinfosrc","") eq $pli;
           readingsBeginUpdate($hash);
           readingsBulkUpdate($hash, "track", $trk);
           readingsBulkUpdate($hash, "artist", $art);
@@ -1795,6 +1864,9 @@ sub BOSEST_processXml($$) {
             BOSEST_updateBassTreble($hash, $hash->{DEVICEID});
         } elsif ($wsxml->{updates}->{audiodspcontrols}) {
             BOSEST_updateDialog($hash, $hash->{DEVICEID});
+        } elsif (exists($wsxml->{updates}->{audiospeakerattributeandsetting})) {
+            # Optional speaker attributes (subwoofer and rear speakers).
+            # No action required, even if speakers are not available.
         } elsif ($wsxml->{updates}->{balanceUpdated}) {
             BOSEST_updateBalance($hash, $hash->{DEVICEID});
         } elsif ($wsxml->{updates}->{infoUpdated}) {
@@ -2140,6 +2212,11 @@ sub BOSEST_parseAndUpdateNowPlaying($$) {
 
     BOSEST_XMLUpdate($hash, "stationName", $nowPlaying->{stationName});
     BOSEST_XMLUpdate($hash, "track", $nowPlaying->{track});
+    # Offset is zero-based; BOSEST_XMLUpdate would discard the value 0.
+    my $offset = $nowPlaying->{offset};
+    $offset = "" unless defined($offset) && !ref($offset) && $offset =~ /\A[0-9]+\z/;
+    readingsBulkUpdate($hash, "offset", $offset)
+        if ReadingsVal($hash->{NAME}, "offset", "") ne $offset;
     BOSEST_XMLUpdate($hash, "source", $nowPlaying->{source});
     BOSEST_XMLUpdate($hash, "album", $nowPlaying->{album});
     BOSEST_XMLUpdate($hash, "artist", $nowPlaying->{artist});
@@ -3113,6 +3190,9 @@ sub BOSEST_reboot{
     <code>n/a</code>
   </ul><br>
 
+  <b>Readings</b>
+  <ul><li><code>offset</code> - Zero-based index of the current track as reported by the player; empty if unavailable.</li></ul><br>
+
   <a name="BOSESTattr" id="BOSESTattr"></a>
   <b>Attributes</b>
   <ul>
@@ -3246,10 +3326,12 @@ sub BOSEST_reboot{
     <code>n/a</code>
  </ul><br>
 
+  <b>Readings</b>
+  <ul><li><code>offset</code> - Nullbasierter Index des aktuellen Titels laut Lautsprecher; leer, falls nicht verf&uuml;gbar.</li></ul><br>
+
   <a name="BOSESTattr" id="BOSESTattr"></a>
   <b>Attribute</b>
       <ul>
-      	<ul>
       		<li><code><b>staticIPs</b> IP-Address [,IP-Address]</code>&nbsp;&nbsp;-&nbsp;&nbsp; Manuelle Angabe der IP Adresse(n). Sollte nur verwendet werden, wenn die automatiche Erkennung nicht funktioniert. (z.B. bei mehreren Sub-Netzwerken oder wenn Teile des Netzwerks manuell verbunden werden, ...) <br>Beispiel: <code>attr bosesystem staticIPs 192.168.1.52,192.168.1.53</code></li>
       		<li><code><b>speakChannel</b> channel(s) </code>&nbsp;&nbsp;-&nbsp;&nbsp; Ansage des aktuellen Preset vor der Wiedergabe, sinnvoll f&uuml;r SoundTouch Lautsprecher ohne Display (Angabe komma-separiert oder als Bereich: z.B.&nbsp;<code>2,3,5,6 </code> oder <code>1-6</code> ). TTS muss eingerichtet sein.</li>
       		<li><code><b>auto-zone</b> on|off</code>  &nbsp;&nbsp;-&nbsp;&nbsp; "&Uuml;berall Wiedergabe" automatisch starten, wenn Lautsprecher das gleiche wiedergeben ("contentItemLocation" ist identisch); (Standardwert: off)</li>
@@ -3259,7 +3341,6 @@ sub BOSEST_reboot{
        		<li><code><b>ttsSpeakOnError</b> 0|1</code> &nbsp;&nbsp;-&nbsp;&nbsp; 0= Ansage "not available" unterdr&uuml;cken</li>
        		<li><code><b>ttsVolume</b> [0...100] [+x|-x]</code> &nbsp;&nbsp;-&nbsp;&nbsp; Lautst&auml;rke setzen (direkt oder als &plusmn;x Differnez zur aktuellen Lautst&auml;rke)</li>
        		<li><code><b>Channel_07</b> to <b>Channel_20</b> name|location|source|[sourceAccount]</code> &nbsp;&nbsp;-&nbsp;&nbsp; Festlegen der Preset 07 bis 20 <br>Bei Wiedergabe kann in den readings "ContentItemLocationName, ContentItemLocation,  etc. " ausgelesen werden. Dies Daten k&ouml;nnen dann verwendet werden, um die Presets zu belegen.</li>
-      	</ul>
       </ul><br>
 </ul>
 =end html_DE
