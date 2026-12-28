@@ -16,7 +16,8 @@ usage() {
   printf '       %s --add-instance   weitere FHEM-Installation an ein installiertes Studio anbinden\n' "${0##*/}"
   printf '       %s --update [--dry-run] [Pfad-zum-Debian-Paket]\n' "${0##*/}"
   printf '                          installiertes Studio aktualisieren, ohne die Einstellungen erneut abzufragen\n'
-  printf '                          (Dienste neu starten, FHEM-Modul in einem lokalen FHEM aktualisieren und neu laden)\n'
+  printf '                          (wird bei einem schon eingerichteten Studio auch ohne --update angeboten;\n'
+  printf '                          Dienste neu starten, FHEM-Modul in einem lokalen FHEM aktualisieren und neu laden)\n'
 }
 
 dry_run=0
@@ -89,6 +90,34 @@ yes_no() {
     esac
   done
 }
+
+config=/etc/fhem-studio/fhem-studio.env
+setting() {
+  if [[ -r $config ]]; then
+    sed -n "s/^$1=//p" "$config" | tail -n 1
+  fi
+}
+# Eingerichtet heißt: Der Dienst läuft oder startet mit dem Rechner, oder FHEMWEB-Adresse bzw. Token sind gesetzt.
+# Ein nur per apt installiertes Studio soll weiterhin die Einrichtung bekommen.
+studio_configured() {
+  local url
+  systemctl is-active --quiet fhem-studio.service 2>/dev/null && return 0
+  systemctl is-enabled --quiet fhem-studio.service 2>/dev/null && return 0
+  url=$(setting FHEM_WEB_BASE_URL)
+  [[ -n $url && $url != auto ]] || [[ -n $(setting FHEM_WS_TOKEN) ]]
+}
+if ((!update_only && !add_instance_only && !check_only)); then
+  installed_status=$(dpkg-query -W -f='${Status}' fhem-studio 2>/dev/null || true)
+  if [[ $installed_status == *' installed' ]] && studio_configured; then
+    installed_version=$(dpkg-query -W -f='${Version}' fhem-studio)
+    if dpkg --compare-versions "$version" ge "$installed_version"; then
+      printf 'FHEM Studio %s ist bereits eingerichtet.\n' "$installed_version"
+      if yes_no "Nur auf $version aktualisieren und alle Einstellungen behalten (n = Einrichtung neu durchlaufen)" j; then
+        update_only=1
+      fi
+    fi
+  fi
+fi
 
 apt_policy_field() {
   local pkg=$1 field=$2
@@ -394,12 +423,6 @@ else
   check_apt_install resolve
 fi
 
-config=/etc/fhem-studio/fhem-studio.env
-setting() {
-  if [[ -r $config ]]; then
-    sed -n "s/^$1=//p" "$config" | tail -n 1
-  fi
-}
 port_ok() { [[ $1 =~ ^[0-9]{1,5}$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535)); }
 name_ok() { [[ $1 =~ ^[A-Za-z0-9_.-]+$ ]]; }
 ipv4_ok() {
@@ -980,7 +1003,39 @@ print_remote_fhem_copy_instructions() {
   printf -- '--------------------------------------------------------------\n'
 }
 
+# Ziel der letzten erfolgreichen Übertragung (ohne Passwort), nur für den Hauptdienst.
+# Zeilen: SSH-Ziel, Port, FHEM-Verzeichnis, Host der FHEMWEB-Adresse.
+transfer_memory=/etc/fhem-studio/fhem-transfer
+saved_ssh_target=
+saved_ssh_port=
+saved_remote_dir=
+ssh_target_ok() { [[ $1 =~ ^([A-Za-z0-9._-]+@)?[A-Za-z0-9.:_-]+$ && $1 != -* ]]; }
+remote_dir_ok() {
+  [[ $1 =~ ^/[A-Za-z0-9._/@+-]+(/[A-Za-z0-9._/@+-]+)*$ ]] && [[ $1 != *'/../'* && $1 != *'/..' ]]
+}
+load_transfer_target() {
+  local lines=()
+  saved_ssh_target= saved_ssh_port= saved_remote_dir=
+  [[ -n $transfer_memory && -r $transfer_memory ]] || return 1
+  mapfile -t lines < "$transfer_memory"
+  # Zeigt Studio inzwischen auf einen anderen FHEM-Rechner, gelten die alten Angaben nicht mehr.
+  [[ ${lines[3]:-} == "$(remote_fhem_host_hint || true)" ]] || return 1
+  ssh_target_ok "${lines[0]:-}" && port_ok "${lines[1]:-}" && remote_dir_ok "${lines[2]:-}" || return 1
+  saved_ssh_target=${lines[0]} saved_ssh_port=${lines[1]} saved_remote_dir=${lines[2]}
+}
+save_transfer_target() {
+  local temp
+  [[ -n $transfer_memory ]] || return 0
+  if ! { temp=$(mktemp "$transfer_memory.XXXXXX") &&
+    printf '%s\n' "$1" "$2" "$3" "$(remote_fhem_host_hint || true)" > "$temp" &&
+    mv -f -- "$temp" "$transfer_memory"; }; then
+    printf 'Hinweis: Die SSH-Angaben konnten nicht für das nächste Update gespeichert werden.\n' >&2
+  fi
+}
+
+# Mit "saved": gespeicherte Angaben ohne weitere Fragen verwenden.
 copy_remote_fhem_files() {
+  local use_saved=${1:-}
   local hint_host default_target ssh_target ssh_port remote_dir pm_b64 js_b64
   if ! command -v ssh >/dev/null 2>&1; then
     printf 'Hinweis: "ssh" ist auf diesem Rechner nicht installiert. Bitte die Dateien manuell übertragen.\n' >&2
@@ -992,16 +1047,20 @@ copy_remote_fhem_files() {
   fi
   hint_host=$(remote_fhem_host_hint || true)
   default_target=${hint_host:+fhem@$hint_host}
+  load_transfer_target || true
+  if [[ $use_saved == saved && -n $saved_ssh_target ]]; then
+    ssh_target=$saved_ssh_target ssh_port=$saved_ssh_port remote_dir=$saved_remote_dir
+  else
   while true; do
-    ask 'SSH-Ziel des FHEM-Rechners (z. B. fhem@192.168.178.20 oder root@192.168.178.20)' "$default_target"
+    ask 'SSH-Ziel des FHEM-Rechners (z. B. fhem@192.168.178.20 oder root@192.168.178.20)' "${saved_ssh_target:-$default_target}"
     ssh_target=$REPLY
-    if [[ $ssh_target =~ ^([A-Za-z0-9._-]+@)?[A-Za-z0-9.:_-]+$ ]]; then
+    if ssh_target_ok "$ssh_target"; then
       break
     fi
     printf 'Ungültiges SSH-Ziel (erwartet Benutzer@Host oder Host).\n' >&2
   done
   while true; do
-    ask 'SSH-Port des FHEM-Rechners' 22
+    ask 'SSH-Port des FHEM-Rechners' "${saved_ssh_port:-22}"
     ssh_port=$REPLY
     if port_ok "$ssh_port"; then
       break
@@ -1009,14 +1068,15 @@ copy_remote_fhem_files() {
     printf 'Ungültiger SSH-Port (1-65535 erwartet).\n' >&2
   done
   while true; do
-    ask 'FHEM-Verzeichnis auf dem entfernten Rechner' /opt/fhem
+    ask 'FHEM-Verzeichnis auf dem entfernten Rechner' "${saved_remote_dir:-/opt/fhem}"
     remote_dir=${REPLY%/}
     [[ -n $remote_dir ]] || remote_dir=/opt/fhem
-    if [[ $remote_dir =~ ^/[A-Za-z0-9._/@+-]+(/[A-Za-z0-9._/@+-]+)*$ ]] && [[ $remote_dir != *'/../'* && $remote_dir != *'/..' ]]; then
+    if remote_dir_ok "$remote_dir"; then
       break
     fi
     printf 'Ungültiges absolutes FHEM-Verzeichnis (z. B. /opt/fhem).\n' >&2
   done
+  fi
 
   pm_b64=$(base64 -w 0 /usr/share/fhem-studio/98_FHEMStudio.pm 2>/dev/null || base64 /usr/share/fhem-studio/98_FHEMStudio.pm | tr -d '\n')
   js_b64=$(base64 -w 0 /usr/share/fhem-studio/fhem/fhemstudio-device.js 2>/dev/null || base64 /usr/share/fhem-studio/fhem/fhemstudio-device.js | tr -d '\n')
@@ -1068,6 +1128,7 @@ copy_remote_fhem_files() {
     printf '%s\n' "$js_b64"
   } | ssh -p "$ssh_port" -- "$ssh_target" "sh -eu -c '$remote_sh'"; then
     remote_fhem_copied=1
+    save_transfer_target "$ssh_target" "$ssh_port" "$remote_dir"
     printf '  [OK] 98_FHEMStudio.pm -> %s:%s/FHEM/98_FHEMStudio.pm\n' "$ssh_target" "$remote_dir"
     printf '  [OK] fhemstudio-device.js -> %s:%s/www/pgm2/fhemstudio-device.js\n' "$ssh_target" "$remote_dir"
     return 0
@@ -1419,7 +1480,10 @@ if ((update_only)); then
   if ((!update_local_module)); then
     web_url=$(setting FHEM_WEB_BASE_URL || true)
     remote_fhem_copied=0
-    if yes_no_optional '98_FHEMStudio.pm und fhemstudio-device.js jetzt per SSH auf den separaten FHEM-Rechner kopieren' n; then
+    if load_transfer_target &&
+      yes_no_optional "FHEM-Dateien wie beim letzten Mal per SSH nach $saved_ssh_target:$saved_remote_dir (Port $saved_ssh_port) kopieren" j; then
+      copy_remote_fhem_files saved || print_remote_fhem_copy_instructions
+    elif yes_no_optional '98_FHEMStudio.pm und fhemstudio-device.js jetzt per SSH auf den separaten FHEM-Rechner kopieren' n; then
       copy_remote_fhem_files || print_remote_fhem_copy_instructions
     else
       print_remote_fhem_copy_instructions
@@ -1569,6 +1633,8 @@ setup_instance() {
     fi
   fi
   build_fhem_commands
+  # Die gemerkten SSH-Angaben gehören zum FHEM des Hauptdienstes.
+  transfer_memory=
   setup_fhem_side
   instances_added=$((instances_added + 1))
 }
