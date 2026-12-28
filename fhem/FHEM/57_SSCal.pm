@@ -140,7 +140,7 @@ BEGIN {
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.5.0"  => "28.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.5.1"  => "28.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "1.0.0"  => "18.12.2019  initial "
 );
 
@@ -423,7 +423,7 @@ sub Attr {                             ## no critic 'complexity'
             return qq{The attribute "$aName" is only valid for devices of MODEL "Diary" ! Please set this attribute in a device of this MODEL.};
         }
         
-        if ($aName eq 'showRepeatEvent' && lc($aVal) eq 'false' && _isCaldav($hash)) {
+        if ($aName eq 'showRepeatEvent' && lc($aVal) eq 'false' && isCaldav($hash)) {
             return qq{The value "false" of attribute "showRepeatEvent" is not supported by backend=caldav, repeating events are always expanded by the server.};
         }
 
@@ -508,7 +508,7 @@ sub Set {
   my (@idarray,$evids);
   
   for my $key (keys %{$defs{$name}{READINGS}}) {      
-      next if($key !~ /_EventId$/x || _isCaldav($hash));                        # bei CalDAV sind EventIds keine Zahlen (nur für Synology-deleteEventId relevant)
+      next if($key !~ /_EventId$/x || isCaldav($hash));                         # bei CalDAV sind EventIds keine Zahlen (nur für Synology-deleteEventId relevant)
       push (@idarray, $defs{$name}{READINGS}{$key}{VAL});
   }
 
@@ -530,13 +530,13 @@ sub Set {
                   "eraseReadings:noArg ".
                   "listSendqueue:noArg ".
                   "restartSendqueue:noArg ".
-                  (_isCaldav($hash) ? "" : "logout:noArg ").
-                  (_isCaldav($hash) ? "" : ($evids ? "deleteEventId:$evids " : "deleteEventId:noArg ")).
+                  (isCaldav($hash) ? "" : "logout:noArg ").
+                  (isCaldav($hash) ? "" : ($evids ? "deleteEventId:$evids " : "deleteEventId:noArg ")).
                   ($idxlist         ? "purgeSendqueue:-all-,-permError-,$idxlist " : "purgeSendqueue:-all-,-permError- ")
                   ;
   }
 
-  if ($hash->{CREDENTIALS} && $model eq "Tasks" && !_isCaldav($hash)) {          # Model Aufgabenliste
+  if ($hash->{CREDENTIALS} && $model eq "Tasks" && !isCaldav($hash)) {          # Model Aufgabenliste
       $setlist .= "cleanCompleteTasks:noArg ";
   }
 
@@ -662,7 +662,7 @@ sub _setcalUpdate {
 
   Log3 ($name, 5, "$name - Calendar selection for add queue: ".join(',', @cas));
 
-  if ($model eq 'Tasks' && _isCaldav($hash)) {
+  if ($model eq 'Tasks' && isCaldav($hash)) {
       my @ids = map { $hash->{HELPER}{CALENDARS}{$_}{id} } @cas;
       
       addSendqueue ({ name   => $name, 
@@ -676,7 +676,7 @@ sub _setcalUpdate {
       return;
   }
 
-  if ($model eq 'Diary') {                                                                     # Modell Terminkalender
+  if ($model eq 'Diary') {                                                                      # Modell Terminkalender
       my ($err,$tstart,$tend) = timeEdge ($name);
 
       if ($err) {
@@ -693,7 +693,7 @@ sub _setcalUpdate {
           return "ERROR in timestamp: $err";
       }
       
-      if (_isCaldav($hash)) {                                                                 # Backend CalDAV: Kalender-IDs übergeben, Zeitgrenzen werden bei Ausführung ermittelt
+      if (isCaldav($hash)) {                                                                    # Backend CalDAV: Kalender-IDs übergeben, Zeitgrenzen werden bei Ausführung ermittelt
           my @ids = map { $hash->{HELPER}{CALENDARS}{$_}{id} } @cas;
                     
           addSendqueue ({ name   => $name,
@@ -749,7 +749,7 @@ sub _setcleanCompleteTasks {
   my $opt   = $paref->{opt};
   my $aref  = $paref->{aref};
 
-  return qq{The command "cleanCompleteTasks" is not available for backend=caldav.} if(_isCaldav($hash));
+  return qq{The command "cleanCompleteTasks" is not available for backend=caldav.} if(isCaldav($hash));
 
   if (!$hash->{HELPER}{CALFETCHED}) {
       return qq{Obtain the Calendar list first with "get $name getCalendars" command.};
@@ -818,7 +818,7 @@ sub _setdeleteEventId {
   my $name  = $paref->{name};
   my $prop  = $paref->{prop} // return "You must specify an event id (Reading EventId) what is to be deleted.";
 
-  return qq{The command "deleteEventId" is not yet available for backend=caldav.} if(_isCaldav($hash));
+  return qq{The command "deleteEventId" is not yet available for backend=caldav.} if(isCaldav($hash));
   
   my $eventid = $prop;
 
@@ -901,7 +901,7 @@ sub _setlogout {
   my $hash  = $paref->{hash};
   my $name  = $paref->{name};
   
-  return qq{The command "logout" is not available for backend=caldav (no session is used).} if(_isCaldav($hash));
+  return qq{The command "logout" is not available for backend=caldav (no session is used).} if(isCaldav($hash));
 
   logout ($hash, $data{SSCal}{$name}{calapi}, $splitstr);
 
@@ -927,7 +927,7 @@ sub Get {
   }
   else {
       $getlist = "Unknown argument $opt, choose one of ".
-                 (_isCaldav($hash) ? "" : "apiInfo:noArg ").
+                 (isCaldav($hash) ? "" : "apiInfo:noArg ").
                  "calAsHtml:noArg ".
                  "getCalendars:noArg ".
                  "storedCredentials:noArg ".
@@ -980,7 +980,7 @@ sub _getapiInfo {
   my $hash  = $paref->{hash};
   my $name  = $paref->{name};
   
-  return qq{The Synology API information is not available for backend=caldav.} if(_isCaldav($hash));
+  return qq{The Synology API information is not available for backend=caldav.} if(isCaldav($hash));
 
   delClHash ($name);
   getClHash ($hash, 1);                                                 # übergebenen CL-Hash (FHEMWEB) in Helper eintragen
@@ -1184,7 +1184,7 @@ sub getApiSites {
    Log3 ($name, 4, "$name - Time selection start: ".$tstart);
    Log3 ($name, 4, "$name - Time selection end: ".$tend);
    
-   if (_isCaldav($hash)) {                                                                  # Backend CalDAV: kein API-Abruf, kein Login
+   if (isCaldav($hash)) {                                                                  # Backend CalDAV: kein API-Abruf, kein Login
        return caldavOp ($name);
    }
 
@@ -1346,15 +1346,6 @@ return checkSID($name);
 #
 #  Konvention: intern Zeichenstrings, kodiert wird erst an der Ausgabegrenze (_enc).
 #############################################################################################
-
-#############################################################################################
-#  ist das Device ein CalDAV-Device ?   (alte Devices ohne HELPER{BACKEND} -> Synology)
-#############################################################################################
-sub _isCaldav {
-  my $hash = shift // return 0;
-
-return (($hash->{HELPER}{BACKEND} // '') eq 'caldav') ? 1 : 0;
-}
 
 #############################################################################################
 #  Einstieg Queue-Operation für Backend CalDAV (wird von getApiSites aufgerufen)
@@ -3130,7 +3121,7 @@ sub extractToDolist {                                               ## no critic
           my $uid     = $data->{data}{$key}[$i]{ical_uid};                                                          # UID des Events
           my $summary = _enc($data->{data}{$key}[$i]{summary});
           my $task    = $data->{data}{$key}[$i];
-          my $begin   = _isCaldav($hash) ? ($task->{task_start} // '') : ($task->{due} // '');
+          my $begin   = isCaldav($hash) ? ($task->{task_start} // '') : ($task->{due} // '');
           my $due     = $task->{due} // '';
           
           ($nbdate, $nedate) = ("","");
@@ -3639,49 +3630,57 @@ return;
 #############################################################################################
 sub createAtDevices {
   my ($name, $abnr, $evref) = @_;
-
-  my ($desc, $begin, $status, $id, @devs, $summary, $location);
-
   my $room  = AttrVal ($name, 'room', '');
-  my $assoc = '';
   my $hash  = $defs{$name};
-  
-  readingsDelete ($hash,".associatedWith");                                                                 # Deviceassoziationen löschen
+  my $assoc = '';
+  my $now   = FmtDateTime(time);
 
-  @devs = devspec2array ("TYPE=at:FILTER=NAME=SSCal.$name.*");
+  readingsDelete ($hash, ".associatedWith");
+  my @devs = devspec2array ("TYPE=at:FILTER=NAME=SSCal.$name.*");
   for (@devs) {
       next if(!$defs{$_});
       Log3 ($name, 4, "$name - delete device: $_");
-      CommandDelete(undef,$_);
+      CommandDelete (undef, $_);
   }
 
   for my $bnr (@{$abnr}) {
-      $summary  = ReadingsVal ($name, $bnr."_01_Summary",      "");
-      $desc     = ReadingsVal ($name, $bnr."_03_Description",  "");
-      $begin    = ReadingsVal ($name, $bnr."_05_Begin",        "");
-      $status   = ReadingsVal ($name, $bnr."_17_Status",       "");
-      $location = ReadingsVal ($name, $bnr."_35_Location",  $room);                                         # Location wird als room gesetzt
-      $id       = ReadingsVal ($name, $bnr."_98_EventId",      "");
+      my $summary  = ReadingsVal ($name, $bnr."_01_Summary",     "");
+      my $desc     = ReadingsVal ($name, $bnr."_03_Description", "");
+      my $begin    = ReadingsVal ($name, $bnr."_05_Begin",       "");
+      my $end      = ReadingsVal ($name, $bnr."_10_End",         "");
+      my $status   = ReadingsVal ($name, $bnr."_17_Status",      "");
+      my $location = ReadingsVal ($name, $bnr."_35_Location",   $room);
+      my $id       = ReadingsVal ($name, $bnr."_98_EventId",      "");
 
-      if ($begin && $status =~ /upcoming|alarmed/x && $desc =~ /^\s*\{(.*)\}\s*$/xs) {                      # ein at-Device erstellen wenn Voraussetzungen erfüllt
-          my $cmd = $1;
-          $begin  =~ s/\s/T/x;                                                                              # Formatierung nach ISO8601 (YYYY-MM-DDTHH:MM:SS) für at-Devices
-          my $ao  = $begin;
-          $ao     =~ s/[-:]//gx;
-          my $atn = makeDeviceName ("SSCal.$name.$id.$ao");                                                 # valider Name neues at-Device
+      for my $instruction (_atInstructions($desc)) {
+          my ($when,$cmd) = @{$instruction};
+          my $at = $when eq 'end' ? $end : $begin;
 
-          Log3 ($name, 4, qq{$name - Command detected. Create at-device: $atn});
-          
-          my $err = CommandDefine (undef, "$atn at $begin $cmd");
+          if ($when eq 'start') {
+              next if(!$at || $status !~ /upcoming|alarmed/x);
+          }
+          else {                                                                    # Auch bei bereits gestarteten Terminen das Ende einplanen.
+              next if(!$at || $status !~ /upcoming|alarmed|started/x);
+              next if($at !~ /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/ || $at le $now);
+          }
+
+          $at        =~ s/\s/T/x;
+          my $stamp  = $at;
+          $stamp     =~ s/[-:]//gx;                                                 # Start behält den bisherigen Namen, End erhält einen Zusatz.
+          my $suffix = $when eq 'end' ? '.End' : '';
+          my $atn    = makeDeviceName ("SSCal.$name.$id.$stamp$suffix");
+
+          Log3 ($name, 4, "$name - Command detected. Create at-device: $atn");
+          my $err = CommandDefine (undef, "$atn at $at $cmd");
 
           if ($err) {
               Log3 ($name, 1, "$name - Error during create \"$atn\": $err");
           }
           else {
               CommandSetReading (undef, "$atn .associatedWith $name");
-              CommandAttr       (undef,"$atn room    $location");
-              CommandAttr       (undef,"$atn alias   $summary");
-              CommandAttr       (undef,"$atn comment created automatically by SSCal \"$name\" ");
+              CommandAttr       (undef, "$atn room    $location");
+              CommandAttr       (undef, "$atn alias   $summary");
+              CommandAttr       (undef, "$atn comment created automatically by SSCal \"$name\" ");
               $assoc .= " $atn";
           }
       }
@@ -3692,7 +3691,35 @@ sub createAtDevices {
 return;
 }
 
-####################################################################################################
+# Beschreibungen ohne Tags behalten die bisherige Klammerauswertung.
+# Bei Tags steht jede Anweisung am Anfang einer eigenen Zeile.
+sub _atInstructions {
+  my ($desc) = @_;
+  my @instructions;
+  return @instructions if(!defined $desc || $desc eq '');
+
+  # Eine bisherige, mit Klammer beginnende Anweisung hat Vorrang.
+  if ($desc =~ /^\s*\{(.*)\}\s*$/xs) {
+      push @instructions, ['start',$1];
+      return @instructions;
+  }
+
+  if ($desc =~ /^[ \t]*(?:Start|End)[ \t]*=/im) {
+      my %seen;
+      
+      for my $part (split /(?=^[ \t]*(?:Start|End)[ \t]*=)/im, $desc) {
+          next if($part !~ /\A[ \t]*(Start|End)[ \t]*=[ \t]*(\{.*\})\s*\z/is);
+          my ($when,$braced) = (lc($1),$2);
+          next if($seen{$when}++);
+          $braced =~ /\A\{(.*)\}\z/s;
+          push @instructions, [$when,$1];
+      }
+  }
+
+return @instructions;
+}
+
+#############################################################################################
 #                               Abbruchroutine BlockingCall
 ####################################################################################################
 sub blockingTimeout {
@@ -3929,6 +3956,15 @@ sub icalTimecheck {
        };
 
 return strftime "%Y%m%dT%H%M%S", localtime($tstamp);                    # Ergebnis immer in lokaler Zeit des FHEM-Servers
+}
+
+#############################################################################################
+#  ist das Device ein CalDAV-Device ?   (alte Devices ohne HELPER{BACKEND} -> Synology)
+#############################################################################################
+sub isCaldav {
+  my $hash = shift // return 0;
+
+return (($hash->{HELPER}{BACKEND} // '') eq 'caldav') ? 1 : 0;
 }
 
 #############################################################################################
@@ -5160,8 +5196,12 @@ return $default;
     In this case SSCal defines, changes or deletes at-devices to execute these commands independently. <br>
     FHEM commands to be executed are enclosed in <b>{ }</b> in the <b>Description</b> field of the calendar;
     Perl routines are enclosed in double <b>{{ }}</b>. <br>
+    Alternatively, use one tagged instruction per line in Description,
+    for example <b>Start={set lamp on}</b> and <b>End={set lamp off}</b>.
+    Perl instructions can also use double braces after either tag.
+    Untagged instructions continue to run at the start. End requires a future end time. <br>
     For further detailed information please read the Wiki (germnan) section:
-    <a href="https://wiki.fhem.de/wiki/-_Integration_des_Synology_Calendar_Servers#at-Devices_f.C3.BCr_Steuerungen_automatisch_erstellen_und_verwalten_lassen">at-Devices für Steuerungen automatisch erstellen und verwalten lassen</a>.
+    <a href="https://wiki.fhem.de/wiki/SSCal_-_Integration_von_Synology-_und_CalDAV-Kalendern#at-Devices_f%C3%BCr_Steuerungen_automatisch_erstellen_und_verwalten_lassen">at-Devices für Steuerungen automatisch erstellen und verwalten lassen</a>.
     <br>
     (default: 0)
 
@@ -5727,8 +5767,13 @@ return $default;
     automatisiert at-Devices zur termingerechten Ausführung dieser Kommandos erstellt, geändert und gelöscht. <br>
     Auszuführende FHEM-Kommandos werden in <b>{ }</b> eingeschlossen im Feld <b>Beschreibung</b> des Kalenders
     hinterlegt, Perl Routinen werden in doppelte <b>{{ }}</b> eingeschlossen. <br>
+    Alternativ kann jede Anweisung im Feld Beschreibung in einer eigenen Zeile
+    mit Start oder End gekennzeichnet werden, etwa <b>Start={set lampe on}</b>
+    und <b>End={set lampe off}</b>. Auch doppelte Klammern für Perl sind möglich.
+    Ohne Tags erfolgt die Ausführung weiterhin zum Beginn. Für End muss eine
+    zukünftige Endezeit vorhanden sein. <br>
     Lesen sie bitte dazu die detailliierte Beschreibung im Wiki Abschnitt
-    <a href="https://wiki.fhem.de/wiki/-_Integration_des_Synology_Calendar_Servers#at-Devices_f.C3.BCr_Steuerungen_automatisch_erstellen_und_verwalten_lassen">at-Devices für Steuerungen automatisch erstellen und verwalten lassen</a>.
+    <a href="https://wiki.fhem.de/wiki/SSCal_-_Integration_von_Synology-_und_CalDAV-Kalendern#at-Devices_f%C3%BCr_Steuerungen_automatisch_erstellen_und_verwalten_lassen">at-Devices für Steuerungen automatisch erstellen und verwalten lassen</a>.
     <br>
     (default: 0)
 
