@@ -1,5 +1,6 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - feature: 57_SSCal: Unterstützung für CalDAV (Nextcloud) Kalender & Tasks
  - change:  76_SolarForecast: v2.15.3
  - change:  93_DbLog: v5.12.2, Forum: #146253, #146162
  - feature: 33_readingsProxy: fixes and downward compatibility,

@@ -103,6 +103,7 @@ BEGIN {
           getKeyValue
           HttpUtils_NonblockingGet
           init_done
+          makeDeviceName
           InternalTimer
           IsDisabled
           Log3
@@ -139,7 +140,7 @@ BEGIN {
 
 # Versions History intern
 my %vNotesIntern = (
-  "2.4.12" => "19.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
+  "2.5.0"  => "28.12.2026  Hinweis: nur noch Fortschreibung der Version, Tracking der Änderungen in Changelog.md ",
   "1.0.0"  => "18.12.2019  initial "
 );
 
@@ -170,10 +171,16 @@ my %hvada = (                                                              # Fun
 
 # Versions History extern
 my %vNotesExtern = (
-  "2.4.0"  => "19.05.2020  Switched to Perl packages. Use <i>FHEM::SSCal::calAsHtml</i> from now instead of ".
-                           "<i>SSCal_calAsHtml</i> in definition of weblink devices and own code. ",
-  "2.3.0"  => "25.04.2020  The module compatibility is set to Synology Calendar package 2.3.4-0631 and above. ",
-  "1.0.0"  => "18.12.2019  initial "
+  "2.5.1"  => "27.12.2026&nbsp;&nbsp; Added read access to CalDAV VTODO lists via Tasks, including due and completion filters. <br>".
+               "Lesender Zugriff auf CalDAV-VTODO-Listen über Tasks mit Filtern für Fälligkeit und Abschluss ergänzt. ",
+  "2.5.0"  => "26.12.2026&nbsp;&nbsp; Added support for CalDAV calendars, such as Nextcloud calendars, via backend=caldav. ".
+               "The DAV base path can be set with path. <br>".
+               "Unterstützung für CalDAV-Kalender, beispielsweise von Nextcloud, über backend=caldav ergänzt. ".
+               "Der DAV-Basispfad kann mit path eingestellt werden. ",
+  "2.4.0"  => "19.05.2020 Switched to Perl packages. Use <i>FHEM::SSCal::calAsHtml</i> from now instead of ".
+              "<i>SSCal_calAsHtml</i> in definition of weblink devices and own code. ",
+  "2.3.0"  => "25.04.2020 The module compatibility is set to Synology Calendar package 2.3.4-0631 and above. ",
+  "1.0.0"  => "18.12.2019 initial "
 );
 
 # Hints EN
@@ -189,8 +196,9 @@ my %vHintsExt_de = (
 );
 
 # Standardvariablen
-my $splitstr     = "!_ESC_!";                               # Split-String zur Übergabe in getCredentials, login & Co.
-my $queueStartFn = "FHEM::SSCal::getApiSites";              # Startfunktion zur Queue-Abarbeitung
+my $splitstr      = "!_ESC_!";                                  # Split-String zur Übergabe in getCredentials, login & Co.
+my $queueStartFn  = "FHEM::SSCal::getApiSites";                 # Startfunktion zur Queue-Abarbeitung
+my $caldavdefpath = "/remote.php/dav";                          # Default DAV-Pfad für backend=caldav (Nextcloud)
 
 ################################################################
 sub Initialize {
@@ -245,27 +253,62 @@ sub Define {
 
  return "Error: Perl module ".$SSCalMM." is missing. Install it on Debian with: sudo apt-get install libjson-perl" if($SSCalMM);
 
-  my @a = split("[ \t][ \t]*", $def);
+  my @a = split ("[ \t][ \t]*", $def);
 
-  if(int(@a) < 2) {
-      return "You need to specify more parameters.\n". "Format: define <name> SSCal <ServerAddress> [Port] [HTTP(S)] [Tasks]";
+  if (int(@a) < 2) {
+      return "You need to specify more parameters.\n". "Format: define <name> SSCal <ServerAddress> [Port] [HTTP(S)] [Tasks] [backend=caldav] [path=<DAV path>]";
   }
 
   shift @a; shift @a;
-
-  my $addr = ($a[0] && $a[0] ne "Tasks") ? $a[0]     : "";
-  my $port = ($a[1] && $a[1] ne "Tasks") ? $a[1]     : 5000;
-  my $prot = ($a[2] && $a[2] ne "Tasks") ? lc($a[2]) : "http";
-
-  my $model = "Diary";
-  $model    = "Tasks" if( grep {$_ eq "Tasks"} @a );
-
-  $hash->{SERVERADDR}            = $addr;
-  $hash->{SERVERPORT}            = $port;
-  $hash->{MODEL}                 = "Calendar";
-  $hash->{PROTOCOL}              = $prot;
-  $hash->{MODEL}                 = $model;
-  $hash->{RESEND}                = "next planned SendQueue start: immediately by next entry";
+  
+  my %kv;                                                                                             # benannte Parameter (key=value) abtrennen: backend=, path=
+  @a = grep { $_ =~ /^(\w+)=(.*)$/x ? do { $kv{lc $1} = $2; 0 } : 1 } @a;
+  
+  my $backend = lc ($kv{backend} // 'synology');
+ 
+  if ($backend !~ /^(?:synology|caldav)$/x) {
+      return qq{Unknown backend "$backend". Allowed values: synology, caldav};
+  }
+ 
+  for my $k (keys %kv) {
+       next if($k =~ /^(?:backend|path)$/x);
+       return qq{Unknown parameter "$k". Format: define <name> SSCal <ServerAddress> [Port] [HTTP(S)] [Tasks] [backend=caldav] [path=<DAV path>]};
+  }
+   
+  if (defined $kv{path} && $backend ne 'caldav') {
+      return qq{The parameter "path" is only valid together with backend=caldav};
+  }
+ 
+  if ($backend eq 'caldav') {
+      splice @a, 1, 0, '' if($a[1] && $a[1] =~ /^https?$/ix);                                         # Port weggelassen, Protokoll direkt angegeben
+  }
+  
+  my $addr = ($a[0] && $a[0] ne 'Tasks') ? $a[0]     : '';
+  my $prot = ($a[2] && $a[2] ne 'Tasks') ? lc($a[2]) : 'http';
+  my $port = ($a[1] && $a[1] ne 'Tasks') ? $a[1]     :
+             $backend eq 'caldav'        ? ($prot eq 'https' ? 443 : 80) :
+             5000;
+     
+  my $model = 'Diary';
+  $model    = 'Tasks' if( grep {$_ eq "Tasks"} @a );
+ 
+  $hash->{SERVERADDR}      = $addr;
+  $hash->{SERVERPORT}      = $port;
+  $hash->{PROTOCOL}        = $prot;
+  $hash->{MODEL}           = $model;
+  $hash->{BACKEND}         = $backend;
+  $hash->{HELPER}{BACKEND} = $backend;
+  
+  if ($backend eq 'caldav') {
+      my $path = $kv{path} // $caldavdefpath;
+      $path    = '/'.$path if($path !~ m{^/}x);
+      $path    =~ s{/+$}{}x;
+      
+      $hash->{DAVPATH}         = $path;
+      $hash->{HELPER}{DAVPATH} = $path;
+  }
+  
+  $hash->{RESEND}                = 'next planned SendQueue start: immediately by next entry';
   $hash->{HELPER}{MODMETAABSENT} = 1 if($modMetaAbsent);                                              # Modul Meta.pm nicht vorhanden
   $hash->{HELPER}{CALFETCHED}    = 0;                                                                 # vorhandene Kalender sind noch nicht abgerufen
 
@@ -370,14 +413,18 @@ sub Attr {                             ## no critic 'complexity'
     # $name is device name
     # aName and aVal are Attribute name and value
 
-    if ($cmd eq "set") {
+    if ($cmd eq 'set') {
 
-        if ($aName =~ /filterCompleteTask|filterDueTask/x && $model ne "Tasks") {
+        if ($aName =~ /filterCompleteTask|filterDueTask/x && $model ne 'Tasks') {
             return qq{The attribute "$aName" is only valid for devices of MODEL "Tasks" ! Please set this attribute in a device of this MODEL.};
         }
 
-        if ($aName =~ /showRepeatEvent/x && $model ne "Diary") {
+        if ($aName =~ /showRepeatEvent/x && $model ne 'Diary') {
             return qq{The attribute "$aName" is only valid for devices of MODEL "Diary" ! Please set this attribute in a device of this MODEL.};
+        }
+        
+        if ($aName eq 'showRepeatEvent' && lc($aVal) eq 'false' && _isCaldav($hash)) {
+            return qq{The value "false" of attribute "showRepeatEvent" is not supported by backend=caldav, repeating events are always expanded by the server.};
         }
 
         if ($aName =~ /tableSpecs/x) {
@@ -392,7 +439,7 @@ sub Attr {                             ## no critic 'complexity'
 
             my $av = eval $attrVal;                                       ## no critic 'eval'
             if($@) {
-                Log3($name, 2, "$name - Error while evaluate: ".$@);
+                Log3 ($name, 2, "$name - Error while evaluate: ".$@);
                 return $@;
             }
             else {
@@ -405,8 +452,8 @@ sub Attr {                             ## no critic 'complexity'
         delete $hash->{HELPER}{$aName};
     }
 
-    if ($aName eq "disable") {
-        if($cmd eq "set") {
+    if ($aName eq 'disable') {
+        if ($cmd eq 'set') {
             $do = $aVal?1:0;
         }
         $do  = 0 if($cmd eq "del");
@@ -425,13 +472,13 @@ sub Attr {                             ## no critic 'complexity'
         readingsEndUpdate  ($hash,1);
     }
 
-    if ($cmd eq "set") {
+    if ($cmd eq 'set') {
         if ($aName =~ m/timeout|cutLaterDays|cutOlderDays|interval/x) {
             unless ($aVal =~ /^\d+$/x) { return qq{The value of $aName is not valid. Use only integers 1-9 !}; }
         }
-        if($aName =~ m/interval/x) {
-            RemoveInternalTimer($name,"FHEM::SSCal::periodicCall");
-            InternalTimer      (gettimeofday()+1.0, "FHEM::SSCal::periodicCall", $name, 0);
+        if ($aName =~ m/interval/x) {
+            RemoveInternalTimer ($name,'FHEM::SSCal::periodicCall');
+            InternalTimer       (gettimeofday()+1.0, 'FHEM::SSCal::periodicCall', $name, 0);
         }
     }
 
@@ -459,12 +506,13 @@ sub Set {
 
   # alle aktuell angezeigten Event Id's  ermitteln
   my (@idarray,$evids);
-  for my $key (keys %{$defs{$name}{READINGS}}) {
-      next if $key !~ /_EventId$/x;
+  
+  for my $key (keys %{$defs{$name}{READINGS}}) {      
+      next if($key !~ /_EventId$/x || _isCaldav($hash));                        # bei CalDAV sind EventIds keine Zahlen (nur für Synology-deleteEventId relevant)
       push (@idarray, $defs{$name}{READINGS}{$key}{VAL});
   }
 
-  if(@idarray) {
+  if (@idarray) {
       my %seen;
       my @unique = sort{$a<=>$b} grep { !$seen{$_}++ } @idarray;                # distinct / unique the keys
       $evids     = join(",", @unique);
@@ -472,23 +520,23 @@ sub Set {
 
   $setlist = "Unknown argument $opt, choose one of ";
 
-  if(!$hash->{CREDENTIALS}) {                                                   # initiale setlist für neue Devices
+  if (!$hash->{CREDENTIALS}) {                                                   # initiale setlist für neue Devices
       $setlist .= "credentials ";
   }
 
-  if($hash->{CREDENTIALS}) {                                                    # Model Terminkalender & Aufgabenliste
+  if ($hash->{CREDENTIALS}) {                                                    # Model Terminkalender & Aufgabenliste
       $setlist .= "calUpdate ".
                   "credentials ".
                   "eraseReadings:noArg ".
                   "listSendqueue:noArg ".
-                  "logout:noArg ".
                   "restartSendqueue:noArg ".
-                  ($evids   ? "deleteEventId:$evids "                      : "deleteEventId:noArg "             ).
-                  ($idxlist ? "purgeSendqueue:-all-,-permError-,$idxlist " : "purgeSendqueue:-all-,-permError- ")
+                  (_isCaldav($hash) ? "" : "logout:noArg ").
+                  (_isCaldav($hash) ? "" : ($evids ? "deleteEventId:$evids " : "deleteEventId:noArg ")).
+                  ($idxlist         ? "purgeSendqueue:-all-,-permError-,$idxlist " : "purgeSendqueue:-all-,-permError- ")
                   ;
   }
 
-  if($hash->{CREDENTIALS} && $model eq "Tasks") {                               # Model Aufgabenliste
+  if ($hash->{CREDENTIALS} && $model eq "Tasks" && !_isCaldav($hash)) {          # Model Aufgabenliste
       $setlist .= "cleanCompleteTasks:noArg ";
   }
 
@@ -501,7 +549,7 @@ sub Set {
       aref  => \@a,
   };
 
-  if($hset{$opt} && defined &{$hset{$opt}{fn}}) {
+  if ($hset{$opt} && defined &{$hset{$opt}{fn}}) {
       my $ret = q{};
 
       if (!$hash->{CREDENTIALS} && $hset{$opt}{needcred}) {
@@ -566,7 +614,7 @@ sub _setcalUpdate {
   my $opt   = $paref->{opt};
   my $aref  = $paref->{aref};
 
-  if(!$hash->{HELPER}{CALFETCHED}) {
+  if (!$hash->{HELPER}{CALFETCHED}) {
       return qq{Obtain the Calendar list first with "get $name getCalendars" command.};
   }
 
@@ -579,7 +627,7 @@ sub _setcalUpdate {
   my $c = join(" ", @a);
   $cals = $c ? $c : $cals;
 
-  if(!$cals) {
+  if (!$cals) {
       return qq{Please set attribute "usedCalendars" or specify the Calendar(s) you want read in "$opt" command.};
   }
 
@@ -595,7 +643,7 @@ sub _setcalUpdate {
       next if(!$oid);
 
       if ($hash->{HELPER}{CALENDARS}{"$cal"}{type} ne $caltype) {
-          Log3($name, 3, qq{$name - The Calendar "$cal" is not of type "$caltype" and will be ignored.});
+          Log3 ($name, 3, qq{$name - The Calendar "$cal" is not of type "$caltype" and will be ignored.});
           next;
       }
 
@@ -603,45 +651,72 @@ sub _setcalUpdate {
       $oids .= '"'.$oid.'"';
       push (@cas, $cal);
 
-      if(!$oid) {
-          Log3($name, 2, qq{$name - WARNING - The Calendar "$cal" seems to be unknown because its ID couldn't be found.});
+      if (!$oid) {
+          Log3 ($name, 2, qq{$name - WARNING - The Calendar "$cal" seems to be unknown because its ID couldn't be found.});
       }
   }
 
-  if(!$oids) {
+  if (!$oids) {
       return qq{No Calendar of type "$caltype" was selected or its ID(s) couldn't be found.};
   }
 
-  Log3($name, 5, "$name - Calendar selection for add queue: ".join(',', @cas));
+  Log3 ($name, 5, "$name - Calendar selection for add queue: ".join(',', @cas));
 
-  if($model eq "Diary") {                                                                     # Modell Terminkalender
+  if ($model eq 'Tasks' && _isCaldav($hash)) {
+      my @ids = map { $hash->{HELPER}{CALENDARS}{$_}{id} } @cas;
+      
+      addSendqueue ({ name   => $name, 
+                      opmode => 'todolist', 
+                      api    => 'CALDAV',
+                      method => 'REPORT', 
+                      params => 'cals='.join(',', @ids) 
+                    });
+                   
+      getApiSites ($name);
+      return;
+  }
+
+  if ($model eq 'Diary') {                                                                     # Modell Terminkalender
       my ($err,$tstart,$tend) = timeEdge ($name);
 
-      if($err) {
-          Log3($name, 2, "$name - ERROR in timestamp: $err");
+      if ($err) {
+          Log3 ($name, 2, "$name - ERROR in timestamp: $err");
 
           my $errorcode = "910";
 
           readingsBeginUpdate         ($hash);
-          readingsBulkUpdateIfChanged ($hash, "Error",           $err);
-          readingsBulkUpdateIfChanged ($hash, "Errorcode", $errorcode);
-          readingsBulkUpdate          ($hash, "state",        "Error");
+          readingsBulkUpdateIfChanged ($hash, 'Error',           $err);
+          readingsBulkUpdateIfChanged ($hash, 'Errorcode', $errorcode);
+          readingsBulkUpdate          ($hash, 'state',        'Error');
           readingsEndUpdate           ($hash,1);
 
           return "ERROR in timestamp: $err";
       }
+      
+      if (_isCaldav($hash)) {                                                                 # Backend CalDAV: Kalender-IDs übergeben, Zeitgrenzen werden bei Ausführung ermittelt
+          my @ids = map { $hash->{HELPER}{CALENDARS}{$_}{id} } @cas;
+                    
+          addSendqueue ({ name   => $name,
+                          opmode => 'eventlist',
+                          api    => 'CALDAV',
+                          method => 'REPORT',
+                          params => 'cals='.join(",", @ids),
+                        }); 
+                        
+          getApiSites  ($name);
+             
+          return;
+      }
 
-      my $lr = AttrVal($name,"showRepeatEvent", "true");
+      my $lr = AttrVal ($name, 'showRepeatEvent', 'true');
 
-      my $params = {
-          name   => $name,
-          opmode => "eventlist",
-          api    => "EVENT",
-          method => "list",
-          params => "&cal_id_list=[$oids]&start=$tstart&end=$tend&list_repeat=$lr",
-      };
-
-      addSendqueue ($params);
+      addSendqueue ({ name   => $name,
+                      opmode => "eventlist",
+                      api    => "EVENT",
+                      method => "list",
+                      params => "&cal_id_list=[$oids]&start=$tstart&end=$tend&list_repeat=$lr",
+                    });
+      
       getApiSites  ($name);
   }
   else {                                                                                     # Modell Aufgabenliste
@@ -650,15 +725,13 @@ sub _setcalUpdate {
       my $filterdue      = AttrVal($name,"filterDueTask", 3);                                # show tasks with and without due time
       my $filtercomplete = AttrVal($name,"filterCompleteTask", 3);                           # show completed and not completed tasks
 
-      my $params = {
-          name   => $name,
-          opmode => "todolist",
-          api    => "TODO",
-          method => "list",
-          params => "&cal_id_list=[$oids]&limit=$limit&offset=$offset&filter_due=$filterdue&filter_complete=$filtercomplete",
-      };
-
-      addSendqueue ($params);
+      addSendqueue ({ name   => $name,
+                      opmode => "todolist",
+                      api    => "TODO",
+                      method => "list",
+                      params => "&cal_id_list=[$oids]&limit=$limit&offset=$offset&filter_due=$filterdue&filter_complete=$filtercomplete",
+                    });
+      
       getApiSites  ($name);
   }
 
@@ -676,7 +749,9 @@ sub _setcleanCompleteTasks {
   my $opt   = $paref->{opt};
   my $aref  = $paref->{aref};
 
-  if(!$hash->{HELPER}{CALFETCHED}) {
+  return qq{The command "cleanCompleteTasks" is not available for backend=caldav.} if(_isCaldav($hash));
+
+  if (!$hash->{HELPER}{CALFETCHED}) {
       return qq{Obtain the Calendar list first with "get $name getCalendars" command.};
   }
 
@@ -688,7 +763,7 @@ sub _setcleanCompleteTasks {
   my $c = join(" ", @a);
   $cals = $c ? $c : $cals;
 
-  if(!$cals) {
+  if (!$cals) {
       return qq{Please set attribute "usedCalendars" to specify the used calendars.};
   }
 
@@ -701,15 +776,15 @@ sub _setcleanCompleteTasks {
       next if(!$oid);
 
       if ($hash->{HELPER}{CALENDARS}{"$cal"}{type} ne "ToDo") {
-          Log3($name, 3, qq{$name - The Calendar "$cal" is not of type "ToDo" and will be ignored.});
+          Log3 ($name, 3, qq{$name - The Calendar "$cal" is not of type "ToDo" and will be ignored.});
           next;
       }
 
       $oids .= "," if($oids);
       $oids .= '"'.$oid.'"';
 
-      if(!$oid) {
-          Log3($name, 2, qq{$name - WARNING - The Calendar "$cal" seems to be unknown because its ID couldn't be found.});
+      if (!$oid) {
+          Log3 ($name, 2, qq{$name - WARNING - The Calendar "$cal" seems to be unknown because its ID couldn't be found.});
       }
   }
 
@@ -717,7 +792,7 @@ sub _setcleanCompleteTasks {
       return qq{No Calendar of type "ToDo" was selected or its ID(s) couldn't be found.};
   }
 
-  Log3($name, 5, "$name - Calendar selection for add queue: $cals");
+  Log3 ($name, 5, "$name - Calendar selection for add queue: $cals");
 
   # <Name, operation mode, API (siehe $data{SSCal}{$name}{calapi}), auszuführende API-Methode, spezifische API-Parameter>
   my $params = {
@@ -743,6 +818,8 @@ sub _setdeleteEventId {
   my $name  = $paref->{name};
   my $prop  = $paref->{prop} // return "You must specify an event id (Reading EventId) what is to be deleted.";
 
+  return qq{The command "deleteEventId" is not yet available for backend=caldav.} if(_isCaldav($hash));
+  
   my $eventid = $prop;
 
   my $bnr;                                                                            # Blocknummer ermitteln
@@ -750,12 +827,13 @@ sub _setdeleteEventId {
 
   for my $key(@allrds) {
       next if $key !~ /_EventId$/x;
-      if($defs{$name}{READINGS}{$key}{VAL} == $eventid) {                             # Blocknummer ermittelt
+      
+      if ($defs{$name}{READINGS}{$key}{VAL} == $eventid) {                             # Blocknummer ermittelt
           $bnr = (split("_", $key))[0];
       }
   }
 
-  if(!defined $bnr) {
+  if (!defined $bnr) {
       return "The blocknumber of specified event id could not be identified. Make sure you have specified a valid event id.";
   }
 
@@ -767,7 +845,7 @@ sub _setdeleteEventId {
 
   my $api = ($caltype eq "Event") ? "EVENT" : "TODO";                                # Kalender-API in Abhängigkeit des Kalendertyps wählen
 
-  Log3($name, 3, qq{$name - The event "$sum" with id "$eventid" will be deleted in calendar "$calname".});
+  Log3 ($name, 3, qq{$name - The event "$sum" with id "$eventid" will be deleted in calendar "$calname".});
 
   # <Name, operation mode, API (siehe $data{SSCal}{$name}{calapi}), auszuführende API-Methode, spezifische API-Parameter>
   my $params = {
@@ -822,8 +900,10 @@ sub _setlogout {
   my $paref = shift;
   my $hash  = $paref->{hash};
   my $name  = $paref->{name};
+  
+  return qq{The command "logout" is not available for backend=caldav (no session is used).} if(_isCaldav($hash));
 
-  logout($hash, $data{SSCal}{$name}{calapi}, $splitstr);
+  logout ($hash, $data{SSCal}{$name}{calapi}, $splitstr);
 
   delete $data{SSCal}{$name}{calapi}{PARSET};                      # erzwinge Abruf API beim nächsten Login
 
@@ -834,47 +914,47 @@ return;
 #                                      Getter
 ######################################################################################
 sub Get {
-    my ($hash, @a) = @_;
-    return "\"get X\" needs at least an argument" if ( @a < 2 );
-    my $name = shift @a;
-    my $opt  = shift @a;
-    my $arg  = shift @a;
+  my ($hash, @a) = @_;
+  return "\"get X\" needs at least an argument" if ( @a < 2 );
+  my $name = shift @a;
+  my $opt  = shift @a;
+  my $arg  = shift @a;
 
-    my $getlist;
+  my $getlist;
 
-    if(!$hash->{CREDENTIALS}) {
-        return;
-    }
-    else {
-        $getlist = "Unknown argument $opt, choose one of ".
-                   "apiInfo:noArg ".
-                   "calAsHtml:noArg ".
-                   "getCalendars:noArg ".
-                   "storedCredentials:noArg ".
-                   "versionNotes "
-                   ;
-    }
+  if (!$hash->{CREDENTIALS}) {
+      return;
+  }
+  else {
+      $getlist = "Unknown argument $opt, choose one of ".
+                 (_isCaldav($hash) ? "" : "apiInfo:noArg ").
+                 "calAsHtml:noArg ".
+                 "getCalendars:noArg ".
+                 "storedCredentials:noArg ".
+                 "versionNotes "
+                 ;
+  }
 
-    return if(IsDisabled($name));
+  return if(IsDisabled($name));
 
-    my $params = {
-        hash  => $hash,
-        name  => $name,
-        opt   => $opt,
-        arg   => $arg,
-    };
+  my $params = {
+      hash  => $hash,
+      name  => $name,
+      opt   => $opt,
+      arg   => $arg,
+  };
 
-    if($hget{$opt} && defined &{$hget{$opt}{fn}}) {
-        my $ret = q{};
+  if ($hget{$opt} && defined &{$hget{$opt}{fn}}) {
+      my $ret = q{};
 
-        if (!$hash->{CREDENTIALS} && $hget{$opt}{needcred}) {
-            return qq{Credentials of $name are not set. Make sure they are set with "set $name credentials <username> <password>"};
-        }
+      if (!$hash->{CREDENTIALS} && $hget{$opt}{needcred}) {
+          return qq{Credentials of $name are not set. Make sure they are set with "set $name credentials <username> <password>"};
+      }
 
-        $ret = &{$hget{$opt}{fn}} ($params);
+      $ret = &{$hget{$opt}{fn}} ($params);
 
-        return $ret;
-    }
+      return $ret;
+  }
 
 return $getlist;
 }
@@ -899,9 +979,11 @@ sub _getapiInfo {
   my $paref = shift;
   my $hash  = $paref->{hash};
   my $name  = $paref->{name};
+  
+  return qq{The Synology API information is not available for backend=caldav.} if(_isCaldav($hash));
 
   delClHash ($name);
-  getClHash ($hash,1);                                                # übergebenen CL-Hash (FHEMWEB) in Helper eintragen
+  getClHash ($hash, 1);                                                 # übergebenen CL-Hash (FHEMWEB) in Helper eintragen
 
   # Schema: <Name, operation mode, API (siehe $data{SSCal}{$name}{calapi}), auszuführende API-Methode, spezifische API-Parameter>
   my $params = {
@@ -928,7 +1010,7 @@ sub _getgetCalendars {
   my $name  = $paref->{name};
 
   delClHash ($name);
-  getClHash ($hash,1);                                                # übergebenen CL-Hash (FHEMWEB) in Helper eintragen
+  getClHash ($hash, 1);                                                 # übergebenen CL-Hash (FHEMWEB) in Helper eintragen
 
   # Schema: <Name, operation mode, API (siehe $data{SSCal}{$name}{calapi}), auszuführende API-Methode, spezifische API-Parameter>
   my $params = {
@@ -952,7 +1034,7 @@ sub _getcalAsHtml {
   my $paref = shift;
   my $name  = $paref->{name};
 
-  my $out = calAsHtml($name);
+  my $out = calAsHtml ($name);
 
 return $out;
 }
@@ -969,7 +1051,7 @@ sub _getversionNotes {
 
   my $ret = showModuleInfo ($paref);
 
-return $ret;
+return utf8::is_utf8($ret) ? encode ('UTF-8', $ret) : $ret;
 }
 
 ######################################################################################
@@ -980,7 +1062,7 @@ sub FWdetailFn {
   my $hash = $defs{$d};
   my $ret  = "";
 
-  $hash->{".calhtml"} = FHEM::SSCal::calAsHtml($d,$FW_wname);
+  $hash->{".calhtml"} = FHEM::SSCal::calAsHtml ($d,$FW_wname);
 
   if($hash->{".calhtml"} ne "" && !$room && AttrVal($d,"tableInDetail",1)) {    # Anzeige Übersicht in Detailansicht
       $ret .= $hash->{".calhtml"};
@@ -1069,9 +1151,9 @@ sub getApiSites {
    $tstart = FmtDateTime($tstart);
    $tend   = FmtDateTime($tend);
 
-   if(!keys %{$data{SSCal}{$name}{sendqueue}{entries}}) {
+   if (!keys %{$data{SSCal}{$name}{sendqueue}{entries}}) {
        $ret = "Sendqueue is empty. Nothing to do ...";
-       Log3($name, 4, "$name - $ret");
+       Log3 ($name, 4, "$name - $ret");
        return $ret;
    }
 
@@ -1085,13 +1167,13 @@ sub getApiSites {
        }
    }
 
-   Log3($name, 4, "$name - ####################################################");
-   Log3($name, 4, "$name - ###      start Calendar operation $hash->{OPMODE}   ");
-   Log3($name, 4, "$name - ####################################################");
+   Log3 ($name, 4, "$name - ####################################################");
+   Log3 ($name, 4, "$name - ###      start Calendar operation $hash->{OPMODE}   ");
+   Log3 ($name, 4, "$name - ####################################################");
 
-   if(!$idxset) {
+   if (!$idxset) {
        $ret = qq{Only entries with "forbidSend" are in Sendqueue. Escaping ...};
-       Log3($name, 4, "$name - $ret");
+       Log3 ($name, 4, "$name - $ret");
        return $ret;
    }
 
@@ -1099,20 +1181,24 @@ sub getApiSites {
    readingsBulkUpdate  ($hash, "state", "running");
    readingsEndUpdate   ($hash,1);
 
-   Log3($name, 4, "$name - Time selection start: ".$tstart);
-   Log3($name, 4, "$name - Time selection end: ".$tend);
+   Log3 ($name, 4, "$name - Time selection start: ".$tstart);
+   Log3 ($name, 4, "$name - Time selection end: ".$tend);
+   
+   if (_isCaldav($hash)) {                                                                  # Backend CalDAV: kein API-Abruf, kein Login
+       return caldavOp ($name);
+   }
 
    if ($hash->{OPMODE} eq "apiInfo") {
        $data{SSCal}{$name}{calapi}{PARSET} = 0;                                             # erzwinge Abruf API
    }
 
    if ($data{SSCal}{$name}{calapi}{PARSET}) {                                               # API-Hashwerte sind bereits gesetzt -> Abruf überspringen
-       Log3($name, 4, "$name - API hash values already set - ignore get apisites");
+       Log3 ($name, 4, "$name - API hash values already set - ignore get apisites");
        return checkSID($name);
    }
 
    my $timeout = AttrVal($name,"timeout",20);
-   Log3($name, 5, "$name - HTTP-Call will be done with timeout: $timeout s");
+   Log3 ($name, 5, "$name - HTTP-Call will be done with timeout: $timeout s");
 
    # API initialisieren und abrufen
    ####################################
@@ -1121,10 +1207,12 @@ sub getApiSites {
    _logDump ($name, 4, "$name - API imported:\n", $data{SSCal}{$name}{calapi});
 
    my @ak;
+   
    for my $key (keys %{$data{SSCal}{$name}{calapi}}) {
        next if($key =~ /^PARSET$/x);
        push @ak, $data{SSCal}{$name}{calapi}{$key}{NAME};
    }
+   
    my $apis = join ",", @ak;
 
    my $calapi = $data{SSCal}{$name}{calapi};
@@ -1134,7 +1222,7 @@ sub getApiSites {
                     "&version=$data{SSCal}{$name}{calapi}{INFO}{VER}".
                     "&query=$apis";
 
-   Log3($name, 4, "$name - Call-Out: $url");
+   Log3 ($name, 4, "$name - Call-Out: $url");
 
    my $param = {
        url      => $url,
@@ -1162,7 +1250,7 @@ sub getApiSites_parse {                                    ## no critic 'complex
    my ($error,$errorcode,$success);
 
     if ($err ne "") {                                                                       # wenn ein Fehler bei der HTTP Abfrage aufgetreten ist
-        Log3($name, 2, "$name - ERROR message: $err");
+        Log3 ($name, 2, "$name - ERROR message: $err");
 
         setReadingErrorState ($hash, $err);
         checkSendRetry       ($name, 1, $queueStartFn);
@@ -1179,7 +1267,7 @@ sub getApiSites_parse {                                    ## no critic 'complex
 
         my $jdata = decode_json($myjson);
 
-		_logDump ($name, 5, "$name - JSON returned: ", $jdata);
+        _logDump ($name, 5, "$name - JSON returned: ", $jdata);
 
         $success = $jdata->{'success'};
 
@@ -1191,7 +1279,7 @@ sub getApiSites_parse {                                    ## no critic 'complex
                 $error     = expErrors($hash,$errorcode);                                   # Fehlertext zum Errorcode ermitteln
 
                 setReadingErrorState ($hash, $error, $errorcode);
-                Log3($name, 2, "$name - ERROR - $error");
+                Log3 ($name, 2, "$name - ERROR - $error");
 
                 checkSendRetry ($name, 1, $queueStartFn);
                 return;
@@ -1206,7 +1294,7 @@ sub getApiSites_parse {                                    ## no critic 'complex
                 for my $av (sort keys %{$hvada{$adavs}}) {
                     $data{SSCal}{$name}{calapi}{$av}{VER} = $hvada{$adavs}{$av};
                     $data{SSCal}{$name}{calapi}{$av}{MOD} = "yes";
-                    Log3($name, 4, "$name - Version of $data{SSCal}{$name}{calapi}{$av}{NAME} adapted to: $data{SSCal}{$name}{calapi}{$av}{VER}");
+                    Log3 ($name, 4, "$name - Version of $data{SSCal}{$name}{calapi}{$av}{NAME} adapted to: $data{SSCal}{$name}{calapi}{$av}{VER}");
                 }
             }
 
@@ -1233,7 +1321,7 @@ sub getApiSites_parse {                                    ## no critic 'complex
             readingsBulkUpdate          ($hash, "state",     "Error");
             readingsEndUpdate           ($hash, 1);
 
-            Log3($name, 2, "$name - ERROR - the API-Query couldn't be executed successfully");
+            Log3 ($name, 2, "$name - ERROR - the API-Query couldn't be executed successfully");
 
             checkSendRetry ($name, 1, $queueStartFn);
             return;
@@ -1244,55 +1332,997 @@ return checkSID($name);
 }
 
 #############################################################################################
+#                                 Backend CalDAV (z.B. Nextcloud)
+#
+#  Ablauf analog zum Synology-Backend, jedoch ohne API-Abruf und ohne Login (HTTP Basic Auth):
+#
+#    getApiSites -> caldavOp -> PROPFIND (listcal) | REPORT je Kalender (eventlist)
+#                -> caldavOp_parse -> extractEventlist -> createReadings (wie bisher)
+#
+#  Das Ergebnis des REPORT wird in die gleiche Struktur überführt, die die Synology-API
+#  liefert ($data->{data}{<Kalender-ID>}[<Events>]). Dadurch bleiben extractEventlist,
+#  writeValuesToArray, createReadings, calAsHtml und createAtDevices unverändert.
+#  Serientermine löst der Server auf (<c:expand>), jede Instanz ist ein Einzeltermin.
+#
+#  Konvention: intern Zeichenstrings, kodiert wird erst an der Ausgabegrenze (_enc).
+#############################################################################################
+
+#############################################################################################
+#  ist das Device ein CalDAV-Device ?   (alte Devices ohne HELPER{BACKEND} -> Synology)
+#############################################################################################
+sub _isCaldav {
+  my $hash = shift // return 0;
+
+return (($hash->{HELPER}{BACKEND} // '') eq 'caldav') ? 1 : 0;
+}
+
+#############################################################################################
+#  Einstieg Queue-Operation für Backend CalDAV (wird von getApiSites aufgerufen)
+#############################################################################################
+sub caldavOp {
+  my $name   = shift;
+  my $hash   = $defs{$name};
+  my $idx    = $hash->{OPIDX};
+  my $opmode = $hash->{OPMODE};
+  my $qe     = $data{SSCal}{$name}{sendqueue}{entries}{$idx};
+  my $to     = AttrVal ($name, 'timeout', 20);
+
+  if (my $st = $hash->{HELPER}{CDSTATE}) {                                         # es läuft bereits eine Operation
+      if (gettimeofday() - $st->{started} < $to * 10 + 10) {
+          Log3 ($name, 4, "$name - CalDAV operation >$st->{opmode}< is already running, start of >$opmode< ignored");
+          return;
+      }
+
+      Log3 ($name, 2, "$name - WARNING - CalDAV operation >$st->{opmode}< seems to be hanging, status was reset");
+      delete $hash->{HELPER}{CDSTATE};
+  }
+
+  my ($ok, $user) = getCredentials ($hash, 0, "credentials", $splitstr);
+
+  if (!$ok) {
+      _caldavError ($hash, qq{Credentials could not be read. Set them with "set $name credentials <username> <password>"}, 401);
+      return;
+  }
+
+  if ($opmode eq 'listcal') {
+      $hash->{HELPER}{CDSTATE} = { opmode => 'listcal', started => scalar gettimeofday(), user => $user };
+
+      return _caldavRequest ($hash, { method => 'PROPFIND',
+                                      path   => '/calendars/'._urlEsc($user).'/',
+                                      depth  => 1,
+                                      body   => _caldavPropfindBody(),
+                                      step   => 'listcal',
+                                    }
+                            );
+  }
+
+  if ($opmode eq 'todolist') {
+      my ($cals) = ($qe->{params} // '') =~ /^cals=(.*)$/x;
+      my @ids = grep { $_ ne '' } split ",", ($cals // '');
+      
+      if (!@ids) {
+          _caldavError ($hash, 'no task list selected', 910);
+          return;
+      }
+      
+      $hash->{HELPER}{CDSTATE} = { opmode  => 'todolist', 
+                                   started => scalar gettimeofday(),
+                                   user    => $user, 
+                                   ids     => \@ids, 
+                                   pos     => 0, 
+                                   events  => {} 
+                                 };
+      
+      return _caldavReportNext ($hash);
+  }
+
+  if ($opmode eq 'eventlist') {
+      my ($cals)           = ($qe->{params} // '') =~ /^cals=(.*)$/x;
+      my @ids              = grep { $_ ne '' } split ",", ($cals // '');
+      my ($err,$ts,$te)    = timeEdge ($name);
+
+      if ($err || !@ids) {
+          _caldavError ($hash, ($err ? "ERROR in timestamp: $err" : 'no calendar selected'), 910);
+          return;
+      }
+
+      $hash->{HELPER}{CDSTATE} = { opmode  => 'eventlist',
+                                   started => scalar gettimeofday(),
+                                   user    => $user,
+                                   ids     => \@ids,
+                                   pos     => 0,
+                                   events  => {},
+                                   tstart  => $ts,
+                                   tend    => $te,
+                                 };
+
+      return _caldavReportNext ($hash);
+  }
+
+  _caldavError ($hash, qq{The operation "$opmode" is not supported by backend caldav}, 100);
+
+return;
+}
+
+#############################################################################################
+#  nächsten REPORT (ein Kalender je Request) senden bzw. Abschluss wenn alle abgerufen sind
+#############################################################################################
+sub _caldavReportNext {
+  my $hash = shift;
+  my $st   = $hash->{HELPER}{CDSTATE} // return;
+
+  if ($st->{pos} >= scalar @{$st->{ids}}) {
+      return _caldavFinishTasks  ($hash) if($st->{opmode} eq 'todolist');
+      return _caldavFinishEvents ($hash);
+  }
+
+  my $calid = $st->{ids}[$st->{pos}];
+  my $tasks = $st->{opmode} eq 'todolist';
+  my $path  = '/calendars/'._urlEsc($st->{user}).'/'._urlEsc($calid).'/';
+  
+  for my $cal (values %{$hash->{HELPER}{CALENDARS} // {}}) {
+      next if($cal->{id} ne $calid || !defined $cal->{href});
+      my $href = $cal->{href};
+      $href    =~ s{^https?://[^/]+}{}i;
+      my $base = $hash->{HELPER}{DAVPATH};
+      
+      if (index($href, "$base/") == 0) {
+          $path = substr ($href, length($base));
+      }
+      
+      last;
+  }
+
+return _caldavRequest ($hash, { method => 'REPORT',
+                                path   => $path,
+                                depth  => 1,
+                                body   => $tasks ? _caldavTaskReportBody() : _caldavReportBody ($st->{tstart}, $st->{tend}),
+                                step   => 'report',
+                                calid  => $calid,
+                              }
+                      );
+}
+
+#############################################################################################
+#  HTTP-Request an den CalDAV-Server (nicht blockierend)
+#############################################################################################
+sub _caldavRequest {
+  my $hash = shift;
+  my $req  = shift;
+  my $name = $hash->{NAME};
+  my $to   = AttrVal ($name, 'timeout', 20);
+
+  my ($ok, $user, $pw) = getCredentials ($hash, 0, "credentials", $splitstr);
+
+  if (!$ok) {
+      _caldavError ($hash, qq{Credentials could not be read. Set them with "set $name credentials <username> <password>"}, 401);
+      return;
+  }
+
+  $user = encode ('UTF-8', $user) if(utf8::is_utf8($user));
+  $pw   = _decodeSpecChars ($pw);                                                  # getCredentials liefert das Passwort URL-kodiert (für Synology) -> zurückwandeln
+  $pw   = encode ('UTF-8', $pw)   if(utf8::is_utf8($pw));
+
+  my $auth = encode_base64 ($user.':'.$pw, '');
+  my $url  = $hash->{PROTOCOL}.'://'.$hash->{SERVERADDR}.':'.$hash->{SERVERPORT}.$hash->{HELPER}{DAVPATH}.$req->{path};
+  my $hdr  = join "\r\n", "Authorization: Basic $auth",
+                          "Depth: ".($req->{depth} // 0),
+                          'Content-Type: application/xml; charset=utf-8',
+                          'Accept: application/xml, text/xml';
+
+  Log3 ($name, 4, "$name - Call-Out: $req->{method} $url");
+  Log3 ($name, 5, "$name - HTTP-Call will be done with timeout: $to s, request body:\n".$req->{body});
+
+  HttpUtils_NonblockingGet ({ url      => $url,
+                              timeout  => $to,
+                              hash     => $hash,
+                              method   => $req->{method},
+                              header   => $hdr,
+                              data     => $req->{body},
+                              step     => $req->{step},
+                              calid    => $req->{calid},
+                              callback => \&FHEM::SSCal::caldavOp_parse
+                            }
+                          );
+
+return;
+}
+
+#############################################################################################
+#  Callback von _caldavRequest
+#############################################################################################
+sub caldavOp_parse {
+  my ($param, $err, $xml) = @_;
+  my $hash = $param->{hash};
+  my $name = $hash->{NAME};
+  my $code = $param->{code} // 0;
+  my $step = $param->{step} // '';
+  my $st   = $hash->{HELPER}{CDSTATE};
+
+  if (!$st) {                                                                      # Operation wurde zwischenzeitlich abgebrochen
+      Log3 ($name, 4, "$name - CalDAV response of step >$step< ignored, no operation is running");
+      return;
+  }
+
+  if (($err // '') ne '') {
+      _caldavError ($hash, $err, 'none');
+      return;
+  }
+
+  my %msg = (
+      401 => 'Authentication failed (HTTP 401). Check username and password (Nextcloud: use an app password).',
+      403 => 'Access forbidden (HTTP 403).',
+      404 => 'Calendar or DAV path not found (HTTP 404). Check the definition (path) and the calendar selection.',
+      429 => 'Too many requests (HTTP 429). The server may have throttled this client (Nextcloud brute-force protection).',
+  );
+
+  if ($code != 207) {
+      _caldavError ($hash, ($msg{$code} // "Unexpected HTTP status $code"), $code);
+      return;
+  }
+
+  Log3 ($name, 5, "$name - CalDAV response (step $step):\n".$xml) if(AttrVal ($name, 'verbose', 3) >= 5);
+
+  if ($step eq 'listcal') {
+      my @cals = _caldavParseCalendars ($xml);
+      _caldavPublishCalendars ($hash, \@cals);
+      return;
+  }
+
+  if ($step eq 'report') {
+      my $calid = $param->{calid};
+      my $tasks = $st->{opmode} eq 'todolist';
+      my @ev    = eval { $tasks ? _caldavParseTasks ($xml, $calid) : _caldavParseEvents ($xml, $calid, _localTzName()) };
+
+      if ($@) {
+          _caldavError ($hash, "Error while parsing the CalDAV response of calendar \"$calid\": ".(split(" at ", $@))[0], 'none');
+          return;
+      }
+
+      Log3 ($name, 4, "$name - Calendar \"$calid\": ".scalar(@ev)." entries received");
+
+      $st->{events}{$calid} = \@ev;
+      $st->{pos}++;
+
+      _caldavReportNext ($hash);
+      return;
+  }
+
+  _caldavError ($hash, "Unknown CalDAV step >$step<", 'none');
+
+return;
+}
+
+#############################################################################################
+#  alle Kalender abgerufen -> Events in die Pipeline übergeben (wie Synology-Opmode eventlist)
+#############################################################################################
+sub _caldavFinishEvents {
+  my $hash = shift;
+  my $name = $hash->{NAME};
+  my $am   = AttrVal ($name, 'asyncMode', 0);
+  my $st   = delete $hash->{HELPER}{CDSTATE} // return;
+
+  delete $data{SSCal}{$name}{eventlist};                                           # zentrales Event/ToDo Hash löschen
+  delete $data{SSCal}{$name}{vcalendar};                                           # zentrales VCALENDAR Hash löschen
+
+  $hash->{eventlist} = { success => 1, data => $st->{events} };                    # gleiche Struktur wie die Antwort der Synology-API
+
+  if ($am) {                                                                       # Extrahieren der Events asynchron (nicht-blockierend)
+      Log3 ($name, 4, "$name - Event parse mode: asynchronous");
+      my $timeout = AttrVal ($name, 'timeout', 20) + 180;
+
+      $hash->{HELPER}{RUNNING_PID}           = BlockingCall ("FHEM::SSCal::extractEventlist", $name, "FHEM::SSCal::createReadings", $timeout, "FHEM::SSCal::blockingTimeout", $hash);
+      $hash->{HELPER}{RUNNING_PID}{loglevel} = 5 if($hash->{HELPER}{RUNNING_PID});
+  }
+  else {                                                                           # Extrahieren der Events synchron (blockierend)
+      Log3 ($name, 4, "$name - Event parse mode: synchronous");
+      extractEventlist ($name);
+  }
+
+return;
+}
+
+#############################################################################################
+# Übergabe an dieselbe Aufgabenaufbereitung wie beim Synology-Backend.
+#############################################################################################
+sub _caldavFinishTasks {
+  my $hash = shift;
+  my $name = $hash->{NAME};
+  my $st   = delete $hash->{HELPER}{CDSTATE} // return;
+
+  my $due      = AttrVal ($name, 'filterDueTask',      3);
+  my $complete = AttrVal ($name, 'filterCompleteTask', 3);
+  
+  for my $list (values %{$st->{events}}) {
+      @$list = grep { my $hasdue = length($_->{due} // '') > 0;
+                      my $done = ($_->{percent_complete} // 0) >= 100;
+                      !($due == 1 && !$hasdue || $due == 2 && $hasdue || 
+                        $complete == 1 && !$done || $complete == 2 && $done)
+      } @$list;
+  }
+
+  delete $data{SSCal}{$name}{eventlist};
+  delete $data{SSCal}{$name}{vcalendar};
+  
+  $hash->{eventlist} = { success => 1, 
+                         data    => $st->{events},
+                       };
+
+  if (AttrVal ($name, 'asyncMode', 0)) {
+      my $timeout                            = AttrVal ($name, 'timeout', 20) + 180;
+      $hash->{HELPER}{RUNNING_PID}           = BlockingCall ("FHEM::SSCal::extractToDolist", $name, "FHEM::SSCal::createReadings", $timeout, "FHEM::SSCal::blockingTimeout", $hash);
+      $hash->{HELPER}{RUNNING_PID}{loglevel} = 5 if($hash->{HELPER}{RUNNING_PID});
+  }
+  else {
+      extractToDolist ($name);
+  }
+  
+return;
+}
+
+#############################################################################################
+#  Kalenderliste verarbeiten: HELPER{CALENDARS}, Auswahlliste usedCalendars, Popup
+#############################################################################################
+sub _caldavPublishCalendars {
+  my $hash = shift;
+  my $cals = shift;
+  my $name = $hash->{NAME};
+
+  delete $hash->{HELPER}{CDSTATE};
+
+  my %calendars;
+  my $list = q{};
+
+  my $out  = "<html>";
+  $out    .= "<b>CalDAV Calendar List</b> <br><br>";
+  $out    .= "<table class=\"roomoverview\" style=\"text-align:left; border:1px solid; padding:5px; border-spacing:5px; margin-left:auto; margin-right:auto;\">";
+  $out    .= "<tr><td> <b>Calendar</b> </td><td> <b>ID</b> </td><td> <b>Type</b> </td><td> <b>Components</b> </td><td> <b>Description</b> </td></tr>";
+  $out    .= "<tr><td>  </td><td> </td><td> </td><td> </td><td> </td></tr>";
+
+  for my $c (@{$cals}) {
+      my $dnm = _enc ($c->{displayname});
+      next if($dnm eq '');
+
+      my $event = grep { $_ eq 'VEVENT' } @{$c->{comps}};
+      my $todo  = grep { $_ eq 'VTODO' } @{$c->{comps}};
+      
+      # Ohne supported-calendar-component-set sind beide Typen möglich.
+      my $typ  = $event && !$todo          ? 'Event' 
+               : $todo  && !$event         ? 'ToDo'
+               : $hash->{MODEL} eq 'Tasks' ? 'ToDo' 
+               : 'Event';
+               
+      my $comp = join ',', @{$c->{comps}};
+      my $des  = _enc ($c->{description} // '');
+
+      $calendars{$dnm}{id}          = $c->{id};
+      $calendars{$dnm}{href}        = $c->{href};
+      $calendars{$dnm}{description} = $des;
+      $calendars{$dnm}{type}        = $typ;
+      $calendars{$dnm}{components}  = $comp;
+      $calendars{$dnm}{ctag}        = $c->{ctag};
+
+      $list .= "," if($list);
+      $list .= $dnm;
+      $out  .= "<tr><td> $dnm </td><td> $c->{id} </td><td> $typ </td><td> $comp </td><td> $des </td></tr>";
+  }
+
+  $out .= "</table>";
+  $out .= "</html>";
+
+  $hash->{HELPER}{CALENDARS}  = \%calendars if(%calendars);
+  $hash->{HELPER}{CALFETCHED} = 1;
+
+  my @newa;
+  my @deva = split " ", $modules{$hash->{TYPE}}{AttrList};
+
+  for (@deva) {
+      push @newa, $_ if($_ !~ /usedCalendars:/x);
+  }
+
+  $list =~ s/\s/#/gx if($list);
+
+  push @newa, ($list ? "usedCalendars:multiple-strict,$list " : "usedCalendars:--no#Calendar#selectable--");
+
+  $hash->{".AttrList"} = join " ", @newa;                                          # Device spezifische AttrList, überschreibt Modul AttrList !
+
+  if ($hash->{HELPER}{CL} && $hash->{HELPER}{CL}{1}) {
+      asyncOutput ($hash->{HELPER}{CL}{1}, "$out");
+  }
+
+  delete $hash->{HELPER}{CL};
+
+  checkSendRetry ($name, 0, $queueStartFn);
+
+  readingsBeginUpdate         ($hash);
+  readingsBulkUpdateIfChanged ($hash, "Errorcode", "none");
+  readingsBulkUpdateIfChanged ($hash, "Error",     "none");
+  readingsBulkUpdate          ($hash, "state",     "done");
+  readingsEndUpdate           ($hash, 1);
+
+return;
+}
+
+#############################################################################################
+#  Fehlerausstieg CalDAV: Readings setzen, Queue-Eintrag erneut einplanen bzw. sperren
+#  (Errorcodes 400/401 sind in checkSendRetry als dauerhafte Fehler hinterlegt)
+#############################################################################################
+sub _caldavError {
+  my $hash = shift;
+  my $err  = shift // 'unknown error';
+  my $code = shift // 'none';
+  my $name = $hash->{NAME};
+
+  delete $hash->{HELPER}{CDSTATE};
+
+  Log3 ($name, 2, "$name - ERROR - $err");
+
+  setReadingErrorState ($hash, $err, $code);
+  checkSendRetry       ($name, 1, $queueStartFn);
+
+return;
+}
+
+#############################################################################################
+#  Request-Bodies
+#############################################################################################
+sub _caldavPropfindBody {
+
+return qq{<?xml version="1.0" encoding="utf-8"?>\n}.
+       qq{<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/">}.
+       qq{<d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><c:calendar-description/><cs:getctag/></d:prop>}.
+       qq{</d:propfind>};
+}
+
+#  $from / $to: Epoch-Sekunden; <c:expand> lässt den Server Serientermine in Einzelinstanzen auflösen
+sub _caldavReportBody {
+  my ($from, $to) = @_;
+
+  my $s = strftime "%Y%m%dT%H%M%SZ", gmtime($from);
+  my $e = strftime "%Y%m%dT%H%M%SZ", gmtime($to);
+
+return qq{<?xml version="1.0" encoding="utf-8"?>\n}.
+       qq{<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">}.
+       qq{<d:prop><d:getetag/><c:calendar-data><c:expand start="$s" end="$e"/></c:calendar-data></d:prop>}.
+       qq{<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">}.
+       qq{<c:time-range start="$s" end="$e"/>}.
+       qq{</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>};
+}
+
+# Ohne Zeitfilter abfragen, damit auch Aufgaben ohne DUE enthalten sind.
+sub _caldavTaskReportBody {
+return qq{<?xml version="1.0" encoding="utf-8"?>\n}.
+       qq{<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">}.
+       qq{<d:prop><d:getetag/><c:calendar-data/></d:prop>}.
+       qq{<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VTODO"/>}.
+       qq{</c:comp-filter></c:filter></c:calendar-query>};
+}
+
+#############################################################################################
+#  XML-Hilfen. sabre kodiert CR als &#13; und Anführungszeichen als &quot;
+#############################################################################################
+sub _xmlUnescape {
+  my $s = shift // return q{};
+
+  $s =~ s/&#x([0-9A-Fa-f]+);/chr(hex($1))/ge;
+  $s =~ s/&#(\d+);/chr($1)/ge;
+  $s =~ s/&lt;/</g;
+  $s =~ s/&gt;/>/g;
+  $s =~ s/&quot;/"/g;
+  $s =~ s/&apos;/'/g;
+  $s =~ s/&amp;/&/g;                                                               # immer zuletzt
+
+return $s;
+}
+
+#  Antwort (Bytes aus HttpUtils) in einen Zeichenstring wandeln
+sub _toChars {
+  my $x = shift // return q{};
+
+return utf8::is_utf8($x) ? $x : decode ('UTF-8', $x);
+}
+
+#  DAV multistatus in Responses zerlegen. Nur propstat-Blöcke mit Status 200 zählen
+#  (404-Blöcke für nicht vorhandene Properties werden verworfen). Namespace-Präfixe sind beliebig.
+sub _davResponses {
+  my $xml = shift;
+  my @res;
+
+  while ($xml =~ m{<(?:\w+:)?response\b[^>]*>(.*?)</(?:\w+:)?response>}gs) {
+      my $blk        = $1;
+      my ($href)     = $blk =~ m{<(?:\w+:)?href>(.*?)</(?:\w+:)?href>}s;
+      next if(!defined $href);
+
+      my @ok;
+      while ($blk =~ m{<(?:\w+:)?propstat\b[^>]*>(.*?)</(?:\w+:)?propstat>}gs) {
+          my $ps = $1;
+          next if($ps !~ m{<(?:\w+:)?status>[^<]*\s200\s[^<]*</(?:\w+:)?status>}s);
+          my ($p) = $ps =~ m{<(?:\w+:)?prop>(.*?)</(?:\w+:)?prop>}s;
+          push @ok, $p if(defined $p);
+      }
+
+      push @res, { href => _xmlUnescape ($href), prop => join ('', @ok) };
+  }
+
+return @res;
+}
+
+#############################################################################################
+#  PROPFIND-Antwort -> Liste der Kalender. inbox/outbox/trashbin haben kein <cal:calendar/>
+#  in resourcetype und werden dadurch ausgefiltert.
+#############################################################################################
+sub _caldavParseCalendars {
+  my $xml = _toChars (shift);
+  my @cals;
+
+  for my $r (_davResponses ($xml)) {
+      my ($rt) = $r->{prop} =~ m{<(?:\w+:)?resourcetype>(.*?)</(?:\w+:)?resourcetype>}s;
+      next if(!defined $rt || $rt !~ m{<(?:\w+:)?calendar\s*/>});
+
+      my ($dn)   = $r->{prop} =~ m{<(?:\w+:)?displayname>(.*?)</(?:\w+:)?displayname>}s;
+      my ($ds)   = $r->{prop} =~ m{<(?:\w+:)?calendar-description>(.*?)</(?:\w+:)?calendar-description>}s;
+      my ($set)  = $r->{prop} =~ m{<(?:\w+:)?supported-calendar-component-set>(.*?)</(?:\w+:)?supported-calendar-component-set>}s;
+      my ($ctag) = $r->{prop} =~ m{<(?:\w+:)?getctag>(.*?)</(?:\w+:)?getctag>}s;
+
+      my @comps;
+      push @comps, $1 while (($set // '') =~ m{<(?:\w+:)?comp\s+name="([^"]+)"}g);
+
+      (my $path = $r->{href}) =~ s{/+$}{};
+      my $id = (split '/', $path)[-1];
+
+      push @cals, { id          => $id,
+                    href        => $r->{href},
+                    displayname => _xmlUnescape ($dn // $id),
+                    description => _xmlUnescape ($ds // ''),
+                    comps       => \@comps,
+                    ctag        => _xmlUnescape ($ctag // ''),
+                  };
+  }
+
+return @cals;
+}
+
+#############################################################################################
+#                           Liste Kalender Events erstellen  
+#############################################################################################
+sub _caldavParseEvents {
+  my ($xml, $calid, $tz) = @_;
+  $xml = _toChars ($xml);
+
+  my @events;
+
+  for my $r (_davResponses ($xml)) {
+      my ($cd)   = $r->{prop} =~ m{<(?:\w+:)?calendar-data[^>]*>(.*?)</(?:\w+:)?calendar-data>}s or next;
+      my ($etag) = $r->{prop} =~ m{<(?:\w+:)?getetag>(.*?)</(?:\w+:)?getetag>}s;
+
+      my $ics = $cd =~ m{^\s*<!\[CDATA\[(.*)\]\]>\s*$}s ? $1 : _xmlUnescape ($cd);
+
+      push @events, _icsEvents ($ics, { href  => $r->{href},
+                                        etag  => _xmlUnescape ($etag // ''),
+                                        calid => $calid,
+                                        tz    => $tz
+                                      }
+                               );
+  }
+
+return sort { $a->{dtstart} cmp $b->{dtstart} } @events;
+}
+
+#############################################################################################
+#                           Liste Kalender Tasks erstellen  
+#############################################################################################
+sub _caldavParseTasks {
+  my ($xml, $calid) = @_;
+  my @tasks;
+  
+  for my $r (_davResponses (_toChars($xml))) {
+      my ($cd) = $r->{prop} =~ m{<(?:\w+:)?calendar-data[^>]*>(.*?)</(?:\w+:)?calendar-data>}s or next;
+      my $ics  = $cd =~ m{^\s*<!\[CDATA\[(.*)\]\]>\s*$}s ? $1 : _xmlUnescape ($cd);
+      my @lines;
+      
+      for my $line (split /\r?\n/, $ics) {
+          if ($line =~ /^[ \t]/ && @lines) { $lines[-1] .= substr($line, 1); }
+          else                             { push @lines, $line; }
+      }
+      
+      my ($task, $nested, $alarm);
+      
+      for my $line (@lines) {
+          if (uc($line) eq 'BEGIN:VTODO') { $task = {}; $nested = 0; next; }
+          next if(!$task);
+          
+          if (uc($line) eq 'END:VTODO' && !$nested) {
+              my ($due) = _icsDT($task->{DUE}{val}, $task->{DUE}{params} // {});
+              my $tz    = $task->{DUE}{params}{TZID} // '';
+              $due      = "TZID=$tz:$due" if(defined $due && $tz ne '' && ($task->{DUE}{val} // '') !~ /Z$/);
+              
+              if (uc($task->{STATUS}{val} // '') eq 'CANCELLED') { 
+                  $task = undef; next; 
+              }
+              
+              my ($start)  = _icsDT($task->{DTSTART}{val}, $task->{DTSTART}{params} // {});
+              my $starttz  = $task->{DTSTART}{params}{TZID} // '';
+              $start       = "TZID=$starttz:$start" if(defined $start && $starttz ne '' && ($task->{DTSTART}{val} // '') !~ /Z$/);
+              my $complete = uc($task->{STATUS}{val} // '') eq 'COMPLETED' || $task->{COMPLETED};
+              my $percent  = $task->{'PERCENT-COMPLETE'}{val} // ($complete ? 100 : 0);
+              $percent     = 100 if($complete);
+              
+              (my $id = $r->{href}) =~ s{^.*/}{};
+              $id     =~ s/\.ics$//i;
+              
+              push @tasks, { summary         => _textUnescape($task->{SUMMARY}{val}),
+                             description     => _textUnescape($task->{DESCRIPTION}{val}),
+                             location        => _textUnescape($task->{LOCATION}{val}),
+                             task_start      => $start // '', task_alarms => $task->{alarms} // [],
+                             due             => $due // '', percent_complete => $percent,
+                             ical_uid        => $task->{UID}{val} // '', evt_id => $id,
+                             original_cal_id => $calid, is_repeat_evt => 0 };
+              $task = undef;
+              next;
+          }
+          
+          if ($line =~ /^BEGIN:/i) {
+              $alarm = {} if(!$nested && uc($line) eq 'BEGIN:VALARM');
+              $nested++;
+              next;
+          }
+          
+          if ($line =~ /^END:/i) {
+              if ($nested == 1 && uc($line) eq 'END:VALARM' && $alarm) {
+                  push @{$task->{alarms}}, $alarm->{trigger} if($alarm->{trigger});
+                  $alarm = undef;
+              }
+              
+              $nested-- if($nested);
+              next;
+          }
+          
+          my ($key, $params, $val) = $line =~ /^([A-Za-z0-9-]+)((?:;(?:[^;:"]|"[^"]*")*)*):(.*)$/s or next;
+          my %p;
+          
+          for my $part (split /;/, $params) {
+              next if($part eq '');
+              my ($k, $v) = split /=/, $part, 2;
+              $v //= '';
+              $v =~ s/^"|"$//g;
+              $p{uc $k} = $v;
+          }
+          
+          if ($nested) {
+              $alarm->{trigger} = { val => $val, params => \%p } if($nested == 1 && $alarm && uc($key) eq 'TRIGGER');
+              next;
+          }
+          
+          $task->{uc $key} = { val => $val, params => \%p };
+      }
+  }
+  
+return @tasks;
+}
+
+#############################################################################################
+#                       Kalender Tasks Alarme extrahieren  
+#############################################################################################
+sub _caldavTaskAlarmTimes {
+  my ($hash, $task) = @_;
+  my @times;
+  
+  for my $trigger (@{$task->{task_alarms} // []}) {
+      my $value = $trigger->{val} // '';
+      my $p     = $trigger->{params} // {};
+      my $type  = uc($p->{VALUE} // 'DURATION');
+      my $time;
+  
+      if ($type eq 'DATE-TIME') {
+          my ($dt) = _icsDT($value, $p);
+          next if(!defined $dt);
+          $dt = "TZID=$p->{TZID}:$dt" if($p->{TZID} && $value !~ /Z$/);
+          (undef, undef, undef, undef, $time) = explodeDateTime ($hash, $dt, 0, 0, 0);
+      }
+      elsif ($type eq 'DURATION') {
+          my $related = uc($p->{RELATED} // 'START');
+          my $base    = $related eq 'END' ? $task->{due}
+                      : $related eq 'START' ? $task->{task_start} 
+                      : '';
+                      
+          my $offset = _durationSecs($value);
+          next if(!$base || !defined $offset);
+          
+          my (undef, undef, undef, undef, $epoch) = explodeDateTime($hash, $base, 0, 0, 0);
+          $time = $epoch + $offset if(defined $epoch && $epoch);
+      }
+      
+      push @times, $time if(defined $time && $time);
+  }
+  
+  my %seen;
+  
+return sort { $a <=> $b } grep { !$seen{$_}++ } @times;
+}
+
+#############################################################################################
+#  iCal TEXT-Werte (RFC 5545 3.3.11): \n \N -> Zeilenumbruch, \, \; \\ -> Zeichen
+#############################################################################################
+sub _textUnescape {
+  my $s = shift // return q{};
+
+  $s =~ s/\\([nN,;\\])/$1 =~ m{[nN]} ? "\n" : $1/ge;
+
+return $s;
+}
+
+#############################################################################################
+#  Dauer (RFC 5545 DURATION) in Sekunden, z.B. P1D, PT15M, -P1DT2H30M, P1W, -P1W2D
+#############################################################################################
+sub _durationSecs {
+  my $d = shift // return;
+
+  return if($d !~ /\d/x);
+
+  my ($sign,$w,$dd,$h,$m,$s) = $d =~ /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/x or return;
+  my $secs = ($w//0)*604800 + ($dd//0)*86400 + ($h//0)*3600 + ($m//0)*60 + ($s//0);
+
+return (($sign // '') eq '-') ? -$secs : $secs;
+}
+
+#############################################################################################
+#  iCal Datum/Zeit -> lokales Format YYYYMMDDTHHMMSS (wie von der Synology-API geliefert)
+#  Rückgabe: (Wert, ist_Ganztag)
+#    VALUE=DATE         -> YYYYMMDDT000000, Ganztag
+#    ...Z (UTC)         -> in lokale Serverzeit umgerechnet (expand liefert UTC)
+#    ohne Z (floating)  -> unverändert als lokale Zeit gelesen
+#############################################################################################
+sub _icsDT {
+  my ($val, $params) = @_;
+  return if(!defined $val || $val eq '');
+
+  if (($params->{VALUE} // '') eq 'DATE' || $val =~ /^\d{8}$/x) {
+      my ($d) = $val =~ /^(\d{8})/x;
+      return ($d.'T000000', 1);
+  }
+
+  my ($y,$mo,$d,$h,$mi,$s,$z) = $val =~ /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/x or return;
+
+  if ($z) {
+      my $ep = eval { timegm ($s, $mi, $h, $d, $mo-1, $y) } // return;
+      return (strftime ("%Y%m%dT%H%M%S", localtime($ep)), 0);
+  }
+
+return ($y.$mo.$d.'T'.$h.$mi.$s, 0);
+}
+
+#############################################################################################
+#  lokalen Zeitstempel "YYYYMMDDTHHMMSS" + Sekunden
+#############################################################################################
+sub _addSecs {
+  my ($dt, $secs) = @_;
+
+  my ($y,$mo,$d,$h,$mi,$s) = $dt =~ /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/x or return;
+  my $ep = eval { fhemTimeLocal ($s, $mi, $h, $d, $mo-1, $y-1900) } // return;
+
+return strftime ("%Y%m%dT%H%M%S", localtime($ep+$secs));
+}
+
+#############################################################################################
+#  ICS-Text -> Liste von Events. Ein .ics-Objekt kann nach expand MEHRERE VEVENT-Instanzen
+#  (gleiche UID) enthalten.
+#############################################################################################
+sub _icsEvents {
+  my ($ics, $ctx) = @_;
+  my @events;
+
+  my @lines;                                                                       # Unfolding (RFC 5545 3.1)
+  for my $l (split /\r?\n/x, $ics) {
+      if ($l =~ /^[ \t]/x && @lines) { $lines[-1] .= substr ($l, 1); }
+      else                           { push @lines, $l;              }
+  }
+
+  my ($ev, $alarm);
+
+  for my $l (@lines) {
+      next if($l eq '');
+
+      my ($name, $pstr, $val) = $l =~ /^([A-Za-z0-9-]+)((?:;(?:[^;:"]|"[^"]*")*)*):(.*)$/xs or next;
+      $name = uc $name;
+
+      if ($name eq 'BEGIN') {
+          if    ($val eq 'VEVENT')        { $ev = { alarms => [] }; $alarm = undef; }
+          elsif ($val eq 'VALARM' && $ev) { $alarm = {};                            }
+          next;
+      }
+
+      if ($name eq 'END') {
+          if ($val eq 'VALARM' && $ev && $alarm) { 
+              push @{$ev->{alarms}}, 
+              $alarm; 
+              $alarm = undef; 
+          }
+          
+          if ($val eq 'VEVENT' && $ev) { 
+              my $e = _icsBuildEvent ($ev, $ctx); 
+              push @events, $e if($e); 
+              $ev = undef; 
+          }
+          
+          next;
+      }
+
+      next if(!$ev);
+
+      my %params;                                                                  # ;KEY=VAL;KEY2=VAL2
+      
+      for my $p (split /;/x, $pstr) {
+          next if($p eq '');
+          my ($k, $v) = split /=/x, $p, 2;
+          $v          =~ s/^"|"$//gx if(defined $v);
+          $params{uc $k} = $v // '';
+      }
+
+      if ($alarm) {
+          $alarm->{TRIGGER} = { val => $val, params => \%params } if($name eq 'TRIGGER');
+          next;
+      }
+
+      $ev->{$name} = { val => $val, params => \%params };                          # bei doppelten Properties zählt die letzte
+  }
+
+return @events;
+}
+
+
+sub _icsBuildEvent {
+  my ($ev, $ctx) = @_;
+
+  return if(($ev->{STATUS}{val} // '') =~ /^CANCELLED$/ixs);                       # abgesagte Termine nicht anzeigen
+  return if(!$ev->{DTSTART});
+
+  my ($dtstart, $isall) = _icsDT ($ev->{DTSTART}{val}, $ev->{DTSTART}{params});
+  return if(!$dtstart);
+
+  my $dtend;
+
+  if ($ev->{DTEND}) {
+      ($dtend) = _icsDT ($ev->{DTEND}{val}, $ev->{DTEND}{params});
+  }
+  elsif ($ev->{DURATION}) {
+      my $ds = _durationSecs ($ev->{DURATION}{val});
+      $dtend = _addSecs ($dtstart, $ds) if(defined $ds);
+  }
+
+  $dtend //= $isall ? _addSecs ($dtstart, 86400) : $dtstart;                       # RFC 5545: ohne DTEND -> Ganztag 1 Tag, sonst Dauer 0
+
+  my $tzp = $ctx->{tz} ? 'TZID='.$ctx->{tz}.':' : '';
+  my @notify;
+
+  for my $a (@{$ev->{alarms}}) {
+      next if(!$a->{TRIGGER});
+      next if(($a->{TRIGGER}{params}{VALUE}   // 'DURATION') ne 'DURATION');       # absolute Alarme (DATE-TIME) werden nicht unterstützt
+      next if(($a->{TRIGGER}{params}{RELATED} // 'START')    ne 'START');          # nur Bezug auf den Beginn
+      push @notify, { time_value => $a->{TRIGGER}{val} };
+  }
+
+  (my $base = $ctx->{href} // '') =~ s{^.*/}{}x;
+  $base =~ s/\.ics$//ix;
+
+  my $location = _textUnescape ($ev->{LOCATION}{val});
+  my $geo      = $ev->{GEO}{val} // '';
+  my $gps;
+
+  # RFC 5545 GEO enthält Breitengrad und Längengrad, getrennt durch ein Semikolon.
+  if ($geo =~ /^\s*([+-]?\d+(?:\.\d+)?)\s*;\s*([+-]?\d+(?:\.\d+)?)\s*$/x) {
+      my ($lat, $lng) = ($1, $2);
+      if ($lat >= -90 && $lat <= 90 && $lng >= -180 && $lng <= 180) {
+          $gps = { address => $location, gps => { lat => $lat, lng => $lng } };
+      }
+  }
+
+return { summary            => _textUnescape ($ev->{SUMMARY}{val}),
+         description        => _textUnescape ($ev->{DESCRIPTION}{val}),
+         location           => $location,
+         (defined $gps ? (gps => $gps) : ()),
+         dtstart            => $tzp.$dtstart,
+         dtend              => $tzp.$dtend,
+         is_all_day         => $isall ? 1 : 0,
+         is_repeat_evt      => 0,                                                  # expand liefert Einzelinstanzen -> kein Serienhandling im Modul nötig
+         ical_uid           => $ev->{UID}{val} // '',
+         evt_id             => $base,                                              # Resource-Name (Instanzen einer Serie teilen sich den Namen)
+         original_cal_id    => $ctx->{calid} // '',
+         evt_notify_setting => \@notify,
+         evt_ical           => '',                                                 # kein iCal-Extrakt nötig (keine EXDATE-/Serienauswertung)
+         caldav_href        => $ctx->{href} // '',
+         caldav_etag        => $ctx->{etag} // '',
+       };
+}
+
+#############################################################################################
+#  Hilfsfunktionen
+#############################################################################################
+
+#  Gegenstück zu SMUtils::encodeSpecChars (%, Leerzeichen, #, &, +, /, =, ? werden dort kodiert)
+sub _decodeSpecChars {
+  my $s = shift // return q{};
+
+  $s =~ s/%([0-9a-fA-F]{2})/chr(hex($1))/ge;
+
+return $s;
+}
+
+#  URL-Pfadsegment kodieren (RFC 3986)
+sub _urlEsc {
+  my $s = shift // return q{};
+
+  $s = encode ('UTF-8', $s) if(utf8::is_utf8($s));
+  $s =~ s/([^A-Za-z0-9\-._~])/sprintf ("%%%02X", ord($1))/ge;
+
+return $s;
+}
+
+#  Name der lokalen Zeitzone (IANA) für die Anzeige im Reading "timezone"
+sub _localTzName {
+  return $ENV{TZ} if($ENV{TZ} && $ENV{TZ} =~ m{^[A-Za-z_]+/[A-Za-z0-9_+\-/]+$}x);
+
+  if (open (my $fh, '<', '/etc/timezone')) {
+      my $tz = <$fh>;
+      close $fh;
+      if (defined $tz) { chomp $tz; return $tz if($tz =~ m{^\S+$}x); }
+  }
+
+  my $l = readlink ('/etc/localtime');
+  return $1 if($l && $l =~ m{zoneinfo/(.+)$}x);
+
+return 'local';
+}
+
+#############################################################################################
 #                                     Ausführung Operation
 #############################################################################################
 sub calOp {
-   my ($name) = @_;
-   my $hash   = $defs{$name};
-   my $prot   = $hash->{PROTOCOL};
-   my $addr   = $hash->{SERVERADDR};
-   my $port   = $hash->{SERVERPORT};
-   my $sid    = $hash->{HELPER}{SID};
-   my ($url,$timeout,$param,$error,$errorcode);
+  my ($name) = @_;
+  my $hash   = $defs{$name};
+  my $prot   = $hash->{PROTOCOL};
+  my $addr   = $hash->{SERVERADDR};
+  my $port   = $hash->{SERVERPORT};
+  my $sid    = $hash->{HELPER}{SID};
+  my ($url,$timeout,$param,$error,$errorcode);
 
-   my $idx    = $hash->{OPIDX};
-   my $opmode = $hash->{OPMODE};
-   my $method = $data{SSCal}{$name}{sendqueue}{entries}{$idx}{method};
-   my $api    = $data{SSCal}{$name}{sendqueue}{entries}{$idx}{api};
-   my $params = $data{SSCal}{$name}{sendqueue}{entries}{$idx}{params};
-   my $calapi = $data{SSCal}{$name}{calapi};
+  my $idx    = $hash->{OPIDX};
+  my $opmode = $hash->{OPMODE};
+  my $method = $data{SSCal}{$name}{sendqueue}{entries}{$idx}{method};
+  my $api    = $data{SSCal}{$name}{sendqueue}{entries}{$idx}{api};
+  my $params = $data{SSCal}{$name}{sendqueue}{entries}{$idx}{params};
+  my $calapi = $data{SSCal}{$name}{calapi};
 
-   Log3($name, 4, "$name - start SendQueue entry index \"$idx\" ($hash->{OPMODE}) for operation.");
+  Log3 ($name, 4, "$name - start SendQueue entry index \"$idx\" ($hash->{OPMODE}) for operation.");
 
-   $timeout = AttrVal($name, "timeout", 20);
+  $timeout = AttrVal($name, "timeout", 20);
 
-   Log3($name, 5, "$name - HTTP-Call will be done with timeout: $timeout s");
+  Log3 ($name, 5, "$name - HTTP-Call will be done with timeout: $timeout s");
 
-   $url = "$prot://$addr:$port/webapi/".$calapi->{$api}{PATH}."?api=".$calapi->{$api}{NAME}."&version=".$calapi->{$api}{VER}."&method=$method".$params."&_sid=$sid";
+  $url = "$prot://$addr:$port/webapi/".$calapi->{$api}{PATH}."?api=".$calapi->{$api}{NAME}."&version=".$calapi->{$api}{VER}."&method=$method".$params."&_sid=$sid";
 
-   if($opmode eq "deleteEventId" && $api eq "EVENT") {               # Workaround !!! Methode delete funktioniert nicht mit SYNO.Cal.Event version > 1
-       $url = "$prot://$addr:$port/webapi/".$calapi->{$api}{PATH}."?api=".$calapi->{$api}{NAME}."&version=1&method=$method".$params."&_sid=$sid";
-   }
+  if ($opmode eq "deleteEventId" && $api eq "EVENT") {                  # Workaround !!! Methode delete funktioniert nicht mit SYNO.Cal.Event version > 1
+      $url = "$prot://$addr:$port/webapi/".$calapi->{$api}{PATH}."?api=".$calapi->{$api}{NAME}."&version=1&method=$method".$params."&_sid=$sid";
+  }
 
-   my $part = $url;
-   if(AttrVal($name, "showPassInLog", "0") == 1) {
-       Log3($name, 4, "$name - Call-Out: $url");
-   }
-   else {
-       $part =~ s/$sid/<secret>/x;
-       Log3($name, 4, "$name - Call-Out: $part");
-   }
+  my $part = $url;
+  
+  if(AttrVal($name, "showPassInLog", "0") == 1) {
+      Log3 ($name, 4, "$name - Call-Out: $url");
+  }
+  else {
+      $part =~ s/$sid/<secret>/x;
+      Log3 ($name, 4, "$name - Call-Out: $part");
+  }
 
-   $param = {
-            url      => $url,
-            timeout  => $timeout,
-            hash     => $hash,
-            method   => "GET",
-            header   => "Accept: application/json",
-            callback => \&FHEM::SSCal::calOp_parse
-            };
+  $param = { url      => $url,
+             timeout  => $timeout,
+             hash     => $hash,
+             method   => "GET",
+             header   => "Accept: application/json",
+             callback => \&FHEM::SSCal::calOp_parse
+           };
 
-   HttpUtils_NonblockingGet ($param);
+  HttpUtils_NonblockingGet ($param);
 
 return;
 }
@@ -1312,7 +2342,7 @@ sub calOp_parse {                                                   ## no critic
    my ($ts,$data,$success,$error,$errorcode,$cherror,$r);
 
    if ($err ne "") {                                                              # wenn ein Fehler bei der HTTP Abfrage aufgetreten ist
-        Log3($name, 2, "$name - ERROR message: $err");
+        Log3 ($name, 2, "$name - ERROR message: $err");
 
         $errorcode = "none";
         $errorcode = "800" if($err =~ /:\smalformed\sor\sunsupported\sURL$/xs);
@@ -1337,13 +2367,13 @@ sub calOp_parse {                                                   ## no critic
 
         $data = decode_json($myjson);
 
-		_logDump ($name, 5, "$name - JSON returned: ", $data);
+        _logDump ($name, 5, "$name - JSON returned: ", $data);
 
         $success = $data->{'success'};
 
         if ($success) {
 
-            if ($opmode eq "listcal") {                                     	## no critic 'Cascading' # alle Kalender abrufen
+            if ($opmode eq "listcal") {                                         ## no critic 'Cascading' # alle Kalender abrufen
                 my %calendars = ();
                 my ($cals,$dnm,$typ,$oid,$des,$prv,$psi);
                 my $i    = 0;
@@ -1357,12 +2387,12 @@ sub calOp_parse {                                                   ## no critic
                 while ($data->{data}[$i]) {
                    $dnm = _enc($data->{data}[$i]{cal_displayname} // '');
 
-                   if (!defined $dnm || $dnm eq '') {                         	# Kalender ohne Anzeigenamen überspringen, $i MUSS vorher erhöht werden (sonst Endlosschleife)
-				       $i++;
+                   if (!defined $dnm || $dnm eq '') {                           # Kalender ohne Anzeigenamen überspringen, $i MUSS vorher erhöht werden (sonst Endlosschleife)
+                       $i++;
                        next;
                     }
 
-                    $typ = "";                                                 	# Typ je Durchlauf zurücksetzen
+                    $typ = "";                                                  # Typ je Durchlauf zurücksetzen
 
                     $typ = "Event" if($data->{data}[$i]{is_evt});
                     $typ = "ToDo"  if($data->{data}[$i]{is_todo});
@@ -1423,14 +2453,14 @@ sub calOp_parse {                                                   ## no critic
                 $hash->{eventlist} = $data;                             # Data-Hashreferenz im Hash speichern
 
                 if ($am) {                                              # Extrahieren der Events asynchron (nicht-blockierend)
-                    Log3($name, 4, "$name - Event parse mode: asynchronous");
+                    Log3 ($name, 4, "$name - Event parse mode: asynchronous");
                     my $timeout = AttrVal($name, "timeout", 20)+180;
 
                     $hash->{HELPER}{RUNNING_PID}           = BlockingCall("FHEM::SSCal::extractEventlist", $name, "FHEM::SSCal::createReadings", $timeout, "FHEM::SSCal::blockingTimeout", $hash);
                     $hash->{HELPER}{RUNNING_PID}{loglevel} = 5 if($hash->{HELPER}{RUNNING_PID});  # Forum #77057
                 }
                 else {                                                   # Extrahieren der Events synchron (blockierend)
-                    Log3($name, 4, "$name - Event parse mode: synchronous");
+                    Log3 ($name, 4, "$name - Event parse mode: synchronous");
                     extractEventlist ($name);
                 }
             }
@@ -1439,14 +2469,14 @@ sub calOp_parse {                                                   ## no critic
                 $hash->{eventlist} = $data;                              # Data-Hashreferenz im Hash speichern
 
                 if ($am) {                                               # Extrahieren der ToDos asynchron (nicht-blockierend)
-                    Log3($name, 4, "$name - Task parse mode: asynchronous");
+                    Log3 ($name, 4, "$name - Task parse mode: asynchronous");
                     my $timeout = AttrVal($name, "timeout", 20)+180;
 
                     $hash->{HELPER}{RUNNING_PID}           = BlockingCall("FHEM::SSCal::extractToDolist", $name, "FHEM::SSCal::createReadings", $timeout, "FHEM::SSCal::blockingTimeout", $hash);
                     $hash->{HELPER}{RUNNING_PID}{loglevel} = 5 if($hash->{HELPER}{RUNNING_PID});  # Forum #77057
                 }
                 else {                                                   # Extrahieren der ToDos synchron (blockierend)
-                    Log3($name, 4, "$name - Task parse mode: synchronous");
+                    Log3 ($name, 4, "$name - Task parse mode: synchronous");
                     extractToDolist ($name);
                 }
             }
@@ -1457,7 +2487,7 @@ sub calOp_parse {                                                   ## no critic
                 readingsBulkUpdate          ($hash, "state",      "done");
                 readingsEndUpdate           ($hash,1);
 
-                Log3($name, 3, "$name - All completed tasks were deleted from selected ToDo lists");
+                Log3 ($name, 3, "$name - All completed tasks were deleted from selected ToDo lists");
 
                 checkSendRetry ($name, 0, $queueStartFn);
             }
@@ -1468,7 +2498,7 @@ sub calOp_parse {                                                   ## no critic
                 readingsBulkUpdate          ($hash, "state",      "done");
                 readingsEndUpdate           ($hash,1);
 
-                Log3($name, 3, "$name - The specified event id was deleted");
+                Log3 ($name, 3, "$name - The specified event id was deleted");
 
                 # Queuedefinition sichern vor checkretry
                 my $idx = $hash->{OPIDX};
@@ -1497,7 +2527,7 @@ sub calOp_parse {                                                   ## no critic
             readingsBulkUpdate          ($hash,"state",     "Error");
             readingsEndUpdate           ($hash, 1);
 
-            Log3($name, 2, "$name - ERROR - Operation $opmode was not successful. Errorcode: $errorcode - $error");
+            Log3 ($name, 2, "$name - ERROR - Operation $opmode was not successful. Errorcode: $errorcode - $error");
 
             checkSendRetry ($name, 1, $queueStartFn);
         }
@@ -1512,21 +2542,21 @@ return;
 #############################################################################################
 #                    Extrahiert empfangene Kalendertermine (Events)
 #############################################################################################
-sub extractEventlist {                                    	## no critic 'complexity'
+sub extractEventlist {                                      ## no critic 'complexity'
   my $name = shift;
 
   my $hash = $defs{$name};
-  my $data = delete $hash->{eventlist};                   	# zentrales Eventhash löschen !
+  my $data = delete $hash->{eventlist};                     # zentrales Eventhash löschen !
   my $am   = AttrVal($name, "asyncMode", 0);
 
   my ($tz,$bdate,$btime,$bts,$edate,$etime,$ets,$ci,$bi,$ei,$startEndDiff,$excl,$es,$em,$eh);
   my ($nbdate,$nbtime,$nbts,$nedate,$netime,$nets);
   my @row_array;
 
-  my (undef,$tstart,$tend) = timeEdge    ($name);         	# Sollstart- und Sollendezeit der Kalenderereignisse ermitteln
+  my (undef,$tstart,$tend) = timeEdge    ($name);           # Sollstart- und Sollendezeit der Kalenderereignisse ermitteln
   my $datetimestart        = FmtDateTime ($tstart);
   my $datetimeend          = FmtDateTime ($tend);
-  my $n                    = 0;                           	# Zusatz f. lfd. Nr. zur Unterscheidung exakt zeitgleicher Events
+  my $n                    = 0;                             # Zusatz f. lfd. Nr. zur Unterscheidung exakt zeitgleicher Events
 
   for my $key (keys %{$data->{data}}) {
       my $i = 0;
@@ -1536,13 +2566,13 @@ sub extractEventlist {                                    	## no critic 'complex
           my $done          = 0;
           my $next          = 0;
           ($nbdate,$nedate) = ("","");
-          my $uid           = $data->{data}{$key}[$i]{ical_uid};          	# UID des Events
+          my $uid           = $data->{data}{$key}[$i]{ical_uid};            # UID des Events
           my $summary       = _enc($data->{data}{$key}[$i]{summary});
 
-          extractIcal ($name,$data->{data}{$key}[$i]);                    	# VCALENDAR Extrakt in {HELPER}{VCALENDAR} importieren
+          extractIcal ($name,$data->{data}{$key}[$i]);                      # VCALENDAR Extrakt in {HELPER}{VCALENDAR} importieren
 
           my $isallday                         = $data->{data}{$key}[$i]{is_all_day};
-          ($bi,$tz,$bdate,$btime,$bts,$excl)   = explodeDateTime ($hash, $data->{data}{$key}[$i]{dtstart}, 0, 0, 0);      	# Beginn des Events
+          ($bi,$tz,$bdate,$btime,$bts,$excl)   = explodeDateTime ($hash, $data->{data}{$key}[$i]{dtstart}, 0, 0, 0);        # Beginn des Events
           ($ei,undef,$edate,$etime,$ets,undef) = explodeDateTime ($hash, $data->{data}{$key}[$i]{dtend}, $isallday, 0, 0);  # Ende des Events
 
           my ($byear, $bmonth, $bmday) = $bdate =~ /(\d{4})-(\d{2})-(\d{2})/x;
@@ -1551,7 +2581,7 @@ sub extractEventlist {                                    	## no critic 'complex
           my ($eyear, $emonth, $emday) = $edate =~ /(\d{4})-(\d{2})-(\d{2})/x;
           $netime                      = $etime;
 
-          if ($isallday && ($bdate ne $edate) && $netime =~ /^00:59:59$/x) {                          						# Bugfix API - wenn is_all_day und an erster Stelle im 'data' Ergebnis des API-Calls ist Endedate/time nicht korrekt !
+          if ($isallday && ($bdate ne $edate) && $netime =~ /^00:59:59$/x) {                                                # Bugfix API - wenn is_all_day und an erster Stelle im 'data' Ergebnis des API-Calls ist Endedate/time nicht korrekt !
               ($es, $em, $eh, $emday, $emonth, $eyear, undef, undef, undef) = localtime($ets-=3600);
 
               $eyear  = sprintf("%02d", $eyear+=1900);
@@ -1615,25 +2645,25 @@ sub extractEventlist {                                    	## no critic 'complex
                       $freq = $p2;
                   }
 
-				  if ($p1 eq "COUNT") {                                                    # Event endet automatisch nach x Wiederholungen
+                  if ($p1 eq "COUNT") {                                                    # Event endet automatisch nach x Wiederholungen
                       $count = $p2;
                   }
 
-				  if ($p1 eq "INTERVAL") {                                                 # Wiederholungsintervall
+                  if ($p1 eq "INTERVAL") {                                                 # Wiederholungsintervall
                       $interval = $p2;
                   }
 
-				  if ($p1 eq "UNTIL") {                                                    # festes Intervallende angegeben
+                  if ($p1 eq "UNTIL") {                                                    # festes Intervallende angegeben
                       $until = $p2;
                       $until =~ s/[-:]//gx;
                       $uets  = (explodeDateTime ($hash, $until, 0, 0, 0))[4];
                   }
 
-				  if ($p1 eq "BYMONTHDAY") {                                               # Wiederholungseigenschaft -> Tag des Monats z.B. 13 (Tag 13)
+                  if ($p1 eq "BYMONTHDAY") {                                               # Wiederholungseigenschaft -> Tag des Monats z.B. 13 (Tag 13)
                       $bymonthday = $p2;
                   }
 
-				  if ($p1 eq "BYDAY") {                                                    # Wiederholungseigenschaft -> Wochentag z.B. 2WE,-1SU,4FR (kann auch Liste bei WEEKLY sein)
+                  if ($p1 eq "BYDAY") {                                                    # Wiederholungseigenschaft -> Wochentag z.B. 2WE,-1SU,4FR (kann auch Liste bei WEEKLY sein)
                       $byday = $p2;
                   }
               }
@@ -1933,7 +2963,7 @@ sub extractEventlist {                                    	## no critic 'complex
                           ($bi,undef,$nbdate,$nbtime,$nbts,$excl) = explodeDateTime ($hash, $byear.$bmonth.$bmday."T".$nbtime, 0, $uid, $dtstart);  # Beginn des Wiederholungsevents
                           ($ei,undef,$nedate,$netime,$nets,undef) = explodeDateTime ($hash, $eyear.$emonth.$emday."T".$netime, 0, $uid, $dtstart);  # Ende des Wiederholungsevents
 
-                          Log3($name, 5, "$name - WEEKLY event - Begin: $nbdate $nbtime, End: $nedate $netime");
+                          Log3 ($name, 5, "$name - WEEKLY event - Begin: $nbdate $nbtime, End: $nedate $netime");
 
                           ($ignore, $done, $n, $next) = evalTimeAndWrite ({ recurring   => 'WEEKLY',
                                                                             name        => $name,
@@ -1982,7 +3012,7 @@ sub extractEventlist {                                    	## no critic 'complex
                       ($bi,undef,$nbdate,$nbtime,$nbts,$excl) = explodeDateTime ($hash, $byear.$bmonth.$bmday."T".$nbtime, 0, $uid, $dtstart);  # Beginn des Wiederholungsevents
                       ($ei,undef,$nedate,$netime,$nets,undef) = explodeDateTime ($hash, $eyear.$emonth.$emday."T".$netime, 0, $uid, $dtstart);  # Ende des Wiederholungsevents
 
-                      Log3($name, 5, "$name - DAILY event - Begin: $nbdate $nbtime, End: $nedate $netime");
+                      Log3 ($name, 5, "$name - DAILY event - Begin: $nbdate $nbtime, End: $nedate $netime");
 
                       ($ignore, $done, $n, $next) = evalTimeAndWrite ({ recurring   => 'DAILY',
                                                                         name        => $name,
@@ -2055,9 +3085,9 @@ sub extractEventlist {                                    	## no critic 'complex
   my $rowlist = join('_ESC_', @row_array);
   $rowlist    = encode_base64($rowlist,"");
 
-  return "$name|$rowlist" if($am);                    	# asynchroner Mode mit BlockingCall
+  return "$name|$rowlist" if($am);                      # asynchroner Mode mit BlockingCall
 
-return createReadings ("$name|$rowlist");       		# synchoner Mode
+return createReadings ("$name|$rowlist");               # synchoner Mode
 }
 
 #############################################################################################
@@ -2075,7 +3105,7 @@ return $weekdayNum;
 #############################################################################################
 #                    Extrahiert empfangene Tasks aus ToDo-Kalender (Aufgabenliste)
 #############################################################################################
-sub extractToDolist {                               				## no critic 'complexity'
+sub extractToDolist {                                               ## no critic 'complexity'
   my ($name) = @_;
   my $hash   = $defs{$name};
   my $data   = delete $hash->{eventlist};
@@ -2086,7 +3116,7 @@ sub extractToDolist {                               				## no critic 'complexity
   my ($nbdate,$nbtime,$nbts,$nedate,$netime,$nets);
   my @row_array;
 
-  my (undef,$tstart,$tend) = timeEdge($name);       										# Sollstart- und Sollendezeit der Kalenderereignisse ermitteln
+  my (undef,$tstart,$tend) = timeEdge($name);                                                                       # Sollstart- und Sollendezeit der Kalenderereignisse ermitteln
   my $datetimestart        = FmtDateTime($tstart);
   my $datetimeend          = FmtDateTime($tend);
 
@@ -2095,16 +3125,23 @@ sub extractToDolist {                               				## no critic 'complexity
       my $i = 0;
 
       while ($data->{data}{$key}[$i]) {
-          my $ignore        = 0;
-          my $done          = 0;
-          ($nbdate,$nedate) = ("","");
-          my $uid           = $data->{data}{$key}[$i]{ical_uid};                          	# UID des Events
-          my $summary       = _enc($data->{data}{$key}[$i]{summary});
+          my $ignore  = 0;
+          my $done    = 0;
+          my $uid     = $data->{data}{$key}[$i]{ical_uid};                                                          # UID des Events
+          my $summary = _enc($data->{data}{$key}[$i]{summary});
+          my $task    = $data->{data}{$key}[$i];
+          my $begin   = _isCaldav($hash) ? ($task->{task_start} // '') : ($task->{due} // '');
+          my $due     = $task->{due} // '';
+          
+          ($nbdate, $nedate) = ("","");
+          my $endtz;
 
-          ($bi,$tz,$bdate,$btime,$bts,$excl)   = explodeDateTime ($hash, $data->{data}{$key}[$i]{due}, 0, 0, 0); 	# Fälligkeit des Tasks (falls gesetzt)
-          ($ei,undef,$edate,$etime,$ets,undef) = explodeDateTime ($hash, $data->{data}{$key}[$i]{due}, 0, 0, 0);    # Ende = Fälligkeit des Tasks (falls gesetzt)
+          ($bi,$tz,$bdate,$btime,$bts,$excl)    = explodeDateTime ($hash, $begin, 0, 0, 0);                         # Fälligkeit des Tasks (falls gesetzt)
+          ($ei,$endtz,$edate,$etime,$ets,undef) = explodeDateTime ($hash, $due,   0, 0, 0);                         # Ende = Fälligkeit des Tasks (falls gesetzt)
+          
+          $tz ||= $endtz;
 
-          if ($bdate && $edate) {                                               			# nicht jede Aufgabe hat Date / Time gesetzt
+          if ($bdate && $edate) {                                                                                   # nicht jede Aufgabe hat Date / Time gesetzt
               my ($byear, $bmonth, $bmday) = $bdate =~ /(\d{4})-(\d{2})-(\d{2})/x;
               $nbtime                      = $btime;
 
@@ -2112,7 +3149,7 @@ sub extractToDolist {                               				## no critic 'complexity
               $netime                      = $etime;
           }
 
-          if (!$data->{data}{$key}[$i]{is_repeat_evt}) {                         			# einmaliger Task (momentan gibt es keine Wiederholungstasks)
+          if (!$data->{data}{$key}[$i]{is_repeat_evt}) {                                                            # einmaliger Task (momentan gibt es keine Wiederholungstasks)
               Log3 ($name, 5, "$name - Single task Begin: $bdate, End: $edate") if($bdate && $edate);
 
               if (($ets && $ets < $tstart) || ($bts && $bts > $tend)) {
@@ -2145,7 +3182,7 @@ sub extractToDolist {                               				## no critic 'complexity
               next;
           }
 
-          if(!$done) {                                      # für Testzwecke mit $ignore = 0 und $done = 0
+          if (!$done) {                                                         # für Testzwecke mit $ignore = 0 und $done = 0
               $bdate = $nbdate ? $nbdate : $bdate;
               $btime = $nbtime ? $nbtime : $btime;
               $bts   = $nbts   ? $nbts   : $bts;
@@ -2285,7 +3322,7 @@ return ($ignore, $done, $n, $next);
 #         (Index aus BeginTimestamp + lfNr) , (Blockindex_Reading) , (Wert)
 #
 #############################################################################################
-sub writeValuesToArray {                                                   ## no critic 'complexity'
+sub writeValuesToArray {                                            ## no critic 'complexity'
   my ($argref)  = @_;
   my $name      = $argref->{name};
   my $n         = $argref->{eventno};
@@ -2302,21 +3339,21 @@ sub writeValuesToArray {                                                   ## no
 
   my $hash      = $defs{$name};
   my $lang      = AttrVal("global", "language", "EN");
-  my $ts        = time();                                                  # Istzeit Timestamp
-  my $om        = $hash->{OPMODE};                                         # aktuelle Operation Mode
+  my $ts        = time();                                                           # Istzeit Timestamp
+  my $om        = $hash->{OPMODE};                                                  # aktuelle Operation Mode
   my $status    = "initialized";
   my ($val,$uts,$td,$dleft,$bWday,$chts);
 
   my ($upcoming,$alarmed,$started,$ended) = (0,0,0,0);
 
-  $upcoming = isUpcoming ($ts,0,$bts);                                     # initiales upcoming
-  $started  = isStarted  ($ts,$bts,$ets);
-  $ended    = isEnded    ($ts,$ets);
+  $upcoming = isUpcoming ($ts, 0, $bts);                                            # initiales upcoming
+  $started  = isStarted  ($ts, $bts, ($om eq 'todolist' && !$ets) ? undef : $ets);
+  $ended    = isEnded    ($ts, $ets);
 
-  if($bdate && $btime) {
+  if ($bdate && $btime) {
       push(@$aref, $bts+$n." 05_Begin "  .$bdate." ".$btime."\n");
-      my ($ny,$nm,$nd,undef) = split(/[\s-]/x, TimeNow());                         # Datum Jetzt
-      my ($by,$bm,$bd)       = split("-", $bdate);                                 # Beginn Datum
+      my ($ny,$nm,$nd,undef) = split(/[\s-]/x, TimeNow());                          # Datum Jetzt
+      my ($by,$bm,$bd)       = split("-", $bdate);                                  # Beginn Datum
       my $ntimes             = fhemTimeLocal(00, 00, 00, $nd, $nm-1, $ny-1900);
       my $btimes             = fhemTimeLocal(00, 00, 00, $bd, $bm-1, $by-1900);
       if($btimes >= $ntimes) {
@@ -2339,6 +3376,23 @@ sub writeValuesToArray {                                                   ## no
   push(@$aref, $bts+$n." 20_daysLeft "     .$dleft."\n")              if(defined $dleft);
   push(@$aref, $bts+$n." 25_daysLeftLong " ."in ".$dleft." Tagen\n")  if(defined $dleft);
   push(@$aref, $bts+$n." 30_Weekday "      .$bWday."\n")              if(defined $bWday);
+  
+  # CalDAV-Aufgabenalarme separat verarbeiten. Die Hilfsfelder dürfen
+  # anschließend nicht durch die allgemeine Reading-Schleife laufen.
+  if ($om eq 'todolist' && exists $vh->{task_alarms}) {
+      my @times = _caldavTaskAlarmTimes ($hash, $vh);
+      my $width = length(scalar @times);
+      my $i = 0;
+      
+      for my $when (@times) {
+          my $idx = sprintf("%0*d", $width, $i++);
+          push @$aref, ($bts // 0)+$n." 80_".$idx."_notifyDateTime ".FmtDateTime($when)."\n";
+          $alarmed = 1 if($bts && isAlarmed($ts, $when, $bts));
+      }
+      
+      delete $vh->{task_alarms};
+      delete $vh->{task_start};
+  }
 
   # Vorwarnzeiten für veränderte Serientermine korrigieren/anpassen
   my $origdtstart  = strftime "%Y%m%dT%H%M%S", localtime($bts);
@@ -2357,22 +3411,23 @@ sub writeValuesToArray {                                                   ## no
       my $z = $_;
       $val  = _enc($data{SSCal}{$name}{vcalendar}{"$uid"}{VALM}{TIMEVALUE}{$z});
 
-      if(!$data{SSCal}{$name}{vcalendar}{"$uid"}{VALM}{RECURRENCEID}{$z} && !$isRecurrence) {                # wenn keine Veränderung vorhanden ist ({RECURRENCEID}{index}=undef) gelten die Erinnerungszeiten Standarderinnerungszeiten
+      if (!$data{SSCal}{$name}{vcalendar}{"$uid"}{VALM}{RECURRENCEID}{$z} && !$isRecurrence) {              # wenn keine Veränderung vorhanden ist ({RECURRENCEID}{index}=undef) gelten die Erinnerungszeiten Standarderinnerungszeiten
           ($uts,$td) = evtNotTime ($name,$val,$bts);
           push(@$aref, $bts+$n." 80_".sprintf("%0$l.0f", $ens)."_notifyDateTime " .$td."\n");
 
           $alarmed = isAlarmed ($ts,$uts,$bts) if(!$alarmed);
       }
       elsif ($data{SSCal}{$name}{vcalendar}{"$uid"}{VALM}{RECURRENCEID}{$z} &&
-               $data{SSCal}{$name}{vcalendar}{"$uid"}{VALM}{RECURRENCEID}{$z} eq $origdtstart) {
-          my ($y, $m, $d)  = $bdate =~ /^(\d{4})-(\d{2})-(\d{2})/x;                                          # Timestamp für Berechnung Erinnerungszeit Begindatum/Zeit ...
+             $data{SSCal}{$name}{vcalendar}{"$uid"}{VALM}{RECURRENCEID}{$z} eq $origdtstart) {
+          my ($y, $m, $d)  = $bdate =~ /^(\d{4})-(\d{2})-(\d{2})/x;                                         # Timestamp für Berechnung Erinnerungszeit Begindatum/Zeit ...
           my ($h, $mi, $s) = $btime =~ /^(\d{2}):(\d{2}):(\d{2})/x;
 
-          eval { $chts = fhemTimeLocal($s, $mi, $h, $d, $m-1, $y-1900);                              # ... neu aus bdate/btime ableiten wegen Änderung durch Recurrance-id
+          eval { $chts = fhemTimeLocal($s, $mi, $h, $d, $m-1, $y-1900);                                     # ... neu aus bdate/btime ableiten wegen Änderung durch Recurrance-id
                  1;
-          } or do {
+          } 
+          or do {
               my $err = (split(" at", $@))[0];
-              Log3($name, 3, "$name - ERROR - invalid date/time format in 'writeValuesToArray' detected: $err ");
+              Log3 ($name, 3, "$name - ERROR - invalid date/time format in 'writeValuesToArray' detected: $err ");
           };
 
           ($uts,$td) = evtNotTime ($name,$val,$chts);
@@ -2401,15 +3456,15 @@ sub writeValuesToArray {                                                   ## no
       if ($p eq "gps") {
           my ($address,$lng,$lat) = ("","","");
 
-		  for my $r (keys %{$vh->{gps}}) {
+          for my $r (keys %{$vh->{gps}}) {
               $vh->{$p}{$r} = "" if(!defined $vh->{$p}{$r});
               next if($vh->{$p}{$r} eq "");
 
-			  if ($r eq "address") {
+              if ($r eq "address") {
                   $address = _enc($vh->{$p}{$r}) if($vh->{$p}{$r});
               }
 
-			  if ($r eq "gps") {
+              if ($r eq "gps") {
                   $lng = _enc($vh->{$p}{$r}{lng});
                   $lat = _enc($vh->{$p}{$r}{lat});
               }
@@ -2428,14 +3483,14 @@ sub writeValuesToArray {                                                   ## no
           push(@$aref, $bts+$n." 65_dueTimestamp " .$duets."\n");
       }
 
-      push(@$aref, $bts+$n." 85_percentComplete " .$val."\n")                            if($p eq "percent_complete" && $om eq "todolist");
+      push(@$aref, $bts+$n." 85_percentComplete " .$val."\n")                      if($p eq "percent_complete" && $om eq "todolist");
       push(@$aref, $bts+$n." 90_calName "         .getCalFromId($hash,$val)."\n")  if($p eq "original_cal_id");
 
       if ($p eq "evt_repeat_setting") {
           for my $r (keys %{$vh->{evt_repeat_setting}}) {
               $vh->{$p}{$r} = "" if(!defined $vh->{$p}{$r});
               next if($vh->{$p}{$r} eq "");
-			  $val = _enc($vh->{$p}{$r});
+              $val = _enc($vh->{$p}{$r});
               push(@$aref, $bts+$n." 70_repeatRule ".$val."\n") if($r eq "repeat_rule");
           }
       }
@@ -2532,7 +3587,7 @@ return;
 
 #############################################################################################
 #      erstellt zusätzliche Steuerungsevents um einfach per Notify
-#      Gerätesteuerungen aus Kalender einträgen zu generieren
+#      Gerätesteuerungen aus Kalendereinträgen zu generieren
 #
 #      $abnr  - Referenz zum Array aller vorhandener Blocknummern
 #      $evref - Referenz zum zentralen Valuehash ($data{SSCal}{$name}{eventlist})
@@ -2544,14 +3599,15 @@ sub doCompositeEvents {
 
   my ($summary,$desc,$begin,$status,$isrepeat,$id,$event);
 
-  if(@{$abnr}) {
+  if (@{$abnr}) {
       my $nrs = join(" ", @{$abnr});
       $event = "compositeBlockNumbers: $nrs";
   }
   else {
       $event = "compositeBlockNumbers: none";
   }
-  CommandTrigger(undef, "$name $event");
+  
+  CommandTrigger (undef, "$name $event");
 
   for my $bnr (@{$abnr}) {
       $summary    = ReadingsVal($name, $bnr."_01_Summary",      "");
@@ -2563,9 +3619,9 @@ sub doCompositeEvents {
 
       $begin =~ s/\s/T/x;                                                          # Formatierung nach ISO8601 (YYYY-MM-DDTHH:MM:SS) für at-Device
 
-      if($begin) {                                                                # einen Composite-Event erstellen wenn Beginnzeit gesetzt ist
+      if ($begin) {                                                                # einen Composite-Event erstellen wenn Beginnzeit gesetzt ist
           $event = "composite: $bnr $id $isrepeat $begin $status ".($desc?$desc:$summary);
-          CommandTrigger(undef, "$name $event");
+          CommandTrigger (undef, "$name $event");
       }
   }
 
@@ -2582,54 +3638,56 @@ return;
 #
 #############################################################################################
 sub createAtDevices {
-  my ($name,$abnr,$evref) = @_;
-  my $hash                = $defs{$name};
+  my ($name, $abnr, $evref) = @_;
 
-  my ($desc,$begin,$status,$isrepeat,$id,@devs,$err,$summary,$location);
+  my ($desc, $begin, $status, $id, @devs, $summary, $location);
 
-  my $room  = AttrVal($name, "room", "");
-  my $assoc = "";
-  readingsDelete($hash,".associatedWith");                                                                  # Deviceassoziationen löschen
+  my $room  = AttrVal ($name, 'room', '');
+  my $assoc = '';
+  my $hash  = $defs{$name};
+  
+  readingsDelete ($hash,".associatedWith");                                                                 # Deviceassoziationen löschen
 
-  @devs = devspec2array("TYPE=at:FILTER=NAME=SSCal.$name.*");
+  @devs = devspec2array ("TYPE=at:FILTER=NAME=SSCal.$name.*");
   for (@devs) {
       next if(!$defs{$_});
-      Log3($name, 4, "$name - delete device: $_");
+      Log3 ($name, 4, "$name - delete device: $_");
       CommandDelete(undef,$_);
   }
 
   for my $bnr (@{$abnr}) {
-      $summary    = ReadingsVal($name, $bnr."_01_Summary",      "");
-      $desc       = ReadingsVal($name, $bnr."_03_Description",  "");
-      $begin      = ReadingsVal($name, $bnr."_05_Begin",        "");
-      $status     = ReadingsVal($name, $bnr."_17_Status",       "");
-      $location   = ReadingsVal($name, $bnr."_35_Location",  $room);                                       # Location wird als room gesetzt
-      $id         = ReadingsVal($name, $bnr."_98_EventId",      "");
+      $summary  = ReadingsVal ($name, $bnr."_01_Summary",      "");
+      $desc     = ReadingsVal ($name, $bnr."_03_Description",  "");
+      $begin    = ReadingsVal ($name, $bnr."_05_Begin",        "");
+      $status   = ReadingsVal ($name, $bnr."_17_Status",       "");
+      $location = ReadingsVal ($name, $bnr."_35_Location",  $room);                                         # Location wird als room gesetzt
+      $id       = ReadingsVal ($name, $bnr."_98_EventId",      "");
 
-      if($begin && $status =~ /upcoming|alarmed/x && $desc =~ /^\s*\{(.*)\}\s*$/xs) {                      # ein at-Device erstellen wenn Voraussetzungen erfüllt
+      if ($begin && $status =~ /upcoming|alarmed/x && $desc =~ /^\s*\{(.*)\}\s*$/xs) {                      # ein at-Device erstellen wenn Voraussetzungen erfüllt
           my $cmd = $1;
-          $begin  =~ s/\s/T/x;                                                                             # Formatierung nach ISO8601 (YYYY-MM-DDTHH:MM:SS) für at-Devices
+          $begin  =~ s/\s/T/x;                                                                              # Formatierung nach ISO8601 (YYYY-MM-DDTHH:MM:SS) für at-Devices
           my $ao  = $begin;
           $ao     =~ s/[-:]//gx;
-          my $atn = "SSCal.$name.$id.$ao";                                                                 # Name neues at-Device
+          my $atn = makeDeviceName ("SSCal.$name.$id.$ao");                                                 # valider Name neues at-Device
 
-          Log3($name, 4, "$name - Command detected. Create device \"$atn\" with type \"at\".");
-          $err = CommandDefine(undef, "$atn at $begin $cmd");
+          Log3 ($name, 4, qq{$name - Command detected. Create at-device: $atn});
+          
+          my $err = CommandDefine (undef, "$atn at $begin $cmd");
 
           if ($err) {
-              Log3($name, 1, "$name - Error during create \"$atn\": $err");
+              Log3 ($name, 1, "$name - Error during create \"$atn\": $err");
           }
           else {
-              CommandSetReading(undef, "$atn .associatedWith $name");
-              CommandAttr(undef,"$atn room    $location");
-              CommandAttr(undef,"$atn alias   $summary");
-              CommandAttr(undef,"$atn comment created automatically by SSCal \"$name\" ");
+              CommandSetReading (undef, "$atn .associatedWith $name");
+              CommandAttr       (undef,"$atn room    $location");
+              CommandAttr       (undef,"$atn alias   $summary");
+              CommandAttr       (undef,"$atn comment created automatically by SSCal \"$name\" ");
               $assoc .= " $atn";
           }
       }
   }
 
-  CommandSetReading(undef, "$name .associatedWith $assoc");
+  CommandSetReading (undef, "$name .associatedWith $assoc");
 
 return;
 }
@@ -2728,9 +3786,9 @@ sub extractIcal {                                                   ## no critic
   my ($uid,$k,$v,$n);
 
   if ($vh->{evt_ical}) {
-	  my @ical;
+      my @ical;
 
-      for my $line (split(/\r?\n/x, $vh->{evt_ical})) {            	# Unfolding nach RFC 5545 (3.1): Fortsetzungszeilen beginnen mit Leerzeichen oder Tab
+      for my $line (split(/\r?\n/x, $vh->{evt_ical})) {             # Unfolding nach RFC 5545 (3.1): Fortsetzungszeilen beginnen mit Leerzeichen oder Tab
           if ($line =~ /^[ \t]/x && @ical) {
               $ical[-1] .= substr($line, 1);
           }
@@ -2742,7 +3800,7 @@ sub extractIcal {                                                   ## no critic
       my $do = 0;
       $n     = 0;
 
-	  for (@ical) {
+      for (@ical) {
           if ($_ =~ m/^([-A-Z]*;)/x) {
               ($k,$v) = split(";", $_, 2);
           }
@@ -2773,7 +3831,7 @@ sub extractIcal {                                                   ## no critic
                   $vcal{$n}{RECURRENCEID} = $v;
               }
 
-              if ($k eq "EXDATE") {                                                 	# EXDATE kann mehrere, durch Komma getrennte Werte enthalten
+              if ($k eq "EXDATE") {                                                     # EXDATE kann mehrere, durch Komma getrennte Werte enthalten
                   my $exv = $v;
                   $exv    = (split(":", $exv))[-1] if($exv =~ /:/x);                    # Parameter wie "TZID=...:" entfernen
 
@@ -2848,7 +3906,7 @@ sub icalTimecheck {
   ($year,$month,$mday) = ($d // '') =~ /^(\d{4})(\d{2})(\d{2})/x;
 
   if (!$year) {
-      Log3($name, 3, "$name - ERROR - invalid date/time format in 'icalTimecheck' detected: $v ");
+      Log3 ($name, 3, "$name - ERROR - invalid date/time format in 'icalTimecheck' detected: $v ");
       return;
   }
 
@@ -2864,7 +3922,7 @@ sub icalTimecheck {
                           : fhemTimeLocal ($sec, $min, $hour, $mday, $month-1, $year-1900);     # Lokalzeit -> Epoch
                    1;
        }
-	   or do {
+       or do {
            my $err = (split(" at", $@))[0];
            Log3 ($name, 3, "$name - ERROR - invalid date/time format in 'icalTimecheck' detected: $err ");
            return;
@@ -2942,7 +4000,7 @@ sub checkSID {
   my $subref = \&calOp;
 
   if(!$hash->{HELPER}{SID}) {
-      Log3($name, 3, "$name - no session ID found - get new one");
+      Log3 ($name, 3, "$name - no session ID found - get new one");
       login($hash, $data{SSCal}{$name}{calapi}, $subref, $name, $splitstr);
       return;
   }
@@ -3037,33 +4095,12 @@ sub evtNotTime {
   my ($name,$tv,$bts) = @_;
   my $hash            = $defs{$name};
   my ($uts,$ts)       = ("","");
-  my ($corr);
-
+   
   return ("","") if(!$tv || !$bts);
+  
+  my $corr = _durationSecs ($tv);                               # versteht P1D, -P2D, -PT1H, -PT90M, PT0S, -P1DT15H, -P1W, -P1W2D ...
 
-  if($tv =~ /^-P(\d)+D$/x) {
-      $corr = -1*$1*86400;
-  }
-  elsif ($tv =~ /^-PT(\d+)H$/x) {
-      $corr = -1*$1*3600;
-  }
-  elsif ($tv =~ /^-PT(\d+)M$/x) {
-      $corr = -1*$1*60;
-  }
-  elsif ($tv =~ /^PT(\d+)S$/x) {
-      $corr = $1;
-  }
-  elsif ($tv =~ /^PT(\d+)M$/x) {
-      $corr = $1*60;
-  }
-  elsif ($tv =~ /^PT(\d+)H$/x) {
-      $corr = $1*3600;
-  }
-  elsif ($tv =~ /^-P(\d)+DT(\d+)H$/x) {
-      $corr = -1*($1*86400 + $2*3600);
-  }
-
-  if(defined $corr) {
+  if (defined $corr) {
       $uts = $bts+$corr;
       $ts  = FmtDateTime($uts);
   }
@@ -3236,15 +4273,15 @@ sub explodeDateTime {                                    ## no critic 'complexit
   }
 
   unless ( ($d." ".$t) =~ /^(\d{4})-(\d{2})-(\d{2})\s(\d{2}):(\d{2}):(\d{2})/x) {
-      Log3($name, 2, "$name - ERROR - invalid DateTime format for explodeDateTime: $d $t");
+      Log3 ($name, 2, "$name - ERROR - invalid DateTime format for explodeDateTime: $d $t");
   }
 
-  if ($corrsec) {                              		# Termin um 1 Sekunde verkürzen damit Termin am selben Tag 23:59:59 endet (sonst Folgetag 00:00:00)
+  if ($corrsec) {                                   # Termin um 1 Sekunde verkürzen damit Termin am selben Tag 23:59:59 endet (sonst Folgetag 00:00:00)
       eval { $tstamp = fhemTimeLocal($sec, $min, $hour, $mday, $month-1, $year-1900);
              1;
       } or do {
           my $err = (split(" at", $@))[0];
-          Log3($name, 3, "$name - WARNING - invalid date/time format detected: $err. It will be ignored.");
+          Log3 ($name, 3, "$name - WARNING - invalid date/time format detected: $err. It will be ignored.");
           $invalid = 1;
       };
 
@@ -3262,7 +4299,7 @@ sub explodeDateTime {                                    ## no critic 'complexit
        }
        or do {
            my $err = (split(" at", $@))[0];
-           Log3($name, 3, "$name - WARNING - invalid format of recurring event: $err. It will be ignored due to RFC 5545 standard.");
+           Log3 ($name, 3, "$name - WARNING - invalid format of recurring event: $err. It will be ignored due to RFC 5545 standard.");
            $invalid = 1;
        };
 
@@ -3273,9 +4310,9 @@ return ($invalid,$tz,$d,$t,$tstamp,$excl);
 }
 
 #############################################################################################
-#   Kalenderliste als HTML-Tabelle zurückgeben
+#                     Kalender visualisieren
 #############################################################################################
-sub calAsHtml {                                                                 ## no critic 'complexity'
+sub calAsHtml {                                                     ## no critic 'complexity'
   my ($name,$FW_wname) = @_;
   my $hash             = $defs{$name};
   my $lang             = AttrVal("global", "language", "EN");
@@ -3294,6 +4331,7 @@ sub calAsHtml {                                                                 
 
   # Entscheidung ob Tabelle für Small Screen optimiert
   my $small = 0;
+  
   if ($FW_wname && $hash->{HELPER}{tableSpecs}{smallScreenStyles}) {                 # Aufruf durch FHEMWEB und smallScreen-Eigenschaft gesetzt
       my %specs;
       my $FW_style = AttrVal($FW_wname, "stylesheetPrefix", "default");
@@ -3309,7 +4347,8 @@ sub calAsHtml {                                                                 
   grep { !$seen{$_}++ } @cof;
 
   # Gestaltung Headerzeile
-  my $nohead  = 0;                                                             # Unterdrückung Anzeige Headerzeile: 0 - nein, 1 - Ja
+  my $nohead = 0;                                                                   # Unterdrückung Anzeige Headerzeile: 0 - nein, 1 - Ja
+  
   eval { $nohead = evalTableSpecs ( {
                                       href    => $hash,
                                       def     => $nohead,
@@ -3319,11 +4358,12 @@ sub calAsHtml {                                                                 
                                       rdtype  => "string"
                                     }
                                   ); 1;
-  } or do {
-      Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"cellStyle\": $@");
-  };
+       } or do {
+           Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"cellStyle\": $@");
+       };
 
-  my $headalign = "center";                                                      # Ausrichtung der Headerzeile, default: center
+  my $headalign = "center";                                                         # Ausrichtung der Headerzeile, default: center
+  
   eval { $headalign = evalTableSpecs ( {
                                          href    => $hash,
                                          def     => $headalign,
@@ -3333,9 +4373,9 @@ sub calAsHtml {                                                                 
                                          rdtype  => "string"
                                        }
                                      ); 1;
-  } or do {
-      Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"cellStyle\": $@");
-  };
+       } or do {
+           Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"cellStyle\": $@");
+       };
 
   $headalign = "cal".$headalign;
 
@@ -3357,9 +4397,10 @@ sub calAsHtml {                                                                 
   $out    .= "<table class='block'>";
 
   # Tabellenheader
-  if(!$nohead) {
-      $out    .= "<tr class='odd'>";
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Symbol'             :'Symbol')."              </td>" if($seen{Symbol});
+  if (!$nohead) {
+      $out .= "<tr class='odd'>";
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Symbol'                :'Symbol')."              </td>" if($seen{Symbol});
+      
       if ($small) {                                                                 # nur ein Datumfeld umbrechbar
           $out .= "<td class='cal calbold $headalign'> ".(($de)?'Start'             :'Begin')."               </td>" if($seen{Begin});
           $out .= "<td class='cal calbold $headalign'> ".(($de)?'Ende'              :'End')."                 </td>" if($seen{End});
@@ -3371,62 +4412,71 @@ sub calAsHtml {                                                                 
           $out .= "<td class='cal calbold $headalign'> ".(($de)?'----'              :'----')."                </td>" if($seen{End});
       }
 
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Resttage'           :'Days left')."           </td>" if($seen{DaysLeft});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Terminziel'         :'Goal')."                </td>" if($seen{DaysLeftLong});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Wochentag'          :'Weekday')."             </td>" if($seen{Weekday});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Zeitzone'           :'Timezone')."            </td>" if($seen{Timezone});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Zusammenfassung'    :'Summary')."             </td>" if($seen{Summary});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Beschreibung'       :'Description')."         </td>" if($seen{Description});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Status'             :'State')."               </td>" if($seen{Status});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Erfüllung&nbsp;(%)' :'Completion&nbsp;(%)')." </td>" if($seen{Completion});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Ort'                :'Location')."            </td>" if($seen{Location});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Karte'              :'Map')."                 </td>" if($seen{Map});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'Kalender'           :'Calendar')."            </td>" if($seen{Calendar});
-      $out    .= "<td class='cal calbold $headalign'> ".(($de)?'ID'                 :'ID')."                  </td>" if($seen{EventId});
-      $out    .= "</tr>";
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Resttage'               :'Days left')."           </td>" if($seen{DaysLeft});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Terminziel'             :'Goal')."                </td>" if($seen{DaysLeftLong});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Wochentag'              :'Weekday')."             </td>" if($seen{Weekday});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Zeitzone'               :'Timezone')."            </td>" if($seen{Timezone});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Zusammenfassung'        :'Summary')."             </td>" if($seen{Summary});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Beschreibung'           :'Description')."         </td>" if($seen{Description});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Status'                 :'State')."               </td>" if($seen{Status});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Erf&uuml;llung&nbsp;(%)':'Completion&nbsp;(%)')." </td>" if($seen{Completion});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Ort'                    :'Location')."            </td>" if($seen{Location});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Karte'                  :'Map')."                 </td>" if($seen{Map});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'Kalender'               :'Calendar')."            </td>" if($seen{Calendar});
+      $out .= "<td class='cal calbold $headalign'> ".(($de)?'ID'                     :'ID')."                  </td>" if($seen{EventId});
+      $out .= "</tr>";
   }
 
   my $maxbnr;
+  
   for my $key (keys %{$defs{$name}{READINGS}}) {
       my ($bno) = $key =~ /^(\d+)_\d+_EventId$/x;
       next if(!defined $bno);
       $maxbnr = $bno if(!$maxbnr || $bno > $maxbnr);
   }
 
-  return "" if(!defined $maxbnr);
+  return '' if(!defined $maxbnr);
 
   my $l = length($maxbnr);
 
   my $k;
+  
   for ($k=0;$k<=$maxbnr;$k++) {
       my $bnr = sprintf("%0$l.0f", $k);                               # Prestring erstellen
-      last if(!ReadingsVal($name, $bnr."_98_EventId", ""));           # keine Ausgabe wenn es keine EventId mit Blocknummer 0 gibt -> kein Event/Aufgabe vorhanden
+      last if(!ReadingsVal ($name, $bnr."_98_EventId", ""));          # keine Ausgabe wenn es keine EventId mit Blocknummer 0 gibt -> kein Event/Aufgabe vorhanden
 
       ($begind,$begint,$endd,$endt,$gps) = ("","","","","");
 
       # Readings auslesen
-      $summary    = ReadingsVal($name, $bnr."_01_Summary",         "");
-      $desc       = ReadingsVal($name, $bnr."_03_Description",     "");
-      $begin      = ReadingsVal($name, $bnr."_05_Begin",           "");
-      $end        = ReadingsVal($name, $bnr."_10_End",             "");
-      $tz         = ReadingsVal($name, $bnr."_15_Timezone",        "");
-      $status     = ReadingsVal($name, $bnr."_17_Status",          "");
-      $dleft      = ReadingsVal($name, $bnr."_20_daysLeft",        "");
-      $dleftlong  = ReadingsVal($name, $bnr."_25_daysLeftLong",    "");
-      $weekday    = ReadingsVal($name, $bnr."_30_Weekday",         "");
-      $location   = ReadingsVal($name, $bnr."_35_Location",        "");
-      $gpsa       = ReadingsVal($name, $bnr."_40_gpsAddress",      "");
-      $gpsc       = ReadingsVal($name, $bnr."_45_gpsCoordinates",  "");
-      $completion = ReadingsVal($name, $bnr."_85_percentComplete", "");
-      $cal        = ReadingsVal($name, $bnr."_90_calName",         "");
-      $id         = ReadingsVal($name, $bnr."_98_EventId",         "");
-      $isallday   = ReadingsVal($name, $bnr."_50_isAllday",        "");
+      $summary    = ReadingsVal ($name, $bnr."_01_Summary",         "");
+      $desc       = ReadingsVal ($name, $bnr."_03_Description",     "");
+      $begin      = ReadingsVal ($name, $bnr."_05_Begin",           "");
+      $end        = ReadingsVal ($name, $bnr."_10_End",             "");
+      $tz         = ReadingsVal ($name, $bnr."_15_Timezone",        "");
+      $status     = ReadingsVal ($name, $bnr."_17_Status",          "");
+      $dleft      = ReadingsVal ($name, $bnr."_20_daysLeft",        "");
+      $dleftlong  = ReadingsVal ($name, $bnr."_25_daysLeftLong",    "");
+      $weekday    = ReadingsVal ($name, $bnr."_30_Weekday",         "");
+      $location   = ReadingsVal ($name, $bnr."_35_Location",        "");
+      $gpsa       = ReadingsVal ($name, $bnr."_40_gpsAddress",      "");
+      $gpsc       = ReadingsVal ($name, $bnr."_45_gpsCoordinates",  "");
+      $completion = ReadingsVal ($name, $bnr."_85_percentComplete", "");
+      $cal        = ReadingsVal ($name, $bnr."_90_calName",         "");
+      $id         = ReadingsVal ($name, $bnr."_98_EventId",         "");
+      $isallday   = ReadingsVal ($name, $bnr."_50_isAllday",        "");
+      
+      # Unicode-Zeichenstrings als UTF-8 ausgeben; vorhandene UTF-8-Bytes
+      # unverändert lassen. _enc ist im Modul bereits vorhanden.
+      for ($summary, $desc, $tz, $status, $dleft, $dleftlong, $weekday,
+           $location, $gpsa, $gpsc, $completion, $cal, $id) {
+          $_ = _enc($_) if defined $_;
+      }
 
-      if($gpsc) {
+      if ($gpsc || $location =~ /\S/) {
           my $micon;
-          if ($mi eq "icon") {
-              # Karten-Icon auswählen
-              $di           = "it_i-net";
+          
+          if ($mi eq "icon") {                                          # Karten-Icon auswählen
+              $di = "it_i-net";
               eval { $micon = evalTableSpecs ( {
                                                  href    => $hash,
                                                  def     => $di,
@@ -3437,14 +4487,23 @@ sub calAsHtml {                                                                 
                                                }
                                              ); 1;
               } or do {
-                  Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnMapIcon\": $@")
+                  Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnMapIcon\": $@")
               };
           }
           elsif ($mi eq "data") {
-              $micon = join(" ", split(",", $gpsc));
+              if ($gpsc) {
+                  $micon = join(" ", split(",", $gpsc));
+              }
+              else {
+                  $micon = $location;
+                  $micon =~ s/&/&amp;/g;
+                  $micon =~ s/</&lt;/g;
+                  $micon =~ s/>/&gt;/g;
+              }
           }
-          elsif ($mi eq "text") {                                                                     # Karten-Text auswählen
-              my $dt        = "link";
+          elsif ($mi eq "text") {                                       # Karten-Text auswählen
+              my $dt = "link";
+              
               eval { $micon = evalTableSpecs ( {
                                                  href    => $hash,
                                                  def     => $dt,
@@ -3455,19 +4514,23 @@ sub calAsHtml {                                                                 
                                                }
                                              ); 1;
               } or do {
-                  Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnMapText\": $@");
+                  Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnMapText\": $@");
               };
           }
           else {
               $micon = "";
           }
 
-          my ($lat,$lng) = split(",", $gpsc);
-          $lat           = (split("=", $lat))[1];
-          $lng           = (split("=", $lng))[1];
+          my ($lat,$lng);
+          
+          if ($gpsc) {
+              ($lat,$lng) = split(",", $gpsc);
+              $lat        = (split("=", $lat))[1];
+              $lng        = (split("=", $lng))[1];
+          }
 
-          # Kartenanbieter auswählen
-          my $up     = "GoogleMaps";
+          my $up = "GoogleMaps";                                        # Kartenanbieter auswählen
+          
           eval { $up = evalTableSpecs ( {
                                           href    => $hash,
                                           def     => $up,
@@ -3477,25 +4540,32 @@ sub calAsHtml {                                                                 
                                           rdtype  => "string"
                                         }
                                       ); 1;
-          } or do {
-              Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnMapProvider\": $@");
-          };
+               } or do {
+                   Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnMapProvider\": $@");
+               };
 
-          if ($up eq "GoogleMaps") {                                                                                       # Kartenprovider: Google Maps
+          if (!$gpsc) {                                                 # Adresssuche ohne Koordinaten; UTF-8-Bytes als URL-Parameter kodieren.
+              my $query = _enc ($location);
+              $query    =~ s/([^A-Za-z0-9._~-])/sprintf('%%%02X', ord($1))/ge;
+              my $url   = $up eq "GoogleMaps"    ? "https://www.google.com/maps/search/?api=1&amp;query=$query" :
+                          $up eq "OpenStreetMap" ? "https://www.openstreetmap.org/search?query=$query" : "";
+              $gps      = "<a href='$url' target='_blank'> $micon </a>" if($url);
+          }
+          elsif ($up eq "GoogleMaps") {                                                                                     # Kartenprovider: Google Maps
               $gps = "<a href='https://www.google.de/maps/place/$gpsa/\@$lat,$lng' target='_blank'> $micon </a>";
           }
           elsif ($up eq "OpenStreetMap") {
-              $gps = "<a href='https://www.openstreetmap.org/?mlat=$lat&mlon=$lng&zoom=14' target='_blank'> $micon </a>";  # Kartenprovider: OpenstreetMap
+              $gps = "<a href='https://www.openstreetmap.org/?mlat=$lat&mlon=$lng&zoom=14' target='_blank'> $micon </a>";   # Kartenprovider: OpenstreetMap
           }
       }
 
-      if($begin ne "") {                                                                                                   # Datum sprachabhängig konvertieren bzw. heute/morgen setzen
-          my ($ny,$nm,$nd,undef) = split(/[\s-]/x, TimeNow());                                                             # Jetzt
+      if ($begin ne "") {                                                                                                   # Datum sprachabhängig konvertieren bzw. heute/morgen setzen
+          my ($ny,$nm,$nd,undef) = split(/[\s-]/x, TimeNow());                                                              # Jetzt
           my ($by,$bm,$bd,$bt)   = split(/[\s-]/x, $begin);
           my ($ey,$em,$ed,$et)   = split(/[\s-]/x, $end);
-          my $ntimes             = fhemTimeLocal(00, 00, 00, $nd, $nm-1, $ny-1900);
-          my $btimes             = fhemTimeLocal(00, 00, 00, $bd, $bm-1, $by-1900);
-          my $etimes             = fhemTimeLocal(00, 00, 00, $ed, $em-1, $ey-1900);
+          my $ntimes             = fhemTimeLocal (00, 00, 00, $nd, $nm-1, $ny-1900);
+          my $btimes             = fhemTimeLocal (00, 00, 00, $bd, $bm-1, $by-1900);
+          my $etimes             = fhemTimeLocal (00, 00, 00, $ed, $em-1, $ey-1900);
 
           if($de) {
               $begind = "$bd.$bm.$by";
@@ -3505,6 +4575,7 @@ sub calAsHtml {                                                                 
               $begind = "$by-$bm-$bd";
               $endd   = "$ey-$em-$ed";
           }
+          
           my($a,$b,undef) =  split(":", $bt);
           $begint         =  "$a:$b";
           my($c,$d,undef) =  split(":", $et);
@@ -3512,7 +4583,7 @@ sub calAsHtml {                                                                 
 
           $edleft = "";
 
-          if($etimes >= $ntimes) {
+          if ($etimes >= $ntimes) {
               $edleft = int(($etimes - $ntimes)/86400);
           }
 
@@ -3540,26 +4611,28 @@ sub calAsHtml {                                                                 
                                          rdtype  => "image"
                                        }
                                      ); 1;
-      } or do {
-          Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnDaysLeftIcon\": $@");
-      };
+            } or do {
+                Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnDaysLeftIcon\": $@");
+            };
 
       # Icon für Spalte Status spezifizieren
       eval { $status = evalTableSpecs ( {
                                           href    => $hash,
                                           def     => $status,
                                           base    => $hash->{HELPER}{tableSpecs}{columnStateIcon},
+                                          imageText => $status,
                                           bnr     => $bnr,
                                           readref => \@allrds,
                                           rdtype  => "image"
                                         }
                                       ); 1;
       } or do {
-          Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnStateIcon\": $@");
+          Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnStateIcon\": $@");
       };
 
       # Icon für Spalte "Symbol" bestimmen
-      $di            = ($hash->{MODEL} eq "Diary") ? "time_calendar" : "time_note";
+      $di = ($hash->{MODEL} eq "Diary") ? "time_calendar" : "time_note";
+      
       eval { $symbol = evalTableSpecs ( {
                                           href    => $hash,
                                           def     => $di,
@@ -3569,9 +4642,9 @@ sub calAsHtml {                                                                 
                                           rdtype  => "image"
                                         }
                                       ); 1;
-      } or do {
-          Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnSymbolIcon\": $@");
-      };
+           } or do {
+               Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"columnSymbolIcon\": $@");
+           };
 
       # Gestaltung Spaltentext
       my $coldefalign     = "center";                               # Ausrichtung der Spalte, default: center
@@ -3594,7 +4667,7 @@ sub calAsHtml {                                                                 
            $colIdAlign      = "cal".evalTableSpecs ( {href => $hash,def => $coldefalign,base => $hash->{HELPER}{tableSpecs}{cellStyle}{columnEventIdAlign}      ,bnr => "",readref => \@allrds,rdtype => "string"} );
            1;
       } or do {
-          Log3($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"cellStyle\": $@")
+          Log3 ($name, 1, "$name - Syntax error in attribute \"tableSpecs\" near \"cellStyle\": $@")
       };
 
       my $colalign  = $coldefalign;
@@ -3602,7 +4675,8 @@ sub calAsHtml {                                                                 
       # TabellenBody
       $out     .= "<tr class='".($k&1?"odd":"even")."'>";
       $out     .= "<td class='cal $colSymbolAlign'  > $symbol                  </td>" if($seen{Symbol});
-      if($small) {
+      
+      if ($small) {
           $out .= "<td class='cal $colBeginAlign'   > ".$begind." ".$begint.  "</td>" if($seen{Begin});
           $out .= "<td class='cal $colEndAlign'     > ".$endd  ." ".$endt.    "</td>" if($seen{End});
       }
@@ -3612,6 +4686,7 @@ sub calAsHtml {                                                                 
           $out .= "<td class='cal $colEndAlign'     > $endd                    </td>" if($seen{End});
           $out .= "<td class='cal $colEndAlign'     > $endt                    </td>" if($seen{End});
       }
+      
       $out     .= "<td class='cal $colDayAlign'    > $dleft                    </td>" if($seen{DaysLeft});
       $out     .= "<td class='cal $colDLongAlign'  > $dleftlong                </td>" if($seen{DaysLeftLong});
       $out     .= "<td class='cal $colWeekdayAlign'> $weekday                  </td>" if($seen{Weekday});
@@ -3757,7 +4832,19 @@ sub evalTableSpecs {                                                          ##
   }
 
   if($default && $rdtype eq "image") {
-      $default = FW_makeImage($default);                                      # Icon aus "string" errechnen wenn "image" als Rückgabe erwartet wird und $default gesetzt
+      my $text = $argref->{imageText};
+      if (defined $text) {
+          $text =~ s/&/&amp;/g;
+          $text =~ s/"/&quot;/g;
+          $text =~ s/</&lt;/g;
+          $text =~ s/>/&gt;/g;
+      }
+      $default = FW_makeImage($default, $text);
+      # FHEMWEB liefert SVGs mit data-txt. Ein SVG-title erzeugt auch
+      # ohne FHEMWEB-Tooltip den nativen Browserhinweis.
+      if (defined $text && length $text) {
+          $default =~ s{(<svg\b[^>]*>)}{$1<title>$text</title>}i;
+      }
   }
 
   use warnings;
@@ -3768,13 +4855,13 @@ return $default;
 1;
 
 =pod
-=item summary    Module to integrate Synology Calendar
-=item summary_DE Modul zur Integration von Synology Calendar
+=item summary    Module for Integrating Synology and CalDAV Calendars
+=item summary_DE Modul zur Integration Synology und CalDAV Kalender
 =begin html
 
-<a name="SSCal"></a>
-<h3>SSCal</h3>
-<ul>
+ <a name="SSCal"></a>
+ <h3>SSCal</h3>
+ <ul>
 
     This module is used to integrate Synology Calendar Server with FHEM.
     The SSCal module is based on functions of Synology Calendar API. <br><br>
@@ -3824,8 +4911,8 @@ return $default;
     <br><br>
     </ul>
 
-<a name="SSCaldefine"></a>
-<b>Definition</b>
+ <a name="SSCaldefine"></a>
+ <b>Definition</b>
   <ul>
   <br>
     The creation of SSCal devices is differed between the definition of diaries and task lists.
@@ -3833,7 +4920,7 @@ return $default;
 
     The definition is done with: <br><br>
     <ul>
-      <b><code>define &lt;Name&gt; SSCal &lt;ServerAddr&gt; [&lt;Port&gt;] [&lt;Protocol&gt;] [Tasks] </code></b> <br><br>
+      <b><code>define &lt;Name&gt; SSCal &lt;ServerAddr&gt; [&lt;Port&gt;] [&lt;Protocol&gt;] [Tasks] [backend=caldav] [path=&lt;DAV path&gt;] </code></b> <br><br>
     </ul>
 
     The parameters are in detail:
@@ -3842,23 +4929,33 @@ return $default;
 
     <table>
     <colgroup> <col width=10%> <col width=90%> </colgroup>
-    <tr><td><b>Name</b>           </td><td>Name of the device in FHEM </td></tr>
-    <tr><td><b>ServerAddr</b>     </td><td>IP address of Synology Disc Station. <b>Note:</b> If you use DNS name instead of IP address, don't forget to set the attribute dnsServer in global device ! </td></tr>
-    <tr><td><b>Port</b>           </td><td>optional - Port of Synology Disc Station (default: 5000). </td></tr>
-    <tr><td><b>Protocol</b>       </td><td>optional - Protocol used for communication with the calendar server, http or https (default: http). </td></tr>
-    <tr><td><b>Tasks</b>          </td><td>optional - to define a task list device add "Tasks" to the definition </td></tr>
+    <tr><td><b>Name</b>           </td><td>Name of the device in FHEM                                                                                               </td></tr>
+    <tr><td><b>ServerAddr</b>     </td><td>IP address of Synology Disc Station. <b>Note:</b> If you use DNS name instead of IP address, don't forget to set the     </td></tr>
+    <tr><td>                      </td><td>attribute dnsServer in global device.                                                                                    </td></tr>
+    <tr><td><b>Port</b>           </td><td>optional - Port of Synology Disc Station (default: 5000).                                                                </td></tr>
+    <tr><td><b>Protocol</b>       </td><td>optional - Protocol used for communication with the calendar server, http or https (default: http).                      </td></tr>
+    <tr><td><b>Tasks</b>          </td><td>optional - to define a task list device add "Tasks" to the definition                                                    </td></tr>
+    <tr><td><b>backend</b>        </td><td>optional - <b>synology</b> (default) or <b>caldav</b>. With <b>backend=caldav</b> the device reads the calendars of a    </td></tr>
+    <tr><td>                      </td><td>CalDAV server (e.g. Nextcloud) instead of Synology Calendar. Add Tasks to read VTODO lists. </td></tr>
+    <tr><td><b>path</b>           </td><td>optional - only for backend=caldav: DAV base path of the server (default: /remote.php/dav).                              </td></tr>
     </table>
 
     <br><br>
 
     <b>Examples:</b>
      <pre>
-      <code>define Appointments SSCal 192.168.2.10 </code>
-      <code>define Appointments SSCal 192.168.2.10 5001 https </code>
-      # creates a diary device on default port (5000/http) respectively https on port 5001
-
       <code>define Tasklist SSCal ds.myds.org 5001 https Tasks </code>
       # creates a task list device with protocol https on port 5001
+
+      <code>define NcCal SSCal cloud.example.org 443 https backend=caldav </code>
+      # creates a diary device for the CalDAV calendars of a Nextcloud server. The credentials are set with
+      # "set NcCal credentials <username> <password>" (use an app password of Nextcloud). 
+      # Repeating events are expanded by the server. Not supported with backend=caldav:
+      # deleteEventId, cleanCompleteTasks, logout, apiInfo and showRepeatEvent=false.
+      
+      <code>define NcTasks SSCal cloud.example.org 443 https Tasks backend=caldav </code>
+      # Reads task lists. Set credentials and select lists with usedCalendars.
+      # filterDueTask and filterCompleteTask are supported. Recurring tasks are not expanded.
      </pre>
 
     After definition of a device only the command <a href="#SSCalcredentials">credentials</a> is available.
@@ -3869,10 +4966,9 @@ return $default;
     <br><br><br>
     </ul>
 
-<a name="SSCalset"></a>
-<b>Set </b>
-
-<ul>
+ <a name="SSCalset"></a>
+ <b>Set </b>
+ <ul>
   <br>
   The following set commands are valid for both device models Diary/Tasks or partly for one of these device models.
   <br><br>
@@ -3982,8 +5078,8 @@ return $default;
 
  </ul>
 
-<a name="SSCalget"></a>
-<b>Get</b>
+ <a name="SSCalget"></a>
+ <b>Get</b>
  <ul>
   <br>
 
@@ -4041,8 +5137,8 @@ return $default;
   </ul>
  </ul>
 
-<a name="SSCamattr"></a>
-<b>Attribute</b>
+ <a name="SSCamattr"></a>
+ <b>Attribute</b>
  <br><br>
  <ul>
 
@@ -4062,8 +5158,8 @@ return $default;
 
     If set to "1", FHEM commands and Perl routines to be executed are recognised automatically in a calendar entry by SSCal.
     In this case SSCal defines, changes or deletes at-devices to execute these commands independently. <br>
-    A FHEM command to be executed has to be included into <b>{ }</b> in the field <b>Description</b> of Synology Calendar
-    application WebUI, Perl routines has to be included into double <b>{{ }}</b>. <br>
+    FHEM commands to be executed are enclosed in <b>{ }</b> in the <b>Description</b> field of the calendar;
+    Perl routines are enclosed in double <b>{{ }}</b>. <br>
     For further detailed information please read the Wiki (germnan) section:
     <a href="https://wiki.fhem.de/wiki/-_Integration_des_Synology_Calendar_Servers#at-Devices_f.C3.BCr_Steuerungen_automatisch_erstellen_und_verwalten_lassen">at-Devices für Steuerungen automatisch erstellen und verwalten lassen</a>.
     <br>
@@ -4288,10 +5384,9 @@ return $default;
  </ul>
  <br>
 
-<a name="SSCalEvents"></a>
-<b>Hints for event generation </b>
-
-  <ul>
+ <a name="SSCalEvents"></a>
+ <b>Hints for event generation </b>
+ <ul>
   <br>
   Depending on the volume of the retrieved data, a large number of readings can be created.
   To avoid too extensive event generation in FHEM, the attribute <b>event-on-update-reading</b> is preset after
@@ -4319,23 +5414,21 @@ return $default;
     <li>Status of the event </li>
     <li>the text in Description (corresponds to the Description field in Synology Calendar WebUI) or the text in Summary
         if Description is not set </li>
-   </ul>
-   <br>
+  </ul>
+  <br>
 
   The event <b>compositeBlockNumbers</b> contains the block numbers of all events of the calendar.
   If there are no appointments, this event has only the value <b>none</b>.
 
   </ul>
-
-</ul>
+ </ul>
 
 =end html
 =begin html_DE
 
-<a name="SSCal"></a>
-<h3>SSCal</h3>
-<ul>
-
+ <a name="SSCal"></a>
+ <h3>SSCal</h3>
+ <ul>
     Mit diesem Modul erfolgt die Integration des Synology Calendar Servers in FHEM.
     Das Modul SSCal basiert auf Funktionen der Synology Calendar API. <br><br>
 
@@ -4384,8 +5477,8 @@ return $default;
     <br><br>
     </ul>
 
-<a name="SSCaldefine"></a>
-<b>Definition</b>
+ <a name="SSCaldefine"></a>
+ <b>Definition</b>
   <ul>
   <br>
     Bei der Definition wird zwischen einem Kalenderdevice für Termine (Events) und Aufgaben (Tasks) unterschieden.
@@ -4393,7 +5486,7 @@ return $default;
 
     Die Definition erfolgt mit: <br><br>
     <ul>
-      <b><code>define &lt;Name&gt; SSCal &lt;ServerAddr&gt; [&lt;Port&gt;] [&lt;Protocol&gt;] [Tasks] </code></b> <br><br>
+      <b><code>define &lt;Name&gt; SSCal &lt;ServerAddr&gt; [&lt;Port&gt;] [&lt;Protocol&gt;] [Tasks] [backend=caldav] [path=&lt;DAV path&gt;] </code></b> <br><br>
     </ul>
 
     Die Parameter beschreiben im Einzelnen:
@@ -4402,23 +5495,33 @@ return $default;
 
     <table>
     <colgroup> <col width=10%> <col width=90%> </colgroup>
-    <tr><td><b>Name</b>           </td><td>der Name des neuen Kalenderdevices in FHEM </td></tr>
-    <tr><td><b>ServerAddr</b>     </td><td>die IP-Addresse der Synology DS. <b>Hinweis:</b> Wird der DNS-Name statt IP-Adresse verwendet, sollte das Attribut dnsServer im global Device gesetzt werden ! </td></tr>
-    <tr><td><b>Port</b>           </td><td>optional - Port der Synology DS (default: 5000). </td></tr>
-    <tr><td><b>Protocol</b>       </td><td>optional - Protokoll zur Kommunikation mit dem Kalender-Server, http oder https (default: http). </td></tr>
-    <tr><td><b>Tasks</b>          </td><td>optional - zur Definition einer Aufgabenliste wird "Tasks" hinzugefügt </td></tr>
+    <tr><td><b>Name</b>           </td><td>der Name des neuen Kalenderdevices in FHEM                                                                               </td></tr>
+    <tr><td><b>ServerAddr</b>     </td><td>die IP-Addresse der Synology DS. <b>Hinweis:</b> Wird der DNS-Name statt IP-Adresse verwendet, sollte das                </td></tr>
+    <tr><td>                      </td><td>Attribut dnsServer im global Device gesetzt werden.                                                                      </td></tr>
+    <tr><td><b>Port</b>           </td><td>optional - Port der Synology DS (default: 5000).                                                                         </td></tr>
+    <tr><td><b>Protocol</b>       </td><td>optional - Protokoll zur Kommunikation mit dem Kalender-Server, http oder https (default: http).                         </td></tr>
+    <tr><td><b>Tasks</b>          </td><td>optional - zur Definition einer Aufgabenliste wird "Tasks" hinzugefügt                                                   </td></tr>
+    <tr><td><b>backend</b>        </td><td>optional - <b>synology</b> (default) oder <b>caldav</b>. Mit <b>backend=caldav</b> liest das Device die Kalender         </td></tr>
+    <tr><td>                      </td><td>eines CalDAV-Servers (z.B. Nextcloud) statt des Synology Calendars. Mit Tasks werden VTODO-Aufgabenlisten gelesen. </td></tr>
+    <tr><td><b>path</b>           </td><td>optional - nur bei backend=caldav: DAV-Basispfad des Servers (default: /remote.php/dav).                                 </td></tr>
     </table>
 
     <br><br>
 
     <b>Beispiele:</b>
      <pre>
-      <code>define Appointments SSCal 192.168.2.10 </code>
-      <code>define Appointments SSCal 192.168.2.10 5001 https </code>
-      # erstellt Terminkalenderdevice mit Standardport (5000/http) bzw. https auf Port 5001
-
       <code>define Tasklist SSCal ds.myds.org 5001 https Tasks </code>
       # erstellt Aufgabenlistendevice mit https auf Port 5001
+
+      <code>define NcCal SSCal cloud.example.org 443 https backend=caldav </code>
+      # erstellt ein Terminkalenderdevice für die CalDAV-Kalender eines Nextcloud-Servers. Die Zugangsdaten werden mit
+      # "set NcCal credentials <Benutzer> <Passwort>" gesetzt (in Nextcloud ein App-Passwort verwenden). 
+      # Serientermine werden vom Server aufgelöst. Mit backend=caldav nicht unterstützt:
+      # deleteEventId, cleanCompleteTasks, logout, apiInfo und showRepeatEvent=false.
+    
+      <code>define NcTasks SSCal cloud.example.org 443 https Tasks backend=caldav </code>
+      # Aufgabenlisten lesen. Zugangsdaten setzen und Listen über usedCalendars auswählen.
+      # filterDueTask und filterCompleteTask werden unterstützt. Serienaufgaben werden nicht aufgelöst.
      </pre>
 
     Nach der Definition eines Devices steht nur der set-Befehl <a href="#SSCalcredentials">credentials</a> zur Verfügung.
@@ -4429,10 +5532,9 @@ return $default;
     <br><br><br>
     </ul>
 
-<a name="SSCalset"></a>
-<b>Set </b>
-
-<ul>
+ <a name="SSCalset"></a>
+ <b>Set </b>
+ <ul>
   <br>
   Die aufgeführten set-Kommandos sind sowohl für die Devicemodels Diary/Tasks oder teilweise nur für einen dieser Devicemodels gültig.
   <br><br>
@@ -4545,11 +5647,10 @@ return $default;
 
  </ul>
 
-<a name="SSCalget"></a>
-<b>Get</b>
+ <a name="SSCalget"></a>
+ <b>Get</b>
  <ul>
   <br>
-
   <ul>
   <a name="SSCalapiInfo"></a>
   <li><b> apiInfo </b> <br>
@@ -4571,9 +5672,9 @@ return $default;
     </ul>
 
   </li><br>
-  </ul>
+ </ul>
 
-  <ul>
+ <ul>
   <a name="SSCalgetCalendars"></a>
   <li><b> getCalendars </b> <br>
 
@@ -4591,9 +5692,9 @@ return $default;
   </li><br>
 
   <br>
-  </ul>
+ </ul>
 
-  <ul>
+ <ul>
   <a name="SSCalversionNotes"></a>
   <li><b> versionNotes </b> <br>
 
@@ -4601,14 +5702,13 @@ return $default;
   </li><br>
 
   <br>
-  </ul>
+ </ul>
  </ul>
 
-<a name="SSCamattr"></a>
-<b>Attribute</b>
+ <a name="SSCamattr"></a>
+ <b>Attribute</b>
  <br><br>
  <ul>
-
   <ul>
   <a name="asyncMode"></a>
   <li><b>asyncMode</b> <br>
@@ -4625,7 +5725,7 @@ return $default;
 
     Wenn "1" werden bei der Erkennung von FHEM-Kommandos bzw. auszuführenden Perl-Routinen im Kalendereintrag durch SSCal
     automatisiert at-Devices zur termingerechten Ausführung dieser Kommandos erstellt, geändert und gelöscht. <br>
-    Auszuführende FHEM-Kommandos werden in <b>{ }</b> eingeschlossen im Feld <b>Beschreibung</b> im Synology Kalender WebUI
+    Auszuführende FHEM-Kommandos werden in <b>{ }</b> eingeschlossen im Feld <b>Beschreibung</b> des Kalenders
     hinterlegt, Perl Routinen werden in doppelte <b>{{ }}</b> eingeschlossen. <br>
     Lesen sie bitte dazu die detailliierte Beschreibung im Wiki Abschnitt
     <a href="https://wiki.fhem.de/wiki/-_Integration_des_Synology_Calendar_Servers#at-Devices_f.C3.BCr_Steuerungen_automatisch_erstellen_und_verwalten_lassen">at-Devices für Steuerungen automatisch erstellen und verwalten lassen</a>.
@@ -4852,10 +5952,9 @@ return $default;
  </ul>
  <br>
 
-<a name="SSCalEvents"></a>
-<b>Hinweise zur Eventgenerierung </b>
-
-  <ul>
+ <a name="SSCalEvents"></a>
+ <b>Hinweise zur Eventgenerierung </b>
+ <ul>
   <br>
   Je nach Umfang der abgerufenen Daten können sehr viele Readings erstellt werden. Um eine zu umfangreiche Eventgenerierung
   in FHEM zu verhindern, ist nach der Definition des Kalenderdevices das Attribut <b>event-on-update-reading</b>
@@ -4889,18 +5988,17 @@ return $default;
   Der Event <b>compositeBlockNumbers</b> enthält die Blocknummern aller Termine des Kalenders. Sind keine Termine vorhanden, enthält
   dieser Event nur den Wert <b>none</b>.
 
-  </ul>
-
-</ul>
+ </ul>
+ </ul>
 
 =end html_DE
 
 =for :application/json;q=META.json 57_SSCal.pm
 {
-  "abstract": "Integration of Synology Calendar.",
+  "abstract": "Integration of Synology and CalDAV calendars",
   "x_lang": {
     "de": {
-      "abstract": "Integration des Synology Calendars."
+      "abstract": "Integration Synology und CalDAV Kalender"
     }
   },
   "keywords": [
@@ -4924,13 +6022,19 @@ return $default;
       "requires": {
         "FHEM": 5.00918799,
         "perl": 5.014,
+        "utf8": 0,
         "POSIX": 0,
         "JSON": 4.020,
         "Data::Dumper": 0,
         "MIME::Base64": 0,
+        "Time::Local": 0,
         "Time::HiRes": 0,
         "HttpUtils": 0,
         "Blocking": 0,
+        "GPUtils": 0,
+        "FHEM::SynoModules::API": 0,
+        "FHEM::SynoModules::SMUtils": 0,
+        "FHEM::SynoModules::ErrCodes": 0,
         "Encode": 0
       },
       "recommends": {
