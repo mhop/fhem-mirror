@@ -215,6 +215,25 @@
     ]);
   }
 
+  // Fläche einer Linie: beginnt an der Nulllinie, nach oben für positive, nach unten für negative Werte, und blendet zur Null hin aus.
+  // origin 'auto': 0, wenn die Achse 0 enthält, sonst der Achsenrand, der näher an 0 liegt (z.B. Temperatur 20..25: unten)
+  function zeroArea(data, color, top) {
+    var lo = 0, hi = 0;
+    (data || []).forEach(function (d) {
+      var v = Array.isArray(d) ? d[1] : (d && d.value ? d.value[1] : null);
+      if (typeof v !== 'number' || !isFinite(v)) return;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    });
+    if (lo >= 0) return { origin: 'auto', color: gradient(color, top) };
+    var f = hi / (hi - lo), m = Math.max(hi, -lo);      // Lage der Null im Verlauf; gleiche Deckkraft bei gleichem Abstand zur Null
+    return { origin: 'auto', color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+      { offset: 0, color: alpha(color, top * hi / m) },
+      { offset: f, color: alpha(color, 0) },
+      { offset: 1, color: alpha(color, top * -lo / m) }
+    ]) };
+  }
+
   // Maßstab: Breite des Widgets / Bezugsbreite (= Standard graphWidth), begrenzt
   var ZOOM_BASE = 360;
   function autoZoom(el) {
@@ -1038,8 +1057,13 @@
         return h;
       };
       var nb = Math.max(8, Math.round((chartEl.clientWidth || 300) / ((cs.bar ? 9 * series.length : 12) * k)));
+      var rs = {}, negAx = {};      // Achsen mit negativen Werten: Fläche ab der Nulllinie, sonst wie bisher ab dem unteren Rand
+      series.forEach(function (s) {
+        rs[s.key] = muted[s.key] ? [] : resample(buf[s.key] || [], winStart, now, nb);
+        if (rs[s.key].some(function (d) { return d[1] < 0; })) negAx[axisOf[s.key]] = true;
+      });
       series.forEach(function (s, i) {
-        var data = muted[s.key] ? [] : resample(buf[s.key] || [], winStart, now, nb);
+        var data = rs[s.key], nax = negAx[axisOf[s.key]];
         if (cs.bar && data.length > 2) {   // Balken: nur die Zeitabschnitte, keine halben Randbalken; letzter = aktueller Wert
           data = data.slice(1, -1);
           data[data.length - 1] = [data[data.length - 1][0], data.length ? lastOf(s.key)[1] : 0];
@@ -1051,9 +1075,10 @@
         };
         if (s.neg) {   // Plus/Minus-Farben: Farbe kommt aus visualMap, Nulllinie gepunktet
           delete line.lineStyle.color; delete line.itemStyle.color;
-          if (!cs.bar && cs.area) line.areaStyle = { origin: 'start', opacity: 0.25 };
+          if (!cs.bar && cs.area) line.areaStyle = { origin: nax ? 'auto' : 'start', opacity: 0.25 };
         } else if (!cs.bar && cs.area) {
-          line.areaStyle = { origin: 'start', color: gradient(s.color, i === 0 ? cs.area[0] : cs.area[1]) };
+          var top = i === 0 ? cs.area[0] : cs.area[1];
+          line.areaStyle = nax ? zeroArea(data, s.color, top) : { origin: 'start', color: gradient(s.color, top) };
         }
         if (cs.bar) { var br = z(2); line.itemStyle.borderRadius = [br, br, 0, 0]; line.itemStyle.opacity = i === 0 ? 0.9 : 0.75; line.data = flipNegRadius(line.data, [br, br, 0, 0]); }
         if (cs.glow) { line.lineStyle.shadowBlur = z(cs.glow); line.lineStyle.shadowColor = s.color; }
@@ -1817,7 +1842,7 @@
       var lw = lk.lw || st.width || 2;
       var rad = lk.radius;
       function deco(ser, c, top) {      // Stil auf Linie anwenden: Fläche + Leuchten
-        if (st.area && top) ser.areaStyle = { origin: 'start', color: gradient(c, top) };
+        if (st.area && top) ser.areaStyle = zeroArea(ser.data, c, top);
         if (st.glow) { ser.lineStyle.shadowBlur = st.glow; ser.lineStyle.shadowColor = c; }
         return ser;
       }
@@ -1831,7 +1856,7 @@
       }
       function fillOf(ser, c, dflt) {   // Ansicht area: kräftige Fläche, sonst nur wenn die Vorlage eine Füllung verlangt
         var op = lk.fill > 0 ? lk.fill : (vw === 'area' ? dflt : 0);
-        if (op > 0) ser.areaStyle = lk.fillFrom === 'end' ? { origin: 'end', color: alpha(c, op * 0.45) } : { origin: 'start', color: gradient(c, op) };
+        if (op > 0) ser.areaStyle = lk.fillFrom === 'end' ? { origin: 'end', color: alpha(c, op * 0.45) } : zeroArea(ser.data, c, op);
         return ser;
       }
       function addLine(ser) {           // Linie ablegen, bei halo mit breitem, blassem Schein darunter
