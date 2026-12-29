@@ -335,7 +335,7 @@ consistent callback execution regardless of cache status.
  - change: 10_KNX: modify autocreate handling
  - bugfix: 57_Calendar: consider DURATION with cutoffOlderThan
  - change: 59_ECOWITT_GW.pm: many enhacements (forum #124749)
- - bugfix: 98_vitoconnect: asSingleValue fixed – this time for real
+ - bugfix: 98_vitoconnect: asSingleValue fixed - this time for real
  - new:    59_ECOWITT_GW.pm: read weather sensor data from ECOWITT gateways
  - bugfix: 98_vitoconnect:Power reading asSingleValue finally fixed
  - new:    fhemweb_controlminidash: widget for fhemweb
@@ -1438,7 +1438,7 @@ consistent callback execution regardless of cache status.
  - change:  93_DbRep: enable setter 'index' for device model 'Agent'
  - bugfix:  70_Klafs: Transferred to namespace of FHEM. 
                       One bug fixed. If necessary, set password again.
- - feature: 14_SD_UT: new rc models´
+ - feature: 14_SD_UT: new rc models
  - feature: 51_MOBILEALERTS: Add MA 10860
  - change:  93_DbRep: NOTE: !! syntax of set ... changeValue" is changed !!
  - feature: 10_RHASSPY: new module for Rhasspy integration (from contrib)
