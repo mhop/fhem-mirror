@@ -2,7 +2,7 @@
 ##############################################################################
 #
 #     59_Weather.pm
-#     (c) 2009-2025 Copyright by Dr. Boris Neubert
+#     (c) 2009-2027 Copyright by Dr. Boris Neubert
 #     e-mail: omega at online dot de
 #
 #       Contributors:
@@ -516,7 +516,7 @@ __END__
   ],
   "release_status": "stable",
   "license": "GPL_2",
-  "version": "v2.3.3",
+  "version": "v2.3.4",
   "author": [
     "Marko Oldenburg <fhemdevelopment@cooltux.net>"
   ],

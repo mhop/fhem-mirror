@@ -2,7 +2,7 @@
 ##############################################################################
 #
 #     59_Weather.pm
-#     (c) 2009-2026 Copyright by Dr. Boris Neubert
+#     (c) 2009-2027 Copyright by Dr. Boris Neubert
 #     e-mail: omega at online dot de
 #
 #       Contributors:
@@ -304,7 +304,8 @@ sub _ReturnWithError {
     ::readingsBeginUpdate($hash);
     ::readingsBulkUpdate( $hash, 'lastError', $responseRef->{status} );
     $hash->{fhem}->{consecutiveErrorCount}++;
-    ::Log3( $hash, 1, "Weather $hash->{NAME}: error " . $responseRef->{status} );
+    ::Log3( $hash, 1,
+        "Weather $hash->{NAME}: error " . $responseRef->{status} );
 
     foreach my $r ( keys %{$responseRef} ) {
         ::readingsBulkUpdate( $hash, $r, $responseRef->{$r} )
@@ -317,8 +318,8 @@ sub _ReturnWithError {
           . $responseRef->{status} );
     ::readingsEndUpdate( $hash, 1 );
 
-    my $next = 2 ** $hash->{fhem}->{consecutiveErrorCount} * 60;   
-    if($next > $hash->{INTERVAL}) { $next= $hash->{INTERVAL}; }
+    my $next = 2**$hash->{fhem}->{consecutiveErrorCount} * 60;
+    if ( $next > $hash->{INTERVAL} ) { $next = $hash->{INTERVAL}; }
     _RearmTimer( $hash, gettimeofday() + $next );
 
     return;
@@ -373,7 +374,7 @@ sub RetrieveCallbackFn {
     my $responseRef = $hash->{fhem}->{api}->getWeather;
 
     if ( $responseRef->{status} eq 'ok' ) {
-        $hash->{fhem}->{consecutiveErrorCount}  = 0;
+        $hash->{fhem}->{consecutiveErrorCount} = 0;
         _Writereadings( $hash, $responseRef );
     }
     else {
@@ -719,7 +720,7 @@ sub _RearmTimer {
     ::Log3( $hash, 4, "Weather $hash->{NAME}: Rearm new Timer" );
     ::InternalTimer( $t, \&FHEM::Core::Weather::GetUpdate, $hash, 0 );
     $hash->{nextUpdateTime} = $t;
-    $hash->{nextUpdate} = ::FmtDateTime($t);
+    $hash->{nextUpdate}     = ::FmtDateTime($t);
 
     return;
 }
@@ -731,7 +732,7 @@ sub _DisarmTimer {
 
     ::RemoveInternalTimer($hash);
     $hash->{nextUpdateTime} = undef;
-    $hash->{nextUpdate} = "";
+    $hash->{nextUpdate}     = "";
 
     return;
 }
@@ -824,12 +825,12 @@ sub Define {
         ? $lang
         : lc( ::AttrVal( 'global', 'language', 'de' ) )
     );
-    $hash->{API}                = $api;
-    $hash->{MODEL}              = $api;
-    $hash->{APIKEY}             = $apikey;
-    $hash->{APIOPTIONS}         = $apioptions;
-    $hash->{VERSION}            = version->parse($VERSION)->normal;
-    $hash->{fhem}->{allowCache} = 1;
+    $hash->{API}                           = $api;
+    $hash->{MODEL}                         = $api;
+    $hash->{APIKEY}                        = $apikey;
+    $hash->{APIOPTIONS}                    = $apioptions;
+    $hash->{VERSION}                       = version->parse($VERSION)->normal;
+    $hash->{fhem}->{allowCache}            = 1;
     $hash->{fhem}->{consecutiveErrorCount} = 0;
 
     ::readingsSingleUpdate( $hash, 'current_date_time', ::TimeNow(), 0 );
@@ -993,13 +994,7 @@ sub WeatherAsHtmlV {
 sub ::WeatherAsHtml { goto &WeatherAsHtml }
 
 sub WeatherAsHtml {
-    my $d   = shift;
-    my $op1 = shift;
-    my $op2 = shift;
-
-    my ( $f, $items ) = _CheckOptions( $d, $op1, $op2 );
-
-    return WeatherAsHtmlV( $d, $f, $items );
+    return WeatherAsHtmlV(@_);
 }
 
 sub ::WeatherAsHtmlH { goto &WeatherAsHtmlH }
@@ -1099,21 +1094,7 @@ sub WeatherAsHtmlH {
 sub ::WeatherAsHtmlD { goto &WeatherAsHtmlD }
 
 sub WeatherAsHtmlD {
-    my $d   = shift;
-    my $op1 = shift;
-    my $op2 = shift;
-
-    my ( $f, $items ) = _CheckOptions( $d, $op1, $op2 );
-    my $ret;
-
-    if ($FW_ss) {
-        $ret = WeatherAsHtmlV( $d, $f, $items );
-    }
-    else {
-        $ret = WeatherAsHtmlH( $d, $f, $items );
-    }
-
-    return $ret;
+    return $FW_ss ? WeatherAsHtmlV(@_) : WeatherAsHtmlH(@_);
 }
 
 sub _CheckOptions {

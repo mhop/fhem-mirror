@@ -1,5 +1,7 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - bugfix:  59_Weather: count current conditions only once in HTML wrappers
+                        fix from eightman999
  - bugfix:  76_SolarForecast: v2.15.4
  - feature: 57_SSCal: Unterstützung für CalDAV (Nextcloud) Kalender & Tasks
  - change:  76_SolarForecast: v2.15.3
