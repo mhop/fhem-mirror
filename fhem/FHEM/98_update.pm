@@ -506,7 +506,7 @@ upd_getChanges($$)
   foreach my $line (@lines) {
     next if($line =~ m/^#/);
     last if($line eq "" || $line eq $lFile);
-    push @ret, $line;
+    push @ret, ($unicodeEncoding ? Encode::decode_utf8($line) : $line);
     if($maxLines-- < 1) {
       push @ret, "... rest of lines skipped.";
       last;
