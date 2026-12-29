@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 3.3-zeitmessung 2026-12-27 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 3.5-farbstile 2026-12-29 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -125,8 +125,400 @@ var tl = (function($){
   var DEF = { theme:"auto", pal:"", accent:"#3d8bfd", min:200, rowh:120,
               gap:14, radius:16, cmds:true, layout:"groups", fhemIcons:true,
               fit:"fit", mw:"", onhl:true,
-              lh:220, ll:75, dh:220, dl:35, charts:true, micons:true, hlh:-1, hlp:10, shh:-1, shp:-1, mwrap:"", glock:true, txl:"", txd:"", hinv:false, clock:false, wx:false, wxdev:"", wxtemp:"temperature", wxcond:"icon", hdr:[], cmdline:true };   // Kopfzeile: Uhr, Wetter (Geraet + Readings), Befehlszeile   // hinv = Umkehr: alle Kacheln ausgeblendet, einzeln einblenden   // txl/txd = Schriftfarbe Hell-/Dunkel-Design ("" = automatisch)   // glock = Gruppen nur im Bearbeitungsmodus ein-/ausklappen   // mwrap = Handy: Schalter ausblenden ("", popup, all)   // shh/shp = Schatten: Farbton (-1 neutral), Staerke (-1 = Standard)   // hlh = Farbton Hervorhebung (-1 = Akzentfarbe), hlp = Staerke %   // Farbton/Helligkeit fuer Hell- und Dunkel-Design   // mw = Breite auf dem Handy: "" (wie eingestellt), half, full
+              lh:220, ll:75, dh:220, dl:35, charts:true, micons:true, hlh:-1, hlp:10, shh:-1, shp:-1, mwrap:"", glock:true, txl:"", txd:"", hinv:false, clock:false, wx:false, wxdev:"", wxtemp:"temperature", wxcond:"icon", hdr:[], cmdline:true, lang:"de", pall:"", pald:"" };   // pall/pald = Variante des Farbstils fuer Hell-/Dunkel-Design   // lang = Sprache der Oberflaeche: de, en   // Kopfzeile: Uhr, Wetter (Geraet + Readings), Befehlszeile   // hinv = Umkehr: alle Kacheln ausgeblendet, einzeln einblenden   // txl/txd = Schriftfarbe Hell-/Dunkel-Design ("" = automatisch)   // glock = Gruppen nur im Bearbeitungsmodus ein-/ausklappen   // mwrap = Handy: Schalter ausblenden ("", popup, all)   // shh/shp = Schatten: Farbton (-1 neutral), Staerke (-1 = Standard)   // hlh = Farbton Hervorhebung (-1 = Akzentfarbe), hlp = Staerke %   // Farbton/Helligkeit fuer Hell- und Dunkel-Design   // mw = Breite auf dem Handy: "" (wie eingestellt), half, full
   var MOBILE_MAX = 600;     // bis zu dieser Fensterbreite gilt die Handy-Einstellung   // breiter Inhalt: fit = einpassen, scroll, clip
+
+  // ---------------------------------------------------------------- Sprache der Oberflaeche
+  // Im Code stehen die deutschen Texte. T() uebersetzt sie beim Anzeigen, wenn in den Einstellungen English gewaehlt
+  // ist (cfg.s.lang). Uebersetzt werden die Textstuecke eines Strings zwischen < > und ", HTML bleibt unveraendert.
+  // Neuer Text: deutsch in T("...") schreiben und unten in EN eintragen (ohne Leerzeichen am Rand; ein Eintrag mit
+  // Leerzeichen gilt nur fuer genau diese Stelle). Fehlt ein Eintrag, erscheint der deutsche Text.
+  // T() nur fuer feste Texte, nie fuer Namen und Werte aus FHEM.
+  var LANG = "de", trC = {};
+  var EN = {
+    // Allgemein
+    "Schlie\u00dfen":"Close", "Abbrechen":"Cancel", "Anlegen":"Create", "Speichern":"Save", "L\u00f6schen":"Delete", "Zur\u00fccksetzen":"Reset",
+    "Bearbeiten":"Edit", "Fertig":"Done", "Senden":"Send", "Entfernen":"Remove", "Kopieren":"Copy", "Kopiert":"Copied", "Leeren":"Clear",
+    "Testen":"Test", "\u00d6ffnen":"Open", "Ausf\u00fchren":"Run", "Einstellungen":"Settings", "Einstellungen \u2026":"Settings \u2026",
+    "Wirklich?":"Really?", "Fehler:":"Error:", "Fehler ":"Error ", " Fehler":" errors", "0 Fehler":"0 errors", "Ger\u00e4t":"Device", "Wert":"Value",
+    "anzeigen":"show", "ausblenden":"hide", "ja":"yes", "nein":"no", "aus":"off", "aktiv":"active", "nicht aktiv":"not active", "Standard":"Default",
+    "Standard (":"Default (", "Std.":"Def.", "Kachel":"tile", "Kacheln":"tiles", "Befehl":"command", "Befehle":"commands", "\u201e":"\u201c",
+    "\u201c":"\u201d", "\u2713 \u201e":"\u2713 \u201c", "\u201c \u2026":"\u201d \u2026",
+    // Dashboards
+    "Neues Dashboard":"New dashboard", "eigene Seite mit Kacheln aus beliebigen R\u00e4umen":"a separate page with tiles from any room",
+    "z.B. Wandpanel":"e.g. wall panel", "im Men\u00fc anzeigen":"show in menu", "Kachel zus\u00e4tzlich dort anzeigen":"also show the tile there",
+    "+ neues Dashboard":"+ new dashboard", "Gruppen wie Standard":"groups as default", "ohne Gruppen":"without groups", "mit Gruppen":"with groups",
+    "Men\u00fc":"Menu", "Kopfzeile und Men\u00fc ausblenden, nur ein kleiner Knopf":"Hide header and menu, only a small button remains",
+    "Vollbild":"Fullscreen", "Vollbild beenden":"Exit fullscreen", "Dashboard l\u00f6schen":"Delete dashboard",
+    "Kacheln f\u00fcgst du im Bearbeiten-Modus \u00fcber die Kachel hinzu (Abschnitt \u201eDashboards\u201c).":"Add tiles in edit mode via the tile itself (section \u201cDashboards\u201d).",
+    "Dieses Dashboard ist noch leer. \u00d6ffne einen Raum, tippe auf":"This dashboard is still empty. Open a room, tap",
+    ", w\u00e4hle eine Kachel und hake unter":", choose a tile and under", "\u201c an.":"\u201d.",
+    // Kopfzeile, Meldungen
+    "Andere Stile (FHEM)":"Other styles (FHEM)", "Ger\u00e4t \u201e":"Device \u201c", "\u201c nicht gefunden":"\u201d not found",
+    "Reading \u201e":"Reading \u201c", "\u201c gibt es bei":"\u201d does not exist on", " nicht":"", " nicht.":".", "Wetter":"Weather",
+    "Ger\u00e4t nicht gefunden":"Device not found", "kein Wert":"no value", "Warnung":"Warning",
+    "\u2013 noch nicht quittiert":"\u2013 not acknowledged yet", "\u2013 quittiert":"\u2013 acknowledged", "Quittieren":"Acknowledge",
+    "Alle quittieren":"Acknowledge all", "Stand:":"As of:", " Uhr":"", "seit ":"since ", "Ger\u00e4t \u00f6ffnen":"Open device",
+    "\u00b7 inzwischen wieder normal":"\u00b7 back to normal now",
+    "Ton ist vom Browser blockiert \u2013 hier tippen":"Sound is blocked by the browser \u2013 tap here",
+    // Menue und Knoepfe
+    "Men\u00fc ein/aus":"Menu on/off", "Men\u00fc anpinnen / l\u00f6sen":"Pin / unpin menu", "Men\u00fc anpinnen":"Pin menu",
+    "Spracheingabe":"Voice input", "Wakeword ein/aus":"Wake word on/off", "Audio-Ausgabe ein/aus":"Audio output on/off",
+    "Audio-Ausgabe":"Audio output", "Vollbild ein/aus":"Fullscreen on/off", "Befehle / Rohdefinition":"Commands / raw definition",
+    "mehrzeilig, wie in fhem.cfg":"multi-line, as in fhem.cfg", "Rohdefinitions-Editor":"Raw definition editor",
+    "Kacheln anordnen & bearbeiten":"Arrange & edit tiles", "Design-Einstellungen":"Design settings",
+    "Spracherkennung wird von diesem Browser nicht unterst\u00fctzt.":"Speech recognition is not supported by this browser.",
+    "Starte Mikrofon \u2026":"Starting microphone \u2026", "Mikrofon aktiv \u2013 bitte sprechen":"Microphone active \u2013 please speak",
+    "Mikrofon aus":"Microphone off", "Sprache erkannt \u2026":"Speech detected \u2026", "Sprache beendet":"Speech ended",
+    "Nicht verstanden":"Not understood",
+    "Kein Mikrofon-Zugriff (Berechtigung erteilen, ggf. https n\u00f6tig)":"No microphone access (grant permission, https may be required)",
+    "Keine Sprachausgabe verf\u00fcgbar":"No speech output available", "FW_execRawDef nicht verf\u00fcgbar":"FW_execRawDef not available",
+    // Gruppen und Anordnung
+    "Gruppe":"Group", "Gruppen":"Groups", "Gruppe umbenennen":"Rename group",
+    "Unter die vorige Gruppe stapeln (Spalte)":"Stack below the previous group (column)",
+    "Unter die vorige Gruppe stapeln":"Stack below the previous group",
+    "Gruppe ist ausgeblendet \u2013 wieder einblenden":"Group is hidden \u2013 show again",
+    "Gruppe ausblenden (nur beim Bearbeiten sichtbar)":"Hide group (visible only while editing)", "Alle (verschieben)":"All (move)",
+    "Kachel bearbeiten":"Edit tile", "Verschieben":"Move", "Breite/H\u00f6he ziehen":"Drag width/height",
+    "Nach links breiter/schmaler ziehen":"Drag to the left to widen/narrow", "+ Neue Gruppe":"+ New group", "Handy/Tablet":"Phone/tablet",
+    "Anordnung dieses Raums zur\u00fccksetzen (":"Reset the layout of this room (",
+    "Wirklich? Gr\u00f6\u00dfen, Reihenfolge, Stapel und Reihen (":"Really? Sizes, order, stacks and rows (",
+    ") \u2013 nochmal klicken":") \u2013 click again",
+    "Aufbau dieser Seite als Text in die Zwischenablage, z.B. f\u00fcrs Forum.":"Copies the structure of this page to the clipboard as text, e.g. for the forum.",
+    "Enth\u00e4lt Ger\u00e4tenamen und Skin-Einstellungen.":"Contains device names and skin settings.",
+    "Debug dieser Seite kopieren":"Copy debug info for this page", "Neue Gruppe":"New group", "weiter links":"further left",
+    "weiter rechts":"further right", "nur im Skin, FHEM-Attribute bleiben unver\u00e4ndert":"in the skin only, FHEM attributes stay unchanged",
+    "eigene Gruppe":"custom group", "FHEM-Gruppe \u201e":"FHEM group \u201c", "z.B. Licht":"e.g. Lights", "Gruppe ausblenden":"Hide group",
+    "(nur im Bearbeitungsmodus sichtbar)":"(visible in edit mode only)", "Gruppennamen ausblenden":"Hide group name",
+    "(Kacheln bleiben, die Zeile mit dem Namen f\u00e4llt weg)":"(tiles stay, the line with the name is removed)",
+    "Ger\u00e4te verschiebst du im Bearbeitungsmodus per Ziehen oder in der Kachel unter \u201eGruppe\u201c.":"Move devices by dragging in edit mode, or in the tile under \u201cGroup\u201d.",
+    "Originalname":"Original name", "FHEM-Icon \u201e":"FHEM icon \u201c",
+    "\u201c nicht gefunden (Attribut icon)":"\u201d not found (attribute icon)", "Ausgeblendet \u2013 wieder einblenden":"Hidden \u2013 show again",
+    "In diesem Raum ausblenden":"Hide in this room", "gr\u00f6\u00dfer":"greater than", "gr\u00f6\u00dfer/gleich":"greater than or equal to",
+    "kleiner":"less than", "kleiner/gleich":"less than or equal to", "gleich":"equal to", "ungleich":"not equal to", "enth\u00e4lt":"contains",
+    "automatisch (halb/ganz)":"automatic (half/full)", "halbe Breite":"half width", "ganze Breite":"full width",
+    "einpassen (Best Fit)":"fit (best fit)", "seitlich scrollen":"scroll sideways", "abschneiden":"clip",
+    "mit Kachel skalieren (Gr\u00f6\u00dfe frei)":"scale with tile (free size)", "Kachel-Stapel aufl\u00f6sen":"Unstack tiles",
+    "\u2194 daneben":"\u2194 beside", "\u2193 darunter stapeln":"\u2193 stack below", "\u2191 dar\u00fcber stapeln":"\u2191 stack above",
+    "hier ablegen":"drop here", "ganze Reihe":"full row", "Breite,":"width,", "ganze":"full", "halbe":"half", "px hoch":"px high",
+    "Kachel ":"Edit tile ", " bearbeiten":"", "\u00b7 springt auf Inhalt zur\u00fcck":"\u00b7 snaps back to content",
+    "\u00b7 Inhalt min.":"\u00b7 content min.", "in n\u00e4chste Reihe":"to next row", "Gr\u00f6\u00dfe \u00e4ndern":"Resize",
+    // Kachel-Editor
+    "Automatisch (power":"Automatic (power", "Automatisch (Status-Text)":"Automatic (status text)",
+    "Aktiv (hervorheben), wenn":"Active (highlight) when", "Status-Text ist on/open/\u2026":"status text is on/open/\u2026",
+    "eigene Regel (Reading)":"custom rule (reading)", "Bedingung":"Condition", "Titel":"Title",
+    "FHEM-Icon (z.B. light_light, hue_room_garage) oder Emoji":"FHEM icon (e.g. light_light, hue_room_garage) or emoji",
+    "FHEM findet das Icon \u201e":"FHEM cannot find the icon \u201c", "\u201c aus dem Attribut":"\u201d from the attribute",
+    "Akzentfarbe":"Accent color", "eigene Farbe":"custom color", "+ neue Gruppe \u2026":"+ new group \u2026",
+    "Kachel in diesem Raum ausblenden":"Hide tile in this room", "(nur beim Bearbeiten sichtbar)":"(visible only while editing)",
+    "unter die vorige Kachel stapeln":"stack below the previous tile",
+    "(Desktop; oder beim Ziehen unteres Drittel einer Kachel)":"(desktop; or drop on the lower third of a tile)",
+    "in neuer Reihe beginnen":"start a new row",
+    "(Kachel wandert in die n\u00e4chste Reihe, ohne Stapeln)":"(tile moves to the next row, without stacking)", "Breite":"Width",
+    "H\u00f6he":"Height",
+    "auto: Kachel f\u00fcllt die Reihe mit auf. Ohne auto: genau diese Breite, wird nicht gestreckt; ganz rechts = ganze Reihe (Handy: halb/ganz).":"auto: the tile helps fill the row. Without auto: exactly this width, not stretched; far right = full row (phone: half/full).",
+    "Tabelle in der Kachel (z.B. DOIF uiTable)":"Table in the tile (e.g. DOIF uiTable)", "untereinander (Liste)":"one below the other (list)",
+    "nebeneinander (Raster)":"side by side (grid)", "Auf dem Handy":"On the phone", "Breiter Inhalt":"Wide content",
+    "nur Handy/Tablet":"phone/tablet only", "nur Desktop":"desktop only", "Befehle/Schalter":"Commands/switches",
+    "Eingeschaltet hervorheben (blau)":"Highlight when on (blue)", "Status gro\u00df anzeigen":"Show status large", "nach vorne":"move forward",
+    "nach hinten":"move back", "Debug kopieren":"Copy debug info",
+    "f\u00fcrs Forum, enth\u00e4lt Ger\u00e4tenamen und Werte dieser Kachel":"for the forum, contains device names and values of this tile",
+    "Icon \u201e":"Icon \u201c", "\u201c gibt es in deinem FHEM nicht (iconPath).":"\u201d does not exist in your FHEM (iconPath).",
+    // Symbole
+    "Energie":"Energy", "PV / Solar":"PV / solar", "Stromnetz":"Power grid", "Strom / Leistung":"Electricity / power", "Batterie":"Battery",
+    "Batterie l\u00e4dt":"Battery charging", "Auto":"Car", "Steckdose":"Socket", "Kosten":"Costs", "Klima & Wasser":"Climate & water",
+    "Temperatur":"Temperature", "Feuchte / Wasser":"Humidity / water", "Heizung":"Heating", "Heizk\u00f6rper":"Radiator",
+    "W\u00e4rmepumpe":"Heat pump", "Warmwasserspeicher":"Hot water tank", "L\u00fcfter":"Fan", "K\u00fchlen / Frost":"Cooling / frost",
+    "Wasserhahn":"Tap", "Bad":"Bathroom", "Sonne":"Sun", "Mond":"Moon", "Heiter bis wolkig":"Partly cloudy", "Wolke / CO2":"Cloud / CO2",
+    "Regen":"Rain", "Schnee":"Snow", "Gewitter":"Thunderstorm", "Nebel":"Fog", "Regenschirm":"Umbrella", "Sonnenaufgang":"Sunrise",
+    "Sonnenuntergang":"Sunset", "Haus & Sicherheit":"Home & security", "Haus":"House", "T\u00fcr":"Door", "Fenster":"Window", "Rollo":"Blind",
+    "Schloss":"Lock", "Alarmanlage":"Alarm system", "Warnung / Rauch":"Warning / smoke", "Bewegung":"Motion", "Kamera":"Camera",
+    "Klingel":"Doorbell", "Licht":"Light", "Ger\u00e4te & Garten":"Appliances & garden", "Waschmaschine":"Washing machine", "Kochen":"Cooking",
+    "Bildschirm":"Screen", "Musik":"Music", "Saugroboter":"Robot vacuum", "M\u00e4hroboter":"Robot mower", "Pflanze":"Plant", "Baum":"Tree",
+    "WLAN":"Wi-Fi", "Funk":"Radio", "Alltag & Werte":"Everyday & values", "Haustier":"Pet", "Gesundheit":"Health", "M\u00fcll":"Trash",
+    "Post":"Mail", "Kalender":"Calendar", "Telefon":"Phone", "Zeit":"Time", "Hoch":"Up", "Runter":"Down", "Druck / Messwert":"Pressure / gauge",
+    "Aktivit\u00e4t":"Activity", "Verlauf":"History",
+    // Einstellungen: Kopfzeile
+    "Icon w\u00e4hlen":"Choose icon", "Beschriftung":"Label", "Einheit":"Unit", "Nachkommastellen":"Decimal places",
+    "Nachkommastellen (auto = wie im Reading)":"Decimal places (auto = as in the reading)", "0,0":"0.0", "0,00":"0.00", "Stufe":"Level",
+    "keine Meldung":"no notification", "Alarm (quittieren)":"Alarm (acknowledge)", "wenn Wert":"if value", "Vergleich":"Comparison",
+    "Vergleichswert":"Comparison value", "z.B. open oder 20":"e.g. open or 20", "z.B. Fenster Bad offen":"e.g. Bathroom window open",
+    "Text der Meldung":"Notification text", "erst nach":"only after", "Minuten":"minutes", "nur bei Meldung anzeigen":"show only when notifying",
+    "mit Ton":"with sound", "kein Icon":"no icon", "oder FHEM-Icon / Emoji, z.B. temp_outside":"or FHEM icon / emoji, e.g. temp_outside",
+    "FHEM-Icon oder Emoji":"FHEM icon or emoji", "Eigene Werte":"Custom values", "beliebige Readings, live":"any readings, live",
+    "+ Wert hinzuf\u00fcgen":"+ Add value",
+    "An diesem FHEMWEB ist longpoll abgeschaltet \u2013 die Werte aktualisieren sich nur beim Laden der Seite.":"Longpoll is disabled on this FHEMWEB \u2013 values only update when the page loads.",
+    "Meldung einrichten":"Set up notification", ", wenn":", if", "(nach":"(after", ": Wert fehlt noch":": value missing",
+    "Auf Standard zur\u00fccksetzen":"Reset to default", "Auf Standard zur\u00fccksetzen (":"Reset to default (", "gilt f\u00fcr":"applies to",
+    "dieses FHEMWEB":"this FHEMWEB", "Sichtbarkeit":"Visibility", "Alle Ger\u00e4te ausblenden":"Hide all devices",
+    "Kacheln sind in allen R\u00e4umen ausgeblendet. Im Bearbeitungsmodus erscheinen sie halb durchsichtig":"Tiles are hidden in all rooms. In edit mode they appear semi-transparent",
+    "und werden mit dem Auge auf der Kachel einzeln sichtbar gemacht. Dashboards sind ausgenommen.":"and are made visible one by one with the eye on the tile. Dashboards are excluded.",
+    "Kopfzeile":"Header", "Uhr":"Clock",
+    "Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile.":"Time (plus date in wide windows) at the top in the header.",
+    "Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t.":"Temperature and symbol (sun, cloud, rain \u2026) from a FHEM weather device.",
+    "Wetterger\u00e4t":"Weather device",
+    "z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA":"e.g. Weather module (OpenWeatherMap), DWD_OpenData, PROPLANTA",
+    "Name des Ger\u00e4ts":"Device name", "Reading Temperatur":"Temperature reading", "Reading Wetter":"Weather reading",
+    "Befehlszeile":"Command line",
+    "Eingabefeld f\u00fcr FHEM-Befehle. Antippen macht es breit, auf dem Handy \u00fcber die ganze Kopfzeile.":"Input field for FHEM commands. Tapping widens it, on the phone across the whole header.",
+    // Einstellungen: Farben
+    "Farben":"Colors", "Farbschema":"Color scheme", "Automatisch (System)":"Automatic (system)", "Hell":"Light", "Dunkel":"Dark",
+    "Tag/Nacht (FHEM isday)":"Day/night (FHEM isday)", "Farbstil":"Color style", "Eigene Farben (Regler)":"Custom colors (sliders)",
+    "Helles Design":"Light design", "Dunkles Design":"Dark design", "Creme":"Cream", "Wei\u00df":"White", "Gr\u00fcn":"Green", "Schalter, Slider, Auswahl":"switches, sliders, selection", "Hell-Design":"Light design",
+    "Dunkel-Design":"Dark design", "Hintergrund und Kacheln":"background and tiles", "Farbton":"Hue", "Farbton hell":"Hue, light design",
+    "Farbton dunkel":"Hue, dark design", "Helligkeit":"Brightness", "Helligkeit hell":"Brightness, light design",
+    "Helligkeit dunkel":"Brightness, dark design", "Schrift":"Text", "Schriftfarbe":"Text color", "Eingeschaltete Ger\u00e4te":"Devices that are on",
+    "Hintergrund der Kachel":"tile background", "farbig hervorheben":"highlight in color", "Farbe":"Color", "Farbton Hervorhebung":"Highlight hue",
+    "Akzent":"accent", "St\u00e4rke":"Intensity", "St\u00e4rke Hervorhebung":"Highlight intensity", "Schatten der Kacheln":"Tile shadow",
+    "Farbton Schatten":"Shadow hue", "St\u00e4rke Schatten":"Shadow intensity", "Alle Farben auf Standard":"Reset all colors to default",
+    // Einstellungen: Anordnung und Anzeige
+    "Kacheln & Anordnung":"Tiles & layout", "kleine Gruppen nebeneinander":"small groups side by side",
+    "jede Gruppe eigene Zeile":"each group on its own row", "ohne Gruppen, alles am St\u00fcck":"without groups, everything in one flow",
+    "jede Gruppe eine Seite (bl\u00e4ttern)":"each group is a page (browse)", "Kachelbreite (min.)":"Tile width (min.)",
+    "Kachelh\u00f6he (min.)":"Tile height (min.)", "Abstand":"Spacing", "Eckenradius":"Corner radius", "Kacheln auf dem Handy":"Tiles on the phone",
+    "Schalter auf dem Handy":"Switches on the phone", "bei Popup-Men\u00fc nur das Men\u00fc":"with popup menu, only the menu",
+    "immer ausblenden":"always hide", "Breiter Inhalt in Kacheln":"Wide content in tiles",
+    "Feste Reihen in diesem Raum l\u00f6sen":"Release fixed rows in this room",
+    "Gruppen nur beim Bearbeiten ein-/ausklappen":"Collapse/expand groups only while editing",
+    "Befehle/Schalter auf Kacheln anzeigen":"Show commands/switches on tiles", "Anzeige":"Display",
+    "Diagramme (eCharts) an Design und Kachelbreite anpassen":"Adapt charts (eCharts) to design and tile width",
+    "Icons im Seitenmen\u00fc":"Icons in the side menu", "(eigene per FHEM-Attribut roomIcons)":"(custom ones via the FHEM attribute roomIcons)",
+    "Bedien-Symbole aus FHEM laden":"Load control icons from FHEM", "Funktionen":"Functions",
+    "gilt sofort, nur in diesem Browser":"takes effect immediately, in this browser only",
+    "Mikrofon / Spracheingabe (STT)":"Microphone / voice input (STT)", "Lautsprecher (Audio-Ausgabe)":"Speaker (audio output)",
+    "Claude-Assistent":"Claude assistant",
+    "(Knopf neben \u201eSave config\u201c, mit Debug-Panel)":"(button next to \u201cSave config\u201d, with debug panel)",
+    "Standby / Bewegungserkennung":"Standby / motion detection", "Vollbild-Knopf oben anzeigen":"Show fullscreen button at the top",
+    "Stimme":"Voice", "Tempo":"Speed", "Tonh\u00f6he":"Pitch", "Sprachausgabe testen":"Test speech output", "Experimentell":"Experimental",
+    "Weicher Seitenwechsel":"Smooth page transitions",
+    "(Raum/Ger\u00e4t blendet \u00fcber statt neu aufzubauen":"(room/device cross-fades instead of rebuilding",
+    "; kann dieser Browser nicht":"; not supported by this browser", "Seiten vorausladen":"Preload pages",
+    "(schon beim Dr\u00fccken auf den Link":"(as soon as the link is pressed", "; geht nur \u00fcber https":"; works over https only",
+    "Sichern":"Backup", "(Konfiguration als JSON)":"(configuration as JSON)", "Importieren":"Import", "Alles zur\u00fccksetzen":"Reset everything",
+    "Hallo":"Hello", "Hallo, hier spricht FHEM.":"Hello, this is FHEM speaking.", "kein Objekt":"not an object",
+    "Import fehlgeschlagen:":"Import failed:", "Reihen werden wieder automatisch verteilt":"Rows are arranged automatically again",
+    "Die Seite l\u00e4dt nach dem Speichern neu. Gilt f\u00fcr alle Ger\u00e4te, die dieses FHEMWEB nutzen.":"The page reloads after saving. Applies to all devices that use this FHEMWEB.",
+    // Standby
+    "nur dieses Ger\u00e4t / dieser Browser":"this device / this browser only", "Standby aktiv":"Standby active", "Abdunkeln":"Dimming",
+    "Nach":"After", "Seite darunter nicht zeichnen (spart Strom)":"Do not draw the page underneath (saves power)",
+    "Uhr im Standby":"Clock in standby", "wandert, schont OLED":"moves around, protects OLED", "Uhr und Datum anzeigen":"Show clock and date",
+    "Gr\u00f6\u00dfe":"Size", "Verschieben alle":"Move every", "Aufwachen per Kamera":"Wake up via camera",
+    "Antippen weckt immer auf":"tapping always wakes it up", "Bewegung vor der Kamera erkennen":"Detect motion in front of the camera",
+    "Kamera:":"Camera:", "Freigabe anfragen":"Request permission", "Pr\u00fcfintervall":"Check interval", "Pixel-Schwelle":"Pixel threshold",
+    "Bewegungsfl\u00e4che":"Motion area", "Treffer in Folge":"Consecutive hits", "Startverz\u00f6gerung":"Start delay",
+    "Analyse-Aufl\u00f6sung":"Analysis resolution", "Messwert im Dunkeln anzeigen (zum Einstellen)":"Show measured value in the dark (for tuning)",
+    "Standardwerte":"Default values", "Jetzt testen":"Test now", "nur \u00fcber https oder localhost":"only via https or localhost",
+    "nicht verf\u00fcgbar":"not available", "gesperrt":"blocked", "freigegeben":"allowed", "noch nicht freigegeben":"not allowed yet",
+    "% (Ziel":"% (target", "%) Treffer":"%) hits", "Aufw\u00e4rmen \u2026":"Warming up \u2026", "Kamera nicht freigegeben:":"Camera not allowed:",
+    "Kamera-Start fehlgeschlagen:":"Camera start failed:",
+    // Sprachsteuerung
+    "Niedrig (unruhiger Raum)":"Low (noisy room)", "Sehr hoch":"Very high",
+    "\u2713 Sprachpaket ist da. Der Ton bleibt auf diesem Ger\u00e4t.":"\u2713 Language pack is installed. Audio stays on this device.",
+    "Sprachpaket fehlt:":"Language pack missing:", "Pr\u00fcfe Sprachpaket \u2026":"Checking language pack \u2026",
+    "Dieser Browser bietet":"This browser does not offer", " nicht an. Bitte wieder Google w\u00e4hlen.":". Please switch back to Google.",
+    "wird gerade geladen.":"currently downloading.",
+    "bitte einmal auf Google und wieder zur\u00fcck stellen.":"please switch to Google and back once.",
+    "Lade Sprachpaket \u2026 (einmalig, kann etwas dauern)":"Downloading language pack \u2026 (once, may take a while)",
+    "Laden hat nicht geklappt.":"Download failed.", "Wakeword":"Wake word", "Wakeword:":"Wake word:", "Wakeword ausschalten":"Turn off wake word",
+    "Wakeword einschalten":"Turn on wake word", "Wakeword an":"Wake word on", "Wakeword aus":"Wake word off",
+    "Pfade: Antwort und Ausgabe sind gleich":"Paths: response and output are identical",
+    "Bitte einmal tippen (Sprachausgabe gesperrt)":"Please tap once (speech output is blocked)", "still":"silent", "sehr leise":"very quiet",
+    "Sprache":"speech", "zu laut":"too loud", "tiles_wakeword.js ist defekt":"tiles_wakeword.js is broken",
+    "tiles_wakeword.js nicht gefunden":"tiles_wakeword.js not found", "ausgeschaltet":"switched off", "pausiert":"paused",
+    "kein Mikrofonzugriff \u2013 die Seite muss \u00fcber https laufen":"no microphone access \u2013 the page must be served over https",
+    "startet \u2026":"starting \u2026", "wartet auf Antippen":"waiting for a tap",
+    "Einmal tippen, um das Wakeword zu starten":"Tap once to start the wake word", "h\u00f6rt auf \u201e":"listening for \u201c",
+    "Mikrofon nicht freigegeben":"Microphone not allowed",
+    "Browser zu alt (Chrome 137 oder neuer n\u00f6tig)":"Browser too old (Chrome 137 or newer required)",
+    "Unbekanntes Wakeword:":"Unknown wake word:", "Wakeword-Download fehlgeschlagen (HTTP":"Wake word download failed (HTTP",
+    "Wakeword-Download fehlgeschlagen (kein Internet?)":"Wake word download failed (no internet?)", "Ja?":"Yes?",
+    "Einen Moment \u2026":"One moment \u2026",
+    "Spracherkennung wird von diesem Browser nicht unterst\u00fctzt":"Speech recognition is not supported by this browser",
+    "Nicht verstanden \u2026":"Not understood \u2026", "Nichts geh\u00f6rt":"Nothing heard",
+    "\u2013 Mikro ist zu. Bitte wieder":"\u2013 microphone is closed. Please say", "das Wakeword":"the wake word", " sagen.":" again.",
+    "Sprachpaket fehlt \u2013 siehe Einstellungen, Spracherkennung":"Language pack missing \u2013 see Settings, Speech recognition",
+    "Wird erkannt \u2026 bitte warten":"Recognizing \u2026 please wait", "Bitte noch einmal sprechen":"Please say it again",
+    "Jetzt sprechen":"Speak now", "Ich h\u00f6re dich \u2026":"I'm listening \u2026", " auf Standard zur\u00fccksetzen":" \u2013 reset to default",
+    "alle":"all", "eingebaut":"built-in", "Sprachsteuerung":"Voice control",
+    "Die alte voicecontrol.js ist noch geladen \u2013 bitte aus dem":"The old voicecontrol.js is still loaded \u2013 please remove it from the",
+    "FHEMWEB-Attribut JavaScripts entfernen, sonst l\u00e4uft alles doppelt.":"FHEMWEB attribute JavaScripts, otherwise everything runs twice.",
+    "Wakeword im Browser":"Wake word in the browser",
+    "H\u00f6rt \u00fcber das Mikrofon dieses Ger\u00e4ts. Braucht https und Chrome 137 oder neuer.":"Listens through this device's microphone. Requires https and Chrome 137 or newer.",
+    "Dieser Browser hat keine Spracherkennung: Das Wakeword kann keine Befehle aufnehmen. Am besten Chrome verwenden.":"This browser has no speech recognition: the wake word cannot record commands. Chrome works best.",
+    "Weitere Wakewords":"More wake words", "werden bei Auswahl aus dem Internet geladen":"downloaded from the internet when selected",
+    "Suchen, z.B. Computer":"Search, e.g. Computer", "Empfindlichkeit":"Sensitivity", "Ganzes Wakeword verlangen":"Require the full wake word",
+    "(\u201eJames\u201c allein reicht dann nicht)":"(\u201cJames\u201d alone is then not enough)", "Ger\u00e4usche ausfiltern":"Filter out noise",
+    "(l\u00f6st nur aus, wenn jemand spricht)":"(only triggers when someone is speaking)",
+    "Oft Fehlausl\u00f6sungen? Ein Wakeword aus zwei W\u00f6rtern w\u00e4hlen, z.B. \u201eHey James\u201c statt \u201eJames\u201c.":"Frequent false triggers? Choose a wake word with two words, e.g. \u201cHey James\u201d instead of \u201cJames\u201d.",
+    "Display anlassen, solange zugeh\u00f6rt wird":"Keep the display on while listening", "Debug-Protokoll":"Debug log",
+    "(schreibt mit, warum das Wakeword ausl\u00f6st)":"(records why the wake word triggers)", "Wakeword per ESP":"Wake word via ESP",
+    "z.B. Atom Echo: der ESP erkennt das Wakeword und setzt in FHEM ein Reading.":"e.g. Atom Echo: the ESP detects the wake word and sets a reading in FHEM.",
+    "Ausl\u00f6ser":"Trigger", "Ger\u00e4t leer = alle mit diesem Reading":"empty device = all with this reading",
+    "Nur bei diesem Wert":"Only for this value", "leer = jeder Wert":"empty = any value", "z.B. wakeword_detected":"e.g. wakeword_detected",
+    "Erkannter Text":"Recognized text", "geht an FHEM, Ger\u00e4t leer = diese FHEMWEB-Instanz":"to FHEM, empty = this instance",
+    "Browser-Kennung anh\u00e4ngen":"Append browser ID", "(\u201elicht an [fw_id]\u201c)":"(\u201clight on [fw_id]\u201d)",
+    "Sprachantworten":"Spoken responses", "Liest vor, was FHEM in dieses Reading schreibt.":"Reads aloud what FHEM writes to this reading.",
+    "Antwort":"Response", "kommt von FHEM, Ger\u00e4t leer = diese FHEMWEB-Instanz":"from FHEM, empty = this instance", "TTS-Ausgabe":"TTS output",
+    "Dieses Ger\u00e4t (Browser / Fully)":"This device (browser / Fully)", "\u00dcber FHEM (Reading)":"Via FHEM (reading)", "Ausgabe":"Output",
+    "Text, den FHEM sprechen soll, Ger\u00e4t leer = diese FHEMWEB-Instanz":"spoken by FHEM, empty = this instance",
+    "Aufnahme am PC":"Recording on the PC", "Einfach (empfohlen)":"Simple (recommended)",
+    "Verst\u00e4rktes Signal, mehrere Versuche":"Amplified signal, several attempts", "Spracherkennung":"Speech recognition",
+    "Google (Internet)":"Google (internet)", "Auf diesem Ger\u00e4t (ohne Internet)":"On this device (without internet)",
+    "Antwort auf das Wakeword":"Reply to the wake word", "\u201eJa?\u201c sprechen":"Say \u201cYes?\u201d",
+    "Kurzer Ton (schneller)":"Short tone (faster)", "Nichts, Mikrofon sofort \u00f6ffnen":"Nothing, open the microphone right away",
+    "Pause nach \u201eJa?\u201c":"Pause after \u201cYes?\u201d", "Sprechdauer \u201eJa?\u201c (Fully)":"Duration of \u201cYes?\u201d (Fully)",
+    "Satz fertig nach Stille":"Sentence ends after silence", "(noch keine Eintr\u00e4ge)":"(no entries yet)",
+    "Text ist markiert, bitte selbst kopieren":"Text is selected, please copy it yourself",
+    "\u201c gibt es in FHEM nicht.":"\u201d does not exist in FHEM.", "Nur Buchstaben, Ziffern, . und _":"Only letters, digits, . and _",
+    "sowie - und /":"plus - and /", "\u2013 nicht \u00fcbernommen.":"\u2013 not applied.",
+    "weitere, bitte genauer suchen":"more, please refine your search", "Nichts gefunden":"Nothing found",
+    // Sprachsteuerung: Debug-Protokoll
+    "SPRACHPAKET":"LANGUAGE PACK", "SPRACHPAKET Installation:":"LANGUAGE PACK installation:", "SPRACHPAKET Fehler:":"LANGUAGE PACK error:",
+    "AUSGEL\u00d6ST":"TRIGGERED", "verworfen":"rejected", "Spitze":"peak", "| Dauer":"| duration", "ms | Mittel":"ms | average",
+    "(Schwelle":"(threshold", "%) | Sprache":"%) | speech", "| Pegel":"| level", "| Grund:":"| reason:",
+    "zu kurz oder unsicher":"too short or uncertain", "direkt nach Mikrofonstart":"right after microphone start", "keine Sprache":"no speech",
+    "tiles Wakeword-Protokoll (":"tiles wake word log (", "Modell:":"Model:", ") | Empfindlichkeit:":") | sensitivity:", "| streng:":"| strict:",
+    "| Filter:":"| filter:", "| Browser-Wakeword:":"| browser wake word:", "Mikro:":"Microphone:", "Pause davor":"pause before",
+    "erste Sitzung":"first session", "Audio-R\u00fcckstau":"audio backlog", "Seite reagiert":"page responds", "ZEITEN ms":"TIMES ms",
+    "Ansage Ende (":"announcement end (", "an Fully \u00fcbergeben":"handed to Fully", "Dauer gesch\u00e4tzt":"duration estimated",
+    "keine Ausgabe":"no output", "alte Ausgabe hing noch":"previous output was still stuck", "(lokal)":"(local)",
+    "Ansage h\u00f6rbar":"announcement audible", "gemeldet":"reported",
+    "NOTBREMSE, Browser meldete kein Ende":"EMERGENCY STOP, browser reported no end", "speak() aufgerufen":"speak() called",
+    "Ton Ende (":"tone end (", "kein Audio":"no audio", "NOTBREMSE, Ton nicht m\u00f6glich":"EMERGENCY STOP, tone not possible",
+    "Ton gestartet":"tone started", "eigenes Signal/Satz":"own signal/sentence", "eigenes Signal/Dauer":"own signal/continuous",
+    "Standardmikro/Satz":"default microphone/sentence", "Standardmikro/Dauer":"default microphone/continuous",
+    "PEGEL nicht m\u00f6glich:":"LEVEL not possible:", "TAUB":"DEAF",
+    "s nicht zugeh\u00f6rt (Sprachausgabe lief oder hing)":"s not listening (speech output was running or stuck)",
+    "beendet, Mikro ging nicht auf":"ended, microphone did not open", "Ausgabe frei, dann Pause":"output free, then pause",
+    "vom Browser beendet":"ended by browser", "vor Mikro":"before mic", "Ger\u00e4usch":"noise", "Sprache Ende":"speech end",
+    "nicht verstanden":"not understood", "AUFNAHME ms ab Mikro offen":"RECORDING ms from mic open", "erster Text":"first text",
+    "| letzte \u00c4nderung":"| last change", "kein Text":"no text", "lokal":"local", "| W\u00f6rter":"| words", "| Wiederholungen":"| repetitions",
+    "gesendet":"sent", "zu":"closed", "| Warten auf Antwort nach Mikro zu":"| wait for response after mic closed", "| Versuch":"| attempt",
+    "| Verlauf:":"| history:", "nichts geh\u00f6rt":"nothing heard", "| Weg:":"| path:", "(nicht verf\u00fcgbar)":"(not available)",
+    "wie Tablet":"like tablet", "Tablet/Handy":"tablet/phone", "| Pegel max":"| level max", "dB, Ruhe":"dB, idle", "dB, gesprochen":"dB, spoken",
+    "ms, Pausen":"ms, pauses", ", Verst\u00e4rkung x":", gain x", "| dB je 0,5 s:":"| dB per 0.5 s:", "Stille/Zeit um":"silence/time at",
+    ", Browser antwortet nicht":", browser does not respond", ", Endergebnis":", final result", ", ohne Endergebnis":", without final result",
+    "MIKRO OFFEN":"MIC OPEN", "Stille laut Pegel":"silence by level", "Sprechzeit abgelaufen":"speaking time over", "Mikro zu":"mic closed",
+    ", keine Antwort":", no response", "unbekannt":"unknown", "Mikro angefordert":"mic requested",
+    "AUSGEL\u00d6ST  durch ESP/FHEM:":"TRIGGERED  by ESP/FHEM:",
+    // Debug und Sicherungen
+    "Als Datei gespeichert":"Saved as file", "Assistent &amp; Debug":"Assistant &amp; debug",
+    "Aufzeichnung und Skin-Sicherungen":"Recording and skin backups", "Debug-Aufzeichnung":"Debug recording", "Aufzeichnen":"Record",
+    "(letzte 3 Minuten, bleibt beim Raumwechsel an)":"(last 3 minutes, stays on when changing rooms)", "Kachel-Schnappschuss":"Tile snapshot",
+    "Debug-Paket exportieren":"Export debug package",
+    "Das Paket enth\u00e4lt Ger\u00e4tenamen, Werte, Befehle und deine Skin-Einstellungen -":"The package contains device names, values, commands and your skin settings -",
+    "keine Passw\u00f6rter. Gib es nur weiter, wenn du das m\u00f6chtest.":"no passwords. Only share it if you want to.",
+    "Ladezeit-Messung":"Load time measurement", "Messen":"Measure",
+    "(jeder Seitenaufruf wird protokolliert, ab dem n\u00e4chsten Laden)":"(every page load is logged, starting with the next one)",
+    "Messwerte kopieren":"Copy measurements", "Skin-Sicherungen":"Skin backups", "Sicherung jetzt anlegen":"Create backup now",
+    "Lade Sicherungen \u2026":"Loading backups \u2026",
+    "Gesichert werden die Skin-Dateien (JS und CSS) nach":"The skin files (JS and CSS) are backed up to",
+    ", die 15 neuesten S\u00e4tze bleiben.":", the 15 most recent sets are kept.",
+    "Vor jedem Wiederherstellen wird der aktuelle Stand automatisch gesichert - das l\u00e4sst sich also immer zur\u00fcckdrehen.":"The current state is backed up automatically before every restore - so it can always be undone.",
+    "\u2190 Zum Chat":"\u2190 To the chat", "l\u00e4uft \u00b7":"running \u00b7", "Eintr\u00e4ge \u00b7":"entries \u00b7",
+    "FHEM-Events \u00b7":"FHEM events \u00b7", "Schnappsch\u00fcsse":"snapshots", "aus \u00b7":"off \u00b7",
+    "Eintr\u00e4ge gespeichert":"entries saved", "Aufrufe gespeichert. Letzter:":"page loads saved. Last:", "- sichtbar nach":"- visible after",
+    "Layouts (":"layouts (", "lange Aufgaben.":"long tasks.", "Keine Messwerte.":"No measurements.", "Kopieren:":"Copy:", "Gespeichert:":"Saved:",
+    "Kachel antippen \u2026 (hier nochmal = abbrechen)":"Tap a tile \u2026 (again here = cancel)", "Schnappschuss:":"Snapshot:", "von Hand":"manual",
+    "vor Wiederherstellen":"before restore", "vor \u00c4nderung":"before change", "Noch keine Sicherung vorhanden.":"No backup yet.",
+    "Wiederherstellen":"Restore", "Sichere \u2026":"Backing up \u2026", "Gesichert":"Backed up", "Wirklich? Nochmal klicken":"Really? Click again",
+    "Stelle wieder her \u2026":"Restoring \u2026", "Fertig - lade neu \u2026":"Done - reloading \u2026", "keine Antwort":"no response",
+    // Claude-Chat
+    "Sonnet 5.5 (Standard)":"Sonnet 5.5 (default)", "Opus 5.5 (st\u00e4rker, teurer)":"Opus 5.5 (stronger, more expensive)",
+    "Haiku 5.5 (schnell, g\u00fcnstig)":"Haiku 5.5 (fast, inexpensive)", "\u00dcbersicht":"Overview", "Liste":"List", "Suche":"Search",
+    "Seite":"Page", "Debug-Daten":"Debug data", "FHEM-Befehl":"FHEM command", "FHEM-Befehle":"FHEM commands", "CSS live testen":"Test CSS live",
+    "Ger\u00e4t anlegen/\u00e4ndern":"Create/change device", "Dateien":"Files", "Datei lesen":"Read file", "Datei schreiben":"Write file",
+    "/opt/fhem: Dateien":"/opt/fhem: files", "/opt/fhem: Datei lesen":"/opt/fhem: read file", "/opt/fhem: Datei schreiben":"/opt/fhem: write file",
+    "Ausf\u00fchren (":"Run (", " anlegen/\u00e4ndern (":": create/change (", "L\u00e4uft \u2026":"Running \u2026", "Live testen":"Test live",
+    "Alle ":"Run all ", " ausf\u00fchren":"", "Ablehnen":"Reject", "R\u00fcckg\u00e4ngig":"Undo", "Datei schreiben:":"Write file:",
+    "Skin-Datei! Vorher wird gesichert - zur\u00fcck \u00fcber \u201eDebug &amp; Sicherungen\u201c.":"Skin file! It is backed up first - revert via \u201cDebug &amp; backups\u201d.",
+    "Inhalt anzeigen (":"Show content (", "Zeilen)":"lines)", "Schreibe \u2026":"Writing \u2026", "Schreiben":"Write",
+    "Neues Widget: FHEMWEB l\u00e4dt es erst nach einem FHEM-Neustart.":"New widget: FHEMWEB only loads it after a FHEM restart.",
+    "Seite neu laden":"Reload page", "Frag mich etwas zu deinem FHEM.":"Ask me something about your FHEM.", "z.B.":"e.g.",
+    "\u201eWie viele notify steuern Licht?\u201c":"\u201cHow many notifys control lights?\u201d",
+    "\u201eBrauche ich daf\u00fcr ein DOIF?\u201c":"\u201cDo I need a DOIF for this?\u201d", "oder":"or",
+    "\u201eWarum zappelt die Kachel X?\u201c":"\u201cWhy does tile X flicker?\u201d",
+    "Lesen darf ich selbst. Jede \u00c4nderung zeige ich dir vorher - sie l\u00e4uft erst nach deinem OK.":"I can read on my own. I show you every change first - it only runs after your OK.",
+    "Anhang (nach Neuladen weg)":"Attachment (gone after reload)",
+    "Die Antwort fehlt (Verbindung unterbrochen oder Seite neu geladen).":"The answer is missing (connection interrupted or page reloaded).",
+    "Nochmal versuchen":"Try again", "Erst die Karte best\u00e4tigen/ablehnen":"Confirm/reject the card first",
+    "Nachricht an Claude \u2026":"Message to Claude \u2026", "Nachricht":"Message", "API-Key ung\u00fcltig (":"Invalid API key (",
+    "Zu viele Anfragen / Limit erreicht:":"Too many requests / limit reached:",
+    "Claude ist gerade \u00fcberlastet - bitte gleich nochmal.":"Claude is overloaded right now - please try again shortly.",
+    "Claude bereitet vor:":"Claude is preparing:", "Claude schreibt \u2026":"Claude is writing \u2026",
+    "Claude \u00fcberlegt \u2026":"Claude is thinking \u2026", "Claude denkt nach \u2026":"Claude is thinking \u2026",
+    "Fehler im Datenstrom":"Error in the data stream", "Leere Antwort von Claude.":"Empty response from Claude.",
+    "Antwort war zu lang und wurde abgeschnitten. Antwortl\u00e4nge in den Chat-Einstellungen (Zahnrad) erh\u00f6hen.":"The answer was too long and was cut off. Increase the answer length in the chat settings (gear).",
+    "Gestoppt.":"Stopped.", "Liest:":"Reading:", "Wartet auf dein OK":"Waiting for your OK", "Keine Antwort mehr seit":"No response for",
+    "s - Verbindung abgebrochen?":"s - connection lost?",
+    "Keine Verbindung zu Claude (Internet/Netzwerk?).":"No connection to Claude (internet/network?).", "Stoppe \u2026":"Stopping \u2026",
+    " \u00b7 seit ":" \u00b7 no data for ", " s keine Daten":" s", "Siehe Anh\u00e4nge.":"See attachments.", "Siehe Anhang.":"See attachment.",
+    "H\u00f6chstens 6 Anh\u00e4nge pro Nachricht.":"At most 6 attachments per message.",
+    ": PDF zu gro\u00df (max. 10 MB).":": PDF too large (max. 10 MB).", ": Datei zu gro\u00df (max. 2 MB).":": file too large (max. 2 MB).",
+    ": Dieses Format kann ich nicht lesen (Bilder, PDF und Textdateien gehen).":": I cannot read this format (images, PDF and text files work).",
+    ": Bild l\u00e4sst sich nicht lesen.":": image cannot be read.", "F\u00fchrt aus \u2026":"Executing \u2026", "F\u00fchrt aus":"Executing",
+    "Einmalig:":"One-time setup:",
+    "Damit ich antworten kann, brauche ich einen API-Key aus der Claude Console.":"To answer you, I need an API key from the Claude Console.",
+    "Er bleibt nur in diesem Browser auf diesem Ger\u00e4t - nicht in FHEM. Setz dort am besten ein Ausgabenlimit.":"It stays only in this browser on this device - not in FHEM. It is best to set a spending limit there.",
+    "API-Key":"API key", "Modell":"Model", "Antwortl\u00e4nge":"Answer length", "Kurz (sparsam)":"Short (economical)", "Mittel":"Medium",
+    "Lang (Standard)":"Long (default)", "Sehr lang":"Very long",
+    "(begrenzt die Tokens pro Antwort; zu knapp = Satz wird abgeschnitten)":"(limits the tokens per answer; too low = sentence gets cut off)",
+    "Zugriff auf":"Access to",
+    "(Widgets und Dateien lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)":"(read widgets and files; write only with your OK, automatic backup first)",
+    "(Konfiguration und Module lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)":"(read configuration and modules; write only with your OK, automatic backup first)",
+    "\u00dcbernehmen":"Apply", "Key l\u00f6schen":"Delete key", "Gro\u00df / kompakt":"Large / compact",
+    "Fenster gro\u00df oder kompakt":"Window large or compact", "Neuer Chat":"New chat", "Stopp":"Stop",
+    "Foto oder Datei anh\u00e4ngen":"Attach photo or file", "Debug &amp; Sicherungen":"Debug &amp; backups",
+    "An: Verlauf bleibt erhalten (auch nach Neustart des Browsers). Aus: jedes \u00d6ffnen startet einen neuen Chat.":"On: the history is kept (even after restarting the browser). Off: every time you open it, a new chat starts.",
+    "Chat merken":"Remember chat", "Gesperrter Befehl - nicht ausgef\u00fchrt.":"Blocked command - not executed.", "Wirklich ":"Really run ",
+    " ausf\u00fchren?":"?"
+  };
+  function trHas(k) { return Object.prototype.hasOwnProperty.call(EN, k); }
+  function T(s) {
+    if(LANG != "en" || typeof s != "string") return s;
+    if(Object.prototype.hasOwnProperty.call(trC, s)) return trC[s];
+    return trC[s] = s.replace(/[^<>"]+/g, function(p){
+      if(trHas(p)) return EN[p];
+      var k = p.trim();
+      return k && trHas(k) ? p.replace(k, function(){ return EN[k]; }) : p;
+    });
+  }
+  function setLang() {                                   // einmal je Seitenaufbau, ein Wechsel laedt die Seite neu
+    LANG = cfg.s.lang == "en" ? "en" : "de";
+    document.documentElement.setAttribute("data-tl-lang", LANG);   // Texte im CSS
+  }
+  function dec(v) { return LANG == "en" ? String(v) : String(v).replace(".", ","); }          // Dezimalzeichen
+  function dayMon(d, m) {                                // "29.12." bzw. "29 Dec"
+    return LANG == "en" ? +d+" "+["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m-1] : d+"."+m+".";
+  }
+  // Fehlertexte aus tiles_wakeword.js: fester Anfang, dahinter Name bzw. Code
+  function errT(m) {
+    ["Unbekanntes Wakeword:", "Wakeword-Download fehlgeschlagen (HTTP", "Wakeword-Download fehlgeschlagen (kein Internet?)"].forEach(function(k){
+      if(m.indexOf(k) == 0) m = T(k)+m.slice(k.length); });
+    return m;
+  }
+  // Ergebnisse im Claude-Chat: liegen auf Deutsch im Verlauf, hier nur fuer die Anzeige
+  var RESEN = [
+    [/^\[Ich habe deinen Befehlsblock ausgefuehrt\]\n/, "[I have run your command block]\n"], [/\n\nErgebnis: /, "\n\nResult: "],
+    [/^Abgelehnt vom Benutzer\./, "Rejected by the user."], [/^abgebrochen vom Benutzer/, "cancelled by the user"],
+    [/^abgebrochen \(nicht best(?:\u00e4|ae)tigt\)/, "cancelled (not confirmed)"],
+    [/^Abgebrochen: Zugriff auf \/opt\/fhem ist aus\./, "Cancelled: access to /opt/fhem is off."], [/^Abgebrochen: Dateizugriff ist aus\./, "Cancelled: file access is off."],
+    [/^Ungueltiger Pfad \(.*\)\./, "Invalid path (only relative file paths below /opt/fhem, no .. and no hidden folders)."],
+    [/^Ungueltiger Dateiname \(.*\)\./, "Invalid file name (name without path only, text file)."], [/^Ungueltiger Name oder Typ\./, "Invalid name or type."],
+    [/^Gesperrt: (\S+) sind im Chat nicht erlaubt\./, "Blocked: $1 are not allowed in the chat."],
+    [/^Geschrieben: (.*) \((\d+) Bytes\)\./, "Written: $1 ($2 bytes)."], [/ Neue Datei\.$/, " New file."], [/ Vorherige Version gesichert \(/, " Previous version backed up ("],
+    [/^CSS ist jetzt live aktiv \(nur bis zum Neuladen\)\. Der Benutzer sieht das Ergebnis\./, "CSS is now active live (only until reload)."],
+    [/(^|: )Alle (\d+) Befehle ausgefuehrt, keine Fehler\./, "$1All $2 commands executed, no errors."], [/^Ausgefuehrt \(keine Ausgabe = OK\)\./, "Executed (no output = OK)."],
+    [/^Ausgefuehrt\. Ausgabe:\n/, "Executed. Output:\n"],
+    [/(^|: )Befehl (\d+) von (\d+) lieferte eine Ausgabe - danach abgebrochen(?: \((\d+) nicht ausgefuehrt\))?\.\nBefehl: (.*)\nAusgabe:\n/,
+      function(m, p, k, n, r, c){ return p+"Command "+k+" of "+n+" returned output - stopped there"+(r ? " ("+r+" not executed)" : "")+".\nCommand: "+c+"\nOutput:\n"; }],
+    [/FEHLER: keine Antwort von FHEM/, "ERROR: no response from FHEM"], [/^FEHLER:/, "ERROR:"], [/\(gek\u00fcrzt, (\d+) Zeichen\)$/, "(shortened, $1 characters)"]
+  ];
+  function resT(r) {
+    if(LANG != "en" || typeof r != "string") return r;
+    RESEN.forEach(function(x){ r = r.replace(x[0], x[1]); });
+    return r;
+  }
 
   // Bedien-Symbole aus FHEM: je Symbol eine Liste von FHEM-Iconnamen, der erste
   // gefundene wird verwendet (Suche \u00fcber iconPath). Nichts gefunden \u2192 eingebautes SVG.
@@ -150,10 +542,18 @@ var tl = (function($){
   // Fertige Farbstile (Einstellung "Farbstil"): feste Farben je Hell-/Dunkel-Design statt der Regler.
   // hl = Hervorhebung eingeschalteter Geraete, solange dort keine eigene Farbe gewaehlt ist
   var PALS = {
-    fhem: { n:"FHEM (Creme und Gr\u00fcn)",
+    fhem: { n:"FHEM",
       light:{ bg:"#fbfae8", surface:"#fefef6", surface2:"#e1ebe2", fg:"#263e2e", muted:"#50604f", border:"rgba(38,62,46,.17)", accent:"#486a4f", hl:"#e6a33c" },
-      dark: { bg:"#121914", surface:"#1a241d", surface2:"#27342a", fg:"#ecefdd", muted:"#a9b8a6", border:"rgba(225,235,226,.12)", accent:"#5c8f66", hl:"#e6a33c" } }
+      dark: { bg:"#121914", surface:"#1a241d", surface2:"#27342a", fg:"#ecefdd", muted:"#a9b8a6", border:"rgba(225,235,226,.12)", accent:"#5c8f66", hl:"#e6a33c" },
+      // weitere Hintergruende (Einstellungen pall/pald), "" = die beiden oben. Farben vom Gestaltungsentwurf der FHEM-Seite
+      v:{ light:{ w:{ bg:"#f8f8f8", surface:"#ffffff", surface2:"#e1ebe2", fg:"#263e2e", muted:"#505652", border:"rgba(38,62,46,.17)", accent:"#486a4f", hl:"#e6a33c" } },
+          dark: { c:{ bg:"#2b3831", surface:"#3a4a40", surface2:"#47594d", fg:"#eff9f1", muted:"#cbd9d0", border:"rgba(225,235,226,.16)", accent:"#6a9f75", hl:"#e6a33c" } } } }
   };
+  // Farben des gewaehlten Farbstils fuer t = "light" | "dark" (undefined = eigene Farben)
+  function palOf(s, t) {
+    var p = PALS[s.pal], v = p && p.v && p.v[t];
+    return p && (v && v[t == "dark" ? s.pald : s.pall] || p[t]);
+  }
   var SWATCHES = ["#3d8bfd","#7950f2","#e64980","#f03e3e","#fd7e14",
                   "#f59f00","#40c057","#12b886","#15aabf","#868e96"];
 
@@ -552,7 +952,7 @@ var tl = (function($){
     if(!sh) return;
     var dp = p.flt ? (String(p.stp).split(".")[1] || "").length : 0;
     var box = $('<span class="tl-rng'+(p.bri ? ' tl-bri' : '')+'">'+
-                '<input type="range" aria-label="Wert"><output></output><span class="tl-bub"></span></span>');
+                T('<input type="range" aria-label="Wert"><output></output><span class="tl-bub"></span></span>'));
     var inp = box.children("input")[0], out = box.children("output")[0], bub = box.children(".tl-bub")[0];
     inp.min = p.min; inp.max = p.max; inp.step = p.stp;
     w._tlRng = inp;
@@ -1009,13 +1409,13 @@ var tl = (function($){
   function newDashDlg(then) {
     var d = openDlg(
       '<form method="dialog" class="tl-form tl-small">'+
-        '<header><div><h3>Neues Dashboard</h3><div class="tl-sub">eigene Seite mit Kacheln aus beliebigen R\u00e4umen</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
-        '<label>Name<input name="n" required placeholder="z.B. Wandpanel"></label>'+
-        '<label class="tl-chk"><input type="checkbox" name="m" checked> im Men\u00fc anzeigen</label>'+
+        T('<header><div><h3>Neues Dashboard</h3><div class="tl-sub">eigene Seite mit Kacheln aus beliebigen R\u00e4umen</div></div>')+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
+        T('<label>Name<input name="n" required placeholder="z.B. Wandpanel"></label>')+
+        T('<label class="tl-chk"><input type="checkbox" name="m" checked> im Men\u00fc anzeigen</label>')+
         '<footer><span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
-          '<button type="submit" class="tl-btn tl-primary" value="ok">Anlegen</button></footer>'+
+          T('<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>')+
+          T('<button type="submit" class="tl-btn tl-primary" value="ok">Anlegen</button></footer>')+
       '</form>',
       function(rv){
         var n = $.trim(f.n.value);
@@ -1035,9 +1435,9 @@ var tl = (function($){
       return '<label class="tl-chk"><input type="checkbox" name="db" value="'+esc(d.k)+'"'+
              (d.d.indexOf(dev) >= 0 ? " checked" : "")+'> '+esc(d.n)+'</label>';
     }).join("");
-    return '<div class="tl-field tl-dbf"><span class="tl-lh">Dashboards<small>Kachel zus\u00e4tzlich dort anzeigen</small></span>'+
+    return T('<div class="tl-field tl-dbf"><span class="tl-lh">Dashboards<small>Kachel zus\u00e4tzlich dort anzeigen</small></span>')+
            '<div class="tl-dbl">'+rows+'</div>'+
-           '<button type="button" class="tl-btn" data-newdb>+ neues Dashboard</button></div>';
+           T('<button type="button" class="tl-btn" data-newdb>+ neues Dashboard</button></div>');
   }
   function bindDashFields(f, dev, tr) {
     var toggle = function(k, on){
@@ -1068,18 +1468,18 @@ var tl = (function($){
       '<div class="tl-dbset">'+cfg.db.map(function(d){
         return '<div class="tl-dbrow" data-k="'+esc(d.k)+'">'+
           '<input class="tl-ls" name="dbn" value="'+esc(d.n)+'" aria-label="Name">'+
-          '<select class="tl-ls" name="dbl" aria-label="Gruppen">'+
-            '<option value="">Gruppen wie Standard</option>'+
-            '<option value="flat"'+(d.l == "flat" ? " selected" : "")+'>ohne Gruppen</option>'+
-            '<option value="groups"'+(d.l == "groups" ? " selected" : "")+'>mit Gruppen</option></select>'+
-          '<label class="tl-chk"><input type="checkbox" class="tl-ls" name="dbm"'+(d.m !== false ? " checked" : "")+'> Men\u00fc</label>'+
-          '<label class="tl-chk" title="Kopfzeile und Men\u00fc ausblenden, nur ein kleiner Knopf"><input type="checkbox" class="tl-ls" name="dbfs"'+(d.fs !== false ? " checked" : "")+'> Vollbild</label>'+
-          '<a class="tl-btn" href="'+esc(dbUrl(d))+'">\u00d6ffnen</a>'+
-          '<button type="button" class="tl-btn tl-danger" data-deldb title="Dashboard l\u00f6schen">'+ic("x")+'</button>'+
-          '<div class="tl-sub">'+d.d.length+' Kachel'+(d.d.length == 1 ? "" : "n")+'</div></div>';
+          T('<select class="tl-ls" name="dbl" aria-label="Gruppen">')+
+            T('<option value="">Gruppen wie Standard</option>')+
+            '<option value="flat"'+(d.l == "flat" ? " selected" : "")+T('>ohne Gruppen</option>')+
+            '<option value="groups"'+(d.l == "groups" ? " selected" : "")+T('>mit Gruppen</option></select>')+
+          '<label class="tl-chk"><input type="checkbox" class="tl-ls" name="dbm"'+(d.m !== false ? " checked" : "")+T('> Men\u00fc</label>')+
+          T('<label class="tl-chk" title="Kopfzeile und Men\u00fc ausblenden, nur ein kleiner Knopf"><input type="checkbox" class="tl-ls" name="dbfs"')+(d.fs !== false ? " checked" : "")+T('> Vollbild</label>')+
+          '<a class="tl-btn" href="'+esc(dbUrl(d))+T('">\u00d6ffnen</a>')+
+          T('<button type="button" class="tl-btn tl-danger" data-deldb title="Dashboard l\u00f6schen">')+ic("x")+'</button>'+
+          '<div class="tl-sub">'+d.d.length+' '+T(d.d.length == 1 ? "Kachel" : "Kacheln")+'</div></div>';
       }).join("")+'</div>'+
-      '<button type="button" class="tl-btn" data-newdb>+ neues Dashboard</button>'+
-      '<div class="tl-sub">Kacheln f\u00fcgst du im Bearbeiten-Modus \u00fcber die Kachel hinzu (Abschnitt \u201eDashboards\u201c).</div>';
+      T('<button type="button" class="tl-btn" data-newdb>+ neues Dashboard</button>')+
+      T('<div class="tl-sub">Kacheln f\u00fcgst du im Bearbeiten-Modus \u00fcber die Kachel hinzu (Abschnitt \u201eDashboards\u201c).</div>');
   }
   function bindDashSettings(f, d) {
     var row = function(el){ return dbByKey($(el).closest(".tl-dbrow").attr("data-k")); };
@@ -1111,7 +1511,7 @@ var tl = (function($){
     $(f).on("click", "[data-deldb]", function(){
       var x = row(this);
       if(!x) return;
-      if(armed !== x.k) { armed = x.k; $(this).text("Wirklich?"); return; }
+      if(armed !== x.k) { armed = x.k; $(this).text(T("Wirklich?")); return; }
       cfg.db = cfg.db.filter(function(y){ return y !== x; });
       ["o","gn","cg","dg","g","c"].forEach(function(k){
         for(var key in cfg[k]) if(key == "@"+x.k || key.indexOf("@"+x.k+"|") == 0) delete cfg[k][key];
@@ -1148,7 +1548,7 @@ var tl = (function($){
       var ll = 86 + (+s.ll)*0.135, lh = +s.lh;             // 0..100 -> 86..99.5 %
       pal = { bg:hsl(lh, 22, ll), surface:hsl(lh, 30, Math.min(100, ll+4.5)), surface2:hsl(lh, 20, ll-2.5) };
     }
-    var fix = PALS[s.pal] && PALS[s.pal][t];             // fertiger Farbstil statt der Regler
+    var fix = palOf(s, t);             // fertiger Farbstil statt der Regler
     if(fix) { pal = $.extend({}, fix); r.setAttribute("data-tl-pal", s.pal); } else r.removeAttribute("data-tl-pal");
     r.style.setProperty("--tl-bg",       pal.bg);
     r.style.setProperty("--tl-surface",  pal.surface);
@@ -1257,7 +1657,7 @@ var tl = (function($){
     });
   }
 
-  // ---------------------------------------------------------------- Einstellungsseite (wie f18)
+  // ---------------------------------------------------------------- Einstellungsseite
   // FHEMWEB-Menue "Select style" (?cmd=style select): dort stehen die Skin-Einstellungen
   // direkt auf der Seite unter der Stil-Liste, nicht als Panel.
   var setBox = null;
@@ -1274,7 +1674,7 @@ var tl = (function($){
     var rest = setBox.nextAll().not("script,style,link");
     if(rest.length) {
       var dt = $('<details class="tl-stylecard"><summary>'+ic("m-palette")+
-                 '<span>Andere Stile (FHEM)</span>'+ic("chev")+'</summary><div class="tl-stylebody"></div></details>')
+                 T('<span>Andere Stile (FHEM)</span>')+ic("chev")+'</summary><div class="tl-stylebody"></div></details>')
                  .insertAfter(setBox);
       dt.children(".tl-stylebody").append(rest);
     }
@@ -1327,7 +1727,7 @@ var tl = (function($){
   // Beim Seitenwechsel steht die Kopfzeile sofort wieder so da wie auf der vorigen Seite (Bild der Leiste, hoechstens
   // 10 Minuten alt). Regeln und Alarme rechnen damit nicht - gezeichnet wird neu, sobald die Werte von FHEM da sind.
   var hdrSnap = false;
-  function snapKey() { var s = cfg.s; return JSON.stringify([s.hdr, s.wx, s.wxdev, s.wxtemp, s.wxcond]); }
+  function snapKey() { var s = cfg.s; return JSON.stringify([s.hdr, s.wx, s.wxdev, s.wxtemp, s.wxcond, LANG]); }
   function snapSave() {
     if(hdrSnap || !hdrAll()) return;
     var wx = $("#tl-wx");
@@ -1402,7 +1802,7 @@ var tl = (function($){
       var tick = function(){
         var n = new Date(), p = function(x){ return ("0"+x).slice(-2); };
         ck.html('<span class="tl-hii"><b>'+p(n.getHours())+':'+p(n.getMinutes())+'</b><small>'+
-          ["So","Mo","Di","Mi","Do","Fr","Sa"][n.getDay()]+' '+n.getDate()+'.'+(n.getMonth()+1)+'.</small></span>');
+          ["So","Mo","Di","Mi","Do","Fr","Sa"].map(function(x, i){ return LANG == "en" ? ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][i] : x; })[n.getDay()]+' '+dayMon(n.getDate(), n.getMonth()+1)+'</small></span>');
         clkT = setTimeout(tick, (60 - n.getSeconds())*1000 + 50);
       };
       ck.prop("hidden", false); tick();
@@ -1510,7 +1910,7 @@ var tl = (function($){
     if(!m) return [v, u];
     var t = m[1];
     if(h.n !== undefined && h.n !== "") { t = (+t).toFixed(+h.n); if(+t === 0) t = t.replace("-", ""); }
-    return [t.replace(".", ","), u || $.trim(m[2] || "")];
+    return [dec(t), u || $.trim(m[2] || "")];
   }
   function hdrIcon(i) {
     if(!i) return "";
@@ -1531,12 +1931,12 @@ var tl = (function($){
          .sort(function(x, y){ return y.p - x.p || x.i - y.i; });
     var it = L.map(function(x){
       var h = x.h, r = h.r || "state", v = rv(h.d, r), tip = (h.l ? h.l+" \u2013 " : "")+h.d+":"+r, val, txt = "", num = false;
-      if(hdrGone[h.d]) { val = '<span class="tl-wxerr">?</span>'; tip = "Ger\u00e4t \u201e"+h.d+"\u201c nicht gefunden"; }
+      if(hdrGone[h.d]) { val = '<span class="tl-wxerr">?</span>'; tip = T("Ger\u00e4t \u201e")+h.d+T("\u201c nicht gefunden"); }
       else if(v === undefined) {
         val = '<b>\u2013</b>';
-        if(hdrSeen[h.d]) tip = "Reading \u201e"+r+"\u201c gibt es bei "+h.d+" nicht";
+        if(hdrSeen[h.d]) tip = T("Reading \u201e")+r+T("\u201c gibt es bei ")+h.d+T(" nicht");
       } else {
-        var y = hdrFmt(v, h); num = /^[+-]?\d+(,\d+)?$/.test(y[0]);
+        var y = hdrFmt(v, h); num = /^[+-]?\d+([.,]\d+)?$/.test(y[0]);
         val = '<b>'+esc(y[0])+'</b>'+(y[1] ? '<small>'+esc(y[1])+'</small>' : '');
       }
       if(x.p) { txt = h.at || h.l || ""; tip += v === undefined ? "" : " = "+v; }
@@ -1578,32 +1978,32 @@ var tl = (function($){
     if(h && r != "STATE" && /^[\w.]+$/.test(h.d) && /^[\w.\-\/:+]+$/.test(r))
       fwQuery('ReadingsTimestamp("'+h.d+'","'+r+'","")', function(t){
         var m = /^(\d+)-(\d+)-(\d+) (\d+:\d+:\d+)/.exec(t);
-        if(hdrPopI === i && m) { hdrPopT = rv(h.d, r)+"|"+m[3]+"."+m[2]+". "+m[4]+" Uhr"; hdrPopDraw(); }
+        if(hdrPopI === i && m) { hdrPopT = rv(h.d, r)+"|"+dayMon(m[3], m[2])+" "+m[4]+T(" Uhr"); hdrPopDraw(); }
       });
   }
   function hdrPopDraw() {
     var box = $("#tl-hpop"), h = hdrPopI == "wx" ? null : hdrList()[hdrPopI], ico, title, val, dev, lv = "", info = [], ack = "";
     if(!box.length) return;
     if(hdrPopI == "wx") {
-      dev = cfg.s.wxdev; ico = $("#tl-wx .tl-iw").prop("outerHTML") || ""; title = "Wetter"; val = $("#tl-wx").attr("title") || "";
+      dev = cfg.s.wxdev; ico = $("#tl-wx .tl-iw").prop("outerHTML") || ""; title = T("Wetter"); val = $("#tl-wx").attr("title") || "";
     } else {
       if(!h) { hdrPopClose(); return; }
       var r = h.r || "state", v = rv(h.d, r), a = alState(h), y = v === undefined ? null : hdrFmt(v, h);
       dev = h.d; title = (a.on && h.at) || h.l || h.d;
-      val = hdrGone[h.d] ? "Ger\u00e4t nicht gefunden" : y ? y[0]+(y[1] ? "\u00a0"+y[1] : "") : "kein Wert";
+      val = hdrGone[h.d] ? T("Ger\u00e4t nicht gefunden") : y ? y[0]+(y[1] ? "\u00a0"+y[1] : "") : T("kein Wert");
       ico = hdrIcon(h.i || (a.on ? (h.al == "info" ? "m-bell" : "h-smoke") : ""));
       if(a.on) {
         lv = h.al;
-        info.push({ info:"Info", warn:"Warnung", alarm:"Alarm" }[h.al]+(a.k == "on" ? " \u2013 noch nicht quittiert" : a.k == "ack" ? " \u2013 quittiert" : ""));
-        if(a.k == "on") ack = '<button type="button" class="tl-btn tl-primary" data-alack="'+esc(alId(h))+'">Quittieren</button>';
+        info.push({ info:"Info", warn:T("Warnung"), alarm:"Alarm" }[h.al]+(a.k == "on" ? T(" \u2013 noch nicht quittiert") : a.k == "ack" ? T(" \u2013 quittiert") : ""));
+        if(a.k == "on") ack = '<button type="button" class="tl-btn tl-primary" data-alack="'+esc(alId(h))+T('">Quittieren</button>');
       }
       // Zeit nur, solange sie zum gezeigten Wert gehoert
-      if(hdrPopT && hdrPopT.indexOf(v+"|") == 0) info.push("Stand: "+hdrPopT.slice(String(v).length + 1));
+      if(hdrPopT && hdrPopT.indexOf(v+"|") == 0) info.push(T("Stand: ")+hdrPopT.slice(String(v).length + 1));
       info.push(h.d+":"+r);
     }
-    var html = '<div class="tl-hph">'+ico+'<b>'+esc(title)+'</b><button type="button" class="tl-x" data-hpx aria-label="Schlie\u00dfen">'+ic("h-del")+'</button></div>'+
+    var html = '<div class="tl-hph">'+ico+'<b>'+esc(title)+T('</b><button type="button" class="tl-x" data-hpx aria-label="Schlie\u00dfen">')+ic("h-del")+'</button></div>'+
       '<div class="tl-hpv">'+esc(val)+'</div>'+info.map(function(t){ return '<div class="tl-hpi">'+esc(t)+'</div>'; }).join("")+
-      '<div class="tl-hpb">'+ack+(dev && !hdrGone[dev] ? '<a class="tl-btn" href="'+esc(root()+"?detail="+encodeURIComponent(dev))+'">Ger\u00e4t \u00f6ffnen</a>' : '')+'</div>';
+      '<div class="tl-hpb">'+ack+(dev && !hdrGone[dev] ? '<a class="tl-btn" href="'+esc(root()+"?detail="+encodeURIComponent(dev))+T('">Ger\u00e4t \u00f6ffnen</a>') : '')+'</div>';
     if(box.data("h") !== html) box.data("h", html).attr("data-lv", lv).html(html);
     var hb = $("#hdr")[0].getBoundingClientRect(), W = document.documentElement.clientWidth, w = box.outerWidth();
     var e = hdrPopEl && hdrPopEl.getBoundingClientRect(), x = e ? e.left + e.width/2 - w/2 : W - w - 8;
@@ -1707,14 +2107,14 @@ var tl = (function($){
     var box = $("#tl-alarm"), today = alNow().slice(0, 10);
     var rows = open.map(function(o){
       var h = o.h, v = o.id == "test" ? undefined : rv(h.d, h.r || "state"), y = v === undefined ? null : hdrFmt(v, h);
-      var t = o.t.slice(0, 10) == today ? o.t.slice(11) : o.t.slice(8, 10)+"."+o.t.slice(5, 7)+". "+o.t.slice(11);
+      var t = o.t.slice(0, 10) == today ? o.t.slice(11) : dayMon(o.t.slice(8, 10), o.t.slice(5, 7))+" "+o.t.slice(11);
       return '<div class="tl-alr">'+hdrIcon(h.i || "h-smoke")+
-        '<div class="tl-alx"><b>'+esc(h.at || h.l || h.d)+'</b><small>'+(o.id == "test" ? "Test" : "seit "+esc(t)+" Uhr"+
-          (y ? " \u00b7 "+esc(y[0]+(y[1] ? "\u00a0"+y[1] : "")) : "")+(o.raw === false ? " \u00b7 inzwischen wieder normal" : ""))+'</small></div>'+
-        '<button type="button" data-alack="'+esc(o.id)+'">Quittieren</button></div>';
+        '<div class="tl-alx"><b>'+esc(h.at || h.l || h.d)+'</b><small>'+(o.id == "test" ? "Test" : T("seit ")+esc(t)+T(" Uhr")+
+          (y ? " \u00b7 "+esc(y[0]+(y[1] ? "\u00a0"+y[1] : "")) : "")+(o.raw === false ? T(" \u00b7 inzwischen wieder normal") : ""))+'</small></div>'+
+        '<button type="button" data-alack="'+esc(o.id)+T('">Quittieren</button></div>');
     }).join("");
-    if(rows && open.length > 1) rows += '<div class="tl-alr tl-alall"><button type="button" data-alack="*">Alle quittieren</button></div>';
-    if(rows) rows += '<button type="button" class="tl-almute" hidden>Ton ist vom Browser blockiert \u2013 hier tippen</button>';
+    if(rows && open.length > 1) rows += T('<div class="tl-alr tl-alall"><button type="button" data-alack="*">Alle quittieren</button></div>');
+    if(rows) rows += T('<button type="button" class="tl-almute" hidden>Ton ist vom Browser blockiert \u2013 hier tippen</button>');
     alSound(open.some(function(o){ return o.h.as; }));
     if(rows === (alSig || "")) return;
     var more = rows && !alSig;
@@ -1822,7 +2222,7 @@ var tl = (function($){
     var s = cfg.s, wx = $("#tl-wx"), d = s.wxdev;
     clearTimeout(wxT);
     if(!s.wx || !d) { wx.prop("hidden", true).empty(); return; }
-    if(hdrGone[d]) { wx.prop("hidden", false).html('<span class="tl-wxerr" title="Ger\u00e4t \u201e'+esc(d)+'\u201c nicht gefunden">?</span>').wrapInner('<span class="tl-hii"></span>'); return; }
+    if(hdrGone[d]) { wx.prop("hidden", false).html(T('<span class="tl-wxerr" title="Ger\u00e4t \u201e')+esc(d)+T('\u201c nicht gefunden">?</span>')).wrapInner('<span class="tl-hii"></span>'); return; }
     var tr = s.wxtemp || "temperature", cr = s.wxcond || "icon", H = wxHour(), k;
     var t = parseFloat(rv(d, tr)), c = rv(d, cr) !== undefined ? rv(d, cr) : rv(d, "condition");
     // DWD_OpenData: Vorhersage je Stunde (fc0_<Stunde>_TTT ...) -> aktuelle Stunde nehmen
@@ -1835,7 +2235,7 @@ var tl = (function($){
     } else if(isNaN(t) && c === undefined) { wx.prop("hidden", true).empty(); return; }   // noch nichts geladen
     else k = wxKind(c);
     var deg = isNaN(t) ? "" : Math.round(t) || 0;        // "|| 0": kein "-0"
-    wx.prop("hidden", false).attr("title", (c || "")+(deg === "" ? "" : ", "+String(t).replace(".", ",")+" \u00b0C"))
+    wx.prop("hidden", false).attr("title", (c || "")+(deg === "" ? "" : ", "+dec(t)+" \u00b0C"))
       .html('<span class="tl-hii">'+ic("w-"+k)+(deg === "" ? "" : '<span class="tl-hv"><b>'+deg+'</b><small>\u00b0C</small></span>')+'</span>');
   }
 
@@ -1846,7 +2246,7 @@ var tl = (function($){
       '<meta name="apple-mobile-web-app-capable" content="yes">'+
       '<link rel="apple-touch-icon" href="'+root()+'/images/default/fhemicon_ios.png">');
 
-    $('<button type="button" id="tl-burger" class="tl-btn" aria-label="Men\u00fc ein/aus">'+ic("menu")+'</button>')
+    $(T('<button type="button" id="tl-burger" class="tl-btn" aria-label="Men\u00fc ein/aus">')+ic("menu")+'</button>')
       .appendTo("body").on("click", function(){
         if($("body").hasClass("tl-pinned")) { ls("tl_menuHidden", !lsb("tl_menuHidden")); updateMenu(); }
         else $("body").toggleClass("tl-menu-open");
@@ -1858,7 +2258,7 @@ var tl = (function($){
     var top = $('<div class="tl-sidetop"></div>').prependTo("#menuScrollArea");
     var logo = $("#menuScrollArea > div").has("#logo").first();
     if(logo.length) top.append(logo);
-    $('<button type="button" id="tl-pin" class="tl-btn" title="Men\u00fc anpinnen / l\u00f6sen" aria-label="Men\u00fc anpinnen">'+
+    $(T('<button type="button" id="tl-pin" class="tl-btn" title="Men\u00fc anpinnen / l\u00f6sen" aria-label="Men\u00fc anpinnen">')+
         ic("pin")+'</button>').appendTo(top).on("click", function(){
       var p = !pinPref();
       ls("tl_pin", p);
@@ -1876,30 +2276,30 @@ var tl = (function($){
     updateMenu();
 
     var act = $('<div id="tl-actions"></div>').appendTo("body");
-    $('<button type="button" id="tl-mic" class="tl-btn" title="Spracheingabe" aria-label="Spracheingabe">'+
+    $(T('<button type="button" id="tl-mic" class="tl-btn" title="Spracheingabe" aria-label="Spracheingabe">')+
         ic("mic")+'</button>').appendTo(act).on("click", startStt);
-    $('<button type="button" id="tl-voice" class="tl-btn" aria-label="Wakeword ein/aus">'+WAVES+'</button>').appendTo(act);
-    $('<button type="button" id="tl-speaker" class="tl-btn" title="Audio-Ausgabe ein/aus" aria-label="Audio-Ausgabe">'+
+    $(T('<button type="button" id="tl-voice" class="tl-btn" aria-label="Wakeword ein/aus">')+WAVES+'</button>').appendTo(act);
+    $(T('<button type="button" id="tl-speaker" class="tl-btn" title="Audio-Ausgabe ein/aus" aria-label="Audio-Ausgabe">')+
         ic("volx")+'</button>').appendTo(act).on("click", function(){
-          ls("f18_audioEnabled", !lsb("f18_audioEnabled", false)); applySpeaker(true);
+          ls("tl_audioEnabled", !lsb("tl_audioEnabled", false)); applySpeaker(true);
         });
-    $('<button type="button" id="tl-fs" class="tl-btn" title="Vollbild ein/aus" aria-label="Vollbild">'+
+    $(T('<button type="button" id="tl-fs" class="tl-btn" title="Vollbild ein/aus" aria-label="Vollbild">')+
         ic("fsin")+'</button>').appendTo(act).on("click", function(){
           if(FullScr.isFs()) FullScr.leave(); else FullScr.go();
         });
-    $('<button type="button" id="tl-raw" class="tl-btn" title="Befehle / Rohdefinition" aria-label="Rohdefinitions-Editor">'+
+    $(T('<button type="button" id="tl-raw" class="tl-btn" title="Befehle / Rohdefinition" aria-label="Rohdefinitions-Editor">')+
         ic("term")+'</button>').appendTo(act).on("click", rawEditor);
     if($("tr.tl-tile").length)
-      $('<button type="button" id="tl-editmode" class="tl-btn" title="Kacheln anordnen & bearbeiten">'+
-          ic("grid")+'<span class="tl-lbl">Bearbeiten</span></button>')
+      $(T('<button type="button" id="tl-editmode" class="tl-btn" title="Kacheln anordnen & bearbeiten">')+
+          ic("grid")+T('<span class="tl-lbl">Bearbeiten</span></button>'))
         .appendTo(act).on("click", function(){
           setEditMode(!$("body").hasClass("tl-editing"));
           $("body").removeClass("tl-menu-open");             // Vollbild: Menue danach zu
         });
-    // Design-Einstellungen liegen wie bei f18 unter "Select style" im Menue. Knopf nur als Rueckfall,
+    // Design-Einstellungen liegen unter "Select style" im Menue. Knopf nur als Rueckfall,
     // falls der Menuepunkt ausgeblendet ist (z.B. hiddenroom style).
     if(!styleLink().length)
-      $('<button type="button" class="tl-btn" title="Design-Einstellungen" aria-label="Design-Einstellungen">'+
+      $(T('<button type="button" class="tl-btn" title="Design-Einstellungen" aria-label="Design-Einstellungen">')+
           ic("sliders")+'</button>')
         .appendTo(act).on("click", function(){ editSettings(); });
 
@@ -1962,25 +2362,25 @@ var tl = (function($){
     $("#hdr").css("padding-right", (w + (window.innerWidth <= 600 ? 12 : 24))+"px");
   }
 
-  // ================================================================ Extras aus f18
+  // ================================================================ Extras: Sprache, Audio, Rohdefinition
   function lsg(k) { try { return localStorage.getItem(k); } catch(e) { return null; } }
 
   // --- Spracheingabe (STT) \u2192 Reading STT am FHEMWEB (und FULLY, falls vorhanden)
   function startStt() {
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if(!SR) return alertMsg("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt.");
+    if(!SR) return alertMsg(T("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt."));
     var stt = new SR(), txt = "";
     Voice.hold(true);                                      // Wakeword gibt das Mikrofon frei
     stt.continuous = true; stt.interimResults = true;
-    stt.lang = $("body").attr("data-language") == "EN" ? "en-US" : "de-DE";
+    stt.lang = LANG == "en" || $("body").attr("data-language") == "EN" ? "en-US" : "de-DE";
     var d = openDlg(
       '<form method="dialog" class="tl-form">'+
-        '<header><div><h3>Spracheingabe</h3><div class="tl-sub" data-st>Starte Mikrofon \u2026</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        T('<header><div><h3>Spracheingabe</h3><div class="tl-sub" data-st>Starte Mikrofon \u2026</div></div>')+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
         '<div class="tl-stt" data-txt aria-live="polite"></div>'+
         '<footer><span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
-          '<button type="submit" class="tl-btn tl-primary" value="ok">Senden</button></footer>'+
+          T('<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>')+
+          T('<button type="submit" class="tl-btn tl-primary" value="ok">Senden</button></footer>')+
       '</form>',
       function(rv){
         try { stt.stop(); } catch(e) {}
@@ -1995,16 +2395,16 @@ var tl = (function($){
       txt = $.trim(fin || tmp);
       out.text($.trim(fin+" "+tmp));
     };
-    stt.onaudiostart  = function(){ st.text("Mikrofon aktiv \u2013 bitte sprechen"); $(d).addClass("tl-rec"); };
-    stt.onaudioend    = function(){ st.text("Mikrofon aus"); $(d).removeClass("tl-rec"); };
-    stt.onspeechstart = function(){ st.text("Sprache erkannt \u2026"); };
-    stt.onspeechend   = function(){ st.text("Sprache beendet"); };
-    stt.onnomatch     = function(){ st.text("Nicht verstanden"); };
+    stt.onaudiostart  = function(){ st.text(T("Mikrofon aktiv \u2013 bitte sprechen")); $(d).addClass("tl-rec"); };
+    stt.onaudioend    = function(){ st.text(T("Mikrofon aus")); $(d).removeClass("tl-rec"); };
+    stt.onspeechstart = function(){ st.text(T("Sprache erkannt \u2026")); };
+    stt.onspeechend   = function(){ st.text(T("Sprache beendet")); };
+    stt.onnomatch     = function(){ st.text(T("Nicht verstanden")); };
     stt.onerror       = function(e){
-      st.text(e.error == "not-allowed" ? "Kein Mikrofon-Zugriff (Berechtigung erteilen, ggf. https n\u00f6tig)"
-                                       : "Fehler: "+(e.error || e.message));
+      st.text(e.error == "not-allowed" ? T("Kein Mikrofon-Zugriff (Berechtigung erteilen, ggf. https n\u00f6tig)")
+                                       : T("Fehler: ")+(e.error || e.message));
     };
-    try { stt.start(); } catch(e) { st.text("Fehler: "+e); }
+    try { stt.start(); } catch(e) { st.text(T("Fehler: ")+e); }
   }
   function sendStt(txt) {
     if(typeof FW_cmd != "function") return;
@@ -2019,7 +2419,7 @@ var tl = (function($){
   // --- Lautsprecher: spielt Dateien, sobald ein Reading "...-lastFilename" kommt
   var audio;
   function applySpeaker(userClick) {
-    var on = lsb("showSpeaker", false) && lsb("f18_audioEnabled", false);
+    var on = lsb("showSpeaker", false) && lsb("tl_audioEnabled", false);
     $("#tl-speaker").toggleClass("active", on).attr("aria-pressed", on).html(ic(on ? "vol" : "volx"));
     if(typeof FW_widgets != "object") return;
     if(on) {
@@ -2039,26 +2439,26 @@ var tl = (function($){
   function spoken(txt) { return String(txt).replace(/\bfhem\b/gi, "Feem"); }
   function speak(txt) {
     var syn = window.speechSynthesis;
-    if(!syn) return alertMsg("Keine Sprachausgabe verf\u00fcgbar");
+    if(!syn) return alertMsg(T("Keine Sprachausgabe verf\u00fcgbar"));
     var u = new SpeechSynthesisUtterance(spoken(txt));
-    var v = syn.getVoices().filter(function(v){ return v.name == lsg("f18_voice"); })[0];
-    if(v) { u.voice = v; u.lang = v.lang; }
-    u.rate  = +(lsg("f18_rate")  || 1);
-    u.pitch = +(lsg("f18_pitch") || 1);
+    var v = syn.getVoices().filter(function(v){ return v.name == lsg("tl_tts_voice"); })[0];
+    if(v) { u.voice = v; u.lang = v.lang; } else if(LANG == "en") u.lang = "en-US";
+    u.rate  = +(lsg("tl_tts_rate")  || 1);
+    u.pitch = +(lsg("tl_tts_pitch") || 1);
     syn.speak(u);
   }
 
 
-  // --- Rohdefinitions-Editor (wie f18 Text-Input, mit CodeMirror falls vorhanden)
+  // --- Rohdefinitions-Editor (mit CodeMirror falls vorhanden)
   function rawEditor() {
     var d = openDlg(
       '<form method="dialog" class="tl-form">'+
-        '<header><div><h3>Befehle / Rohdefinition</h3><div class="tl-sub">mehrzeilig, wie in fhem.cfg</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        T('<header><div><h3>Befehle / Rohdefinition</h3><div class="tl-sub">mehrzeilig, wie in fhem.cfg</div></div>')+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
         '<textarea name="raw" rows="18" spellcheck="false"></textarea>'+
         '<footer><span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="cancel">Schlie\u00dfen</button>'+
-          '<button type="button" class="tl-btn tl-primary" data-exec>Ausf\u00fchren</button></footer>'+
+          T('<button type="button" class="tl-btn" data-close="cancel">Schlie\u00dfen</button>')+
+          T('<button type="button" class="tl-btn tl-primary" data-exec>Ausf\u00fchren</button></footer>')+
       '</form>');
     $(d).addClass("tl-dlg-wide");
     var ta = $(d).find("textarea");
@@ -2066,7 +2466,7 @@ var tl = (function($){
       AddCodeMirror(ta, function(cm){ cm.on("change", function(){ ta.val(cm.getValue()); }); });
     $(d).on("click", "[data-exec]", function(){
       if(typeof FW_execRawDef == "function") FW_execRawDef(ta.val());
-      else alertMsg("FW_execRawDef nicht verf\u00fcgbar");
+      else alertMsg(T("FW_execRawDef nicht verf\u00fcgbar"));
     });
     ta.focus();
   }
@@ -2098,7 +2498,7 @@ var tl = (function($){
     w.css({ left: Math.max(8, (window.innerWidth - w.outerWidth())/2), top: Math.max(8, (window.innerHeight - w.outerHeight())/2) });
   });
 
-  window.f18_speak = window.f18_speak || speak;   // Kompatibilit\u00e4t
+  window.tiles_speak = speak;                     // Sprachausgabe, von FHEM aus aufrufbar
 
   // Men\u00fc-Zustand pro Browser (localStorage), damit Handy/PC unabh\u00e4ngig sind
   function ls(k, v) { try { localStorage.setItem(k, v); } catch(e) {} }
@@ -2149,7 +2549,7 @@ var tl = (function($){
     updCounts();                                  // Zaehler/leere Gruppen sicher neu bestimmen
     colSig = null; resetTileCols();               // Spalten frisch aufbauen
     $("#tl-editmode").toggleClass("active", on)
-      .html(ic(on ? "check" : "grid")+'<span class="tl-lbl">'+(on ? "Fertig" : "Bearbeiten")+'</span>');
+      .html(ic(on ? "check" : "grid")+'<span class="tl-lbl">'+(on ? T("Fertig") : T("Bearbeiten"))+'</span>');
     setTimeout(function(){ relayout(true, true); }, 0);   // gemessene Groessen bleiben: kein Zurueckspringen beim Umschalten
     if($.fn.sortable) {
       refreshSortables();
@@ -2250,10 +2650,10 @@ var tl = (function($){
        .append(ic("chev"))
        .append('<span class="tl-gname"></span>')
        .append('<span class="tl-count"></span>')
-       .append('<button type="button" class="tl-gedit" title="Gruppe umbenennen" aria-label="Gruppe umbenennen">'+
+       .append(T('<button type="button" class="tl-gedit" title="Gruppe umbenennen" aria-label="Gruppe umbenennen">')+
                ic("pencil")+'</button>')
-       .append('<button type="button" class="tl-gstack" title="Unter die vorige Gruppe stapeln (Spalte)" '+
-               'aria-label="Unter die vorige Gruppe stapeln">'+ic("chev")+'</button>')
+       .append(T('<button type="button" class="tl-gstack" title="Unter die vorige Gruppe stapeln (Spalte)" ')+
+               T('aria-label="Unter die vorige Gruppe stapeln">')+ic("chev")+'</button>')
        .append('<button type="button" class="tl-ghide"></button>');
     setGHid(div, key, isGHid(key));
     div.toggleClass("tl-gnohdr", isGNoHdr(key) || !!dash);   // Dashboard: keine Gruppenueberschrift
@@ -2290,7 +2690,7 @@ var tl = (function($){
   function setGHid(div, key, on) {
     div.toggleClass("tl-ghid", !!on);
     div.children(".tl-group").find(".tl-ghide").toggleClass("active", !!on).attr({
-      title: on ? "Gruppe ist ausgeblendet \u2013 wieder einblenden" : "Gruppe ausblenden (nur beim Bearbeiten sichtbar)",
+      title: on ? T("Gruppe ist ausgeblendet \u2013 wieder einblenden") : T("Gruppe ausblenden (nur beim Bearbeiten sichtbar)"),
       "aria-pressed": !!on }).html(ic(on ? "eyeoff" : "eye"));
   }
   function toggleGHid(key) {
@@ -2313,7 +2713,7 @@ var tl = (function($){
       return $('<button type="button" class="tl-scb" tabindex="-1"></button>').attr({ title:t, "aria-label":t }).html(ic(n))
         .on("click", function(e){ e.stopPropagation(); el.scrollBy({ left:d*el.clientWidth*(step ? 1 : .75), behavior:"smooth" }); });
     };
-    w.append(btn(-1, "h-left", "weiter links"), el, btn(1, "h-right", "weiter rechts"));
+    w.append(btn(-1, "h-left", T("weiter links")), el, btn(1, "h-right", T("weiter rechts")));
     $(el).addClass("tl-scr");
     var upd = function(){
       var W = w[0].clientWidth;
@@ -2365,7 +2765,7 @@ var tl = (function($){
     if(sig === gpSig && bar.length) return;
     gpSig = sig;
     if(!bar.length) {
-      bar = $('<nav id="tl-gtabs" role="tablist" aria-label="Gruppen"></nav>').insertBefore(".tl-groups")
+      bar = $(T('<nav id="tl-gtabs" role="tablist" aria-label="Gruppen"></nav>')).insertBefore(".tl-groups")
         .on("click", "button", function(){ gpGo(this.getAttribute("data-k")); });
       hScroller(bar[0], "tl-gbar");
       // Breite steht beim Laden erst nach und nach fest: aktive Gruppe mittig halten, bis jemand selbst scrollt
@@ -2378,7 +2778,7 @@ var tl = (function($){
     (ed ? keys.concat(["*"]) : keys).forEach(function(key){
       $('<button type="button" role="tab"></button>').attr({ "data-k": key, "aria-selected": key === k })
         .toggleClass("active", key === k).toggleClass("tl-gpallbtn", key == "*")
-        .text(key == "*" ? "Alle (verschieben)" : grpName(key)).appendTo(bar);
+        .text(key == "*" ? T("Alle (verschieben)") : grpName(key)).appendTo(bar);
     });
     var a = bar.children(".active")[0];
     bar[0]._tlUpd();
@@ -2449,7 +2849,7 @@ var tl = (function($){
       if(!n || n < rows.length/2) return;
 
       var hdr = $(tbl).closest("tr").prev("tr").find(".devType").first();
-      var oname = $.trim(hdr.text()) || String(tbl.id || ("Gruppe "+(idx+1))).replace(/^TYPE_/, "");
+      var oname = $.trim(hdr.text()) || String(tbl.id || (T("Gruppe ")+(idx+1))).replace(/^TYPE_/, "");
       var key = $.trim(hdr.text()) || tbl.id || ("g"+idx);
       groups.push({ hdr:hdr, tbl:tbl, key:key, oname:oname });
       var tb = $(tbl).addClass("tl-grid").children("tbody").first();
@@ -2486,12 +2886,12 @@ var tl = (function($){
         var tds = tr.children("td");
         tds.eq(0).addClass("tl-head")
            .prepend('<span class="tl-icon" aria-hidden="true"></span>')
-           .append('<button type="button" class="tl-edit" title="Kachel bearbeiten" '+
-                   'aria-label="Kachel '+esc(dev)+' bearbeiten">'+ic("pencil")+'</button>');
+           .append(T('<button type="button" class="tl-edit" title="Kachel bearbeiten" ')+
+                   T('aria-label="Kachel ')+esc(dev)+T(' bearbeiten">')+ic("pencil")+'</button>');
         // Griff in eigener Zelle: bleibt nutzbar, auch wenn ein Widget die Namenszelle ausblendet
-        tr.append('<td class="tl-tools"><span class="tl-grip" title="Verschieben">'+ic("move")+'</span>'+
-                  '<span class="tl-resize" title="Breite/H\u00f6he ziehen"></span>'+
-                  '<span class="tl-resize tl-resize-l" title="Nach links breiter/schmaler ziehen"></span>'+
+        tr.append(T('<td class="tl-tools"><span class="tl-grip" title="Verschieben">')+ic("move")+'</span>'+
+                  T('<span class="tl-resize" title="Breite/H\u00f6he ziehen"></span>')+
+                  T('<span class="tl-resize tl-resize-l" title="Nach links breiter/schmaler ziehen"></span>')+
                   '<button type="button" class="tl-thide"></button></td>');
         if(tds.eq(1).attr("informid") !== undefined) {
           tds.eq(1).addClass("tl-state");
@@ -2545,24 +2945,24 @@ var tl = (function($){
        .sort(function(a, b){ return a.p-b.p || a.i-b.i; })
        .forEach(function(o){ box[0].appendChild(o.d); });
     // "+ Neue Gruppe" (nur im Bearbeitungsmodus sichtbar)
-    $('<button type="button" class="tl-addgrp">+ Neue Gruppe</button>').appendTo(box)
+    $(T('<button type="button" class="tl-addgrp">+ Neue Gruppe</button>')).appendTo(box)
       .on("click", function(){ groupDlg(null); });
     // Anordnung dieses Raums zuruecksetzen - nur fuer das aktuelle Profil (Desktop bzw. Handy/Tablet)
-    var pn = prof == "m" ? "Handy/Tablet" : "Desktop", rArm = 0;
+    var pn = prof == "m" ? T("Handy/Tablet") : "Desktop", rArm = 0;
     $('<button type="button" class="tl-roomreset">'+ic("reset")+
-      '<span class="tl-rrl">Anordnung dieses Raums zur\u00fccksetzen ('+pn+')</span></button>').appendTo(box)
+      T('<span class="tl-rrl">Anordnung dieses Raums zur\u00fccksetzen (')+pn+')</span></button>').appendTo(box)
       .on("click", function(){
         var b = $(this);
         if(Date.now() - rArm > 4000) {
           rArm = Date.now();
-          b.addClass("tl-armed").children(".tl-rrl").text("Wirklich? Gr\u00f6\u00dfen, Reihenfolge, Stapel und Reihen ("+pn+") \u2013 nochmal klicken");
-          setTimeout(function(){ if(Date.now() - rArm >= 4000) b.removeClass("tl-armed").children(".tl-rrl").text("Anordnung dieses Raums zur\u00fccksetzen ("+pn+")"); }, 4100);
+          b.addClass("tl-armed").children(".tl-rrl").text(T("Wirklich? Gr\u00f6\u00dfen, Reihenfolge, Stapel und Reihen (")+pn+T(") \u2013 nochmal klicken"));
+          setTimeout(function(){ if(Date.now() - rArm >= 4000) b.removeClass("tl-armed").children(".tl-rrl").text(T("Anordnung dieses Raums zur\u00fccksetzen (")+pn+")"); }, 4100);
           return;
         }
         resetRoom();
       });
-    $('<button type="button" class="tl-roomreset tl-pagedbg" title="Aufbau dieser Seite als Text in die Zwischenablage, z.B. f\u00fcrs Forum. '+
-      'Enth\u00e4lt Ger\u00e4tenamen und Skin-Einstellungen.">'+ic("term")+'<span>Debug dieser Seite kopieren</span></button>').appendTo(box)
+    $(T('<button type="button" class="tl-roomreset tl-pagedbg" title="Aufbau dieser Seite als Text in die Zwischenablage, z.B. f\u00fcrs Forum. ')+
+      T('Enth\u00e4lt Ger\u00e4tenamen und Skin-Einstellungen.">')+ic("term")+T('<span>Debug dieser Seite kopieren</span></button>')).appendTo(box)
       .on("click", function(){ dbgCopy(dbgPage(), room, $(this).children("span").last()); });
     updCounts();
     box.find("table.tl-grid > tbody").each(function(){ makeSortable($(this)); });
@@ -2639,22 +3039,22 @@ var tl = (function($){
     var oname = div.attr("data-oname") || "";
     var d = openDlg(
       '<form method="dialog" class="tl-form tl-small">'+
-        '<header><div><h3>'+(isNew ? "Neue Gruppe" : "Gruppe")+'</h3>'+
-          '<div class="tl-sub">'+(isNew ? "nur im Skin, FHEM-Attribute bleiben unver\u00e4ndert" :
-            (cg ? "eigene Gruppe" : "FHEM-Gruppe \u201e"+esc(oname)+"\u201c"))+'</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
-        '<label>Name<input name="n" required value="'+esc(isNew ? "" : grpName(key))+'" placeholder="'+esc(oname || "z.B. Licht")+'"></label>'+
+        '<header><div><h3>'+(isNew ? T("Neue Gruppe") : T("Gruppe"))+'</h3>'+
+          '<div class="tl-sub">'+(isNew ? T("nur im Skin, FHEM-Attribute bleiben unver\u00e4ndert") :
+            (cg ? T("eigene Gruppe") : T("FHEM-Gruppe \u201e")+esc(oname)+T("\u201c")))+'</div></div>'+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
+        '<label>Name<input name="n" required value="'+esc(isNew ? "" : grpName(key))+'" placeholder="'+esc(oname || T("z.B. Licht"))+'"></label>'+
         (isNew ? '' : '<label class="tl-chk"><input type="checkbox" name="gh"'+(isGHid(key) ? " checked" : "")+
-          '> Gruppe ausblenden <small>(nur im Bearbeitungsmodus sichtbar)</small></label>'+
+          T('> Gruppe ausblenden <small>(nur im Bearbeitungsmodus sichtbar)</small></label>')+
           '<label class="tl-chk"><input type="checkbox" name="gt"'+(isGNoHdr(key) ? " checked" : "")+
-          '> Gruppennamen ausblenden <small>(Kacheln bleiben, die Zeile mit dem Namen f\u00e4llt weg)</small></label>')+
-        (isNew ? '' : '<div class="tl-hint">Ger\u00e4te verschiebst du im Bearbeitungsmodus per Ziehen oder in der Kachel unter \u201eGruppe\u201c.</div>')+
+          T('> Gruppennamen ausblenden <small>(Kacheln bleiben, die Zeile mit dem Namen f\u00e4llt weg)</small></label>'))+
+        (isNew ? '' : T('<div class="tl-hint">Ger\u00e4te verschiebst du im Bearbeitungsmodus per Ziehen oder in der Kachel unter \u201eGruppe\u201c.</div>'))+
         '<footer>'+
-          (cg ? '<button type="button" class="tl-btn tl-danger" data-delgrp>L\u00f6schen</button>' :
-           (!isNew && (cfg.gn[room] || {})[key] ? '<button type="button" class="tl-btn" data-origname>Originalname</button>' : ''))+
+          (cg ? T('<button type="button" class="tl-btn tl-danger" data-delgrp>L\u00f6schen</button>') :
+           (!isNew && (cfg.gn[room] || {})[key] ? T('<button type="button" class="tl-btn" data-origname>Originalname</button>') : ''))+
           '<span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
-          '<button type="submit" class="tl-btn tl-primary" value="ok">'+(isNew ? "Anlegen" : "Speichern")+'</button>'+
+          T('<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>')+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">'+(isNew ? T("Anlegen") : T("Speichern"))+'</button>'+
         '</footer>'+
       '</form>',
       function(rv){
@@ -2790,7 +3190,7 @@ var tl = (function($){
       probe.onerror = function(){
         if(i[0].style.getPropertyValue("--tl-ico") != 'url("'+url+'")') return;  // veraltet
         i.removeClass("tl-icon-img").empty()[0].style.removeProperty("--tl-ico");
-        i.text(letter).attr("title", "FHEM-Icon \u201e"+name+"\u201c nicht gefunden");
+        i.text(letter).attr("title", T("FHEM-Icon \u201e")+name+T("\u201c nicht gefunden"));
       };
       probe.src = url;
     } else if(c.icon) {
@@ -2800,7 +3200,7 @@ var tl = (function($){
     } else {
       i.text(letter);
       if(tr.attr("data-missing-icon"))
-        i.attr("title", "FHEM-Icon \u201e"+tr.attr("data-missing-icon")+"\u201c nicht gefunden (Attribut icon)");
+        i.attr("title", T("FHEM-Icon \u201e")+tr.attr("data-missing-icon")+T("\u201c nicht gefunden (Attribut icon)"));
     }
     if(mo) { mo.takeRecords(); mo.observe(a[0], { childList:true, subtree:true, characterData:true }); }
 
@@ -2817,7 +3217,7 @@ var tl = (function($){
     var hb = tr.find(".tl-thide"), hid = tr.hasClass("tl-hidden");
     if(hb.attr("data-on") !== String(hid))
       hb.attr({ "data-on":String(hid), "aria-pressed":hid,
-                title: hid ? "Ausgeblendet \u2013 wieder einblenden" : "In diesem Raum ausblenden" })
+                title: hid ? T("Ausgeblendet \u2013 wieder einblenden") : T("In diesem Raum ausblenden") })
         .toggleClass("active", hid).html(ic(hid ? "eyeoff" : "eye"));
     if(c.color) { tr[0].style.setProperty("--tl-accent", c.color); tr[0].style.setProperty("--tl-hl", c.color); }
     else        { tr[0].style.removeProperty("--tl-accent"); tr[0].style.removeProperty("--tl-hl"); }
@@ -3615,7 +4015,7 @@ var tl = (function($){
     $(t).find("td:not(.tl-head) table > tbody").each(function(){
       var tb = this, rows = $(tb).children("tr").get();
       if(!rows.length) return;
-      $(tb).closest("table").attr("lang", "de");          // fuer Silbentrennung
+      $(tb).closest("table").attr("lang", LANG);          // fuer Silbentrennung
       // immer im Normalzustand messen: die schmale Schrift (tl-tbnarrow) wuerde sonst die
       // Messung veraendern und bei jedem Werte-Update zwischen schmal/normal pendeln lassen
       var wasN = $(t).hasClass("tl-tbnarrow");
@@ -3721,7 +4121,7 @@ var tl = (function($){
       var sig = [lyDirty, W, editing, mob, lay, nT, nH, cfg.s.min, cfg.s.gap].join("|");
       if(!force && sig === lySig) { try { performance.mark("tl:skip"); } catch(e) {} return; }
       lySig = sig; lyT0 = performance.now(); lyForce = !!force;
-      // Handy kompakt (wie f18 "Wrap columns"): nur Name, Status und Popup-Menue
+      // Handy kompakt (Einstellung "Schalter auf dem Handy"): nur Name, Status und Popup-Menue
       $("body").toggleClass("tl-mwrap-all",   mob && cfg.s.mwrap == "all")
                .toggleClass("tl-mwrap-popup", mob && cfg.s.mwrap == "popup");
       var half = (W - gap)/2, pageW = W;               // Bezug fuer die Rasterbreite g: die Seite
@@ -3964,8 +4364,8 @@ var tl = (function($){
         if(!$(unit).hasClass("tl-tcol")) {
           unit = $('<div class="tl-tcol"></div>').insertBefore(unit).append(unit)[0];
           // Knopf (nur beim Bearbeiten sichtbar): ganzen Stapel auf einmal aufloesen
-          $('<button type="button" class="tl-colunstack" title="Kachel-Stapel aufl\u00f6sen" '+
-            'aria-label="Kachel-Stapel aufl\u00f6sen">'+ic("m-layers")+'</button>').prependTo(unit);
+          $(T('<button type="button" class="tl-colunstack" title="Kachel-Stapel aufl\u00f6sen" ')+
+            T('aria-label="Kachel-Stapel aufl\u00f6sen">')+ic("m-layers")+'</button>').prependTo(unit);
         }
         $(unit).append(this);
       } else {
@@ -4148,16 +4548,16 @@ var tl = (function($){
       if(h.mode == "besideB" || h.mode == "besideA") {
         var bx = h.mode == "besideB" ? r.left - 9 : r.right + 3;
         ind.attr("class", "tl-di-beside").css({ display:"block", left:bx, top:r.top, width:6, height:r.height })
-           .children(".tl-rrl").text("\u2194 daneben");
+           .children(".tl-rrl").text(T("\u2194 daneben"));
         return;
       }
       var css = { display:"block" }, txt = "";
       if(h.mode == "below") {
-        css = { display:"block", left:r.left, top:r.bottom - 6, width:r.width, height:6 }; txt = "\u2193 darunter stapeln";
+        css = { display:"block", left:r.left, top:r.bottom - 6, width:r.width, height:6 }; txt = T("\u2193 darunter stapeln");
       } else if(h.mode == "above") {
-        css = { display:"block", left:r.left, top:r.top, width:r.width, height:6 }; txt = "\u2191 dar\u00fcber stapeln";
+        css = { display:"block", left:r.left, top:r.top, width:r.width, height:6 }; txt = T("\u2191 dar\u00fcber stapeln");
       } else if(h.mode == "append") {
-        css = { display:"block", left:r.left, top:r.top, width:r.width, height:Math.max(r.height, 60) }; txt = "hier ablegen";
+        css = { display:"block", left:r.left, top:r.top, width:r.width, height:Math.max(r.height, 60) }; txt = T("hier ablegen");
       } else {
         var x = h.mode == "before" ? r.left - 9 : r.right + 3;
         css = { display:"block", left:x, top:r.top, width:6, height:r.height };
@@ -4446,7 +4846,7 @@ var tl = (function($){
       var w = full == full0 ? r.width : full ? cW : half;
       var x = full == full0 ? r.left : full ? cL : dir < 0 ? r.right - half : r.left;
       frame.css({ left:x + window.scrollX, top:r.top + window.scrollY, width:w, height:nh });
-      badge.text((full ? "ganze" : "halbe")+" Breite, "+nh+" px hoch");
+      badge.text((full ? T("ganze") : T("halbe"))+T(" Breite, ")+nh+T(" px hoch"));
       rsBubble(badge, ev);
     };
     place(e);
@@ -4575,7 +4975,7 @@ var tl = (function($){
       var fw = gN/GRID*(W+gap) - gap;
       frame.css({ left: (left ? ur.right - fw : ur.left) + window.scrollX, top: r.top + window.scrollY,
                   width: fw, height: nh });
-      badge.text(Math.round(fw)+" \u00d7 "+nh+" px"+(G_NICE[gN] ? " ("+G_NICE[gN]+")" : "")+(gN < minG || nh < hMin ? " \u00b7 springt auf Inhalt zur\u00fcck" : gN == minG && minG > MING ? " \u00b7 Inhalt min." : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+" in n\u00e4chste Reihe" : ""; })());
+      badge.text(Math.round(fw)+" \u00d7 "+nh+" px"+(G_NICE[gN] ? " ("+T(G_NICE[gN])+")" : "")+(gN < minG || nh < hMin ? T(" \u00b7 springt auf Inhalt zur\u00fcck") : gN == minG && minG > MING ? T(" \u00b7 Inhalt min.") : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+T(" in n\u00e4chste Reihe") : ""; })());
       rsBubble(badge, evL);
     };
     // Rasterlinien der Reihe anzeigen (Mitte hervorgehoben)
@@ -4717,24 +5117,24 @@ var tl = (function($){
   function actFields(tr, c) {
     var dev = tr.attr("data-dev"), a = c.act || {}, rule = ruleOf(tr);
     var mode = a.r ? "rule" : a.off ? "status" : "";
-    var auto = rule && rule.auto ? "Automatisch (power > 1 W)" : "Automatisch (Status-Text)";
+    var auto = rule && rule.auto ? T("Automatisch (power > 1 W)") : T("Automatisch (Status-Text)");
     var opts = Object.keys(OPS).map(function(o){
-      return '<option value="'+esc(o)+'"'+((a.op || ">") == o ? " selected" : "")+'>'+esc(o)+' '+OPS[o]+'</option>';
+      return '<option value="'+esc(o)+'"'+((a.op || ">") == o ? " selected" : "")+'>'+esc(o)+' '+T(OPS[o])+'</option>';
     }).join("");
     var dl = tileReadings(tr).map(function(r){ return '<option value="'+esc(r)+'">'; }).join("");
-    return '<label>Aktiv (hervorheben), wenn<select name="actmode">'+
+    return T('<label>Aktiv (hervorheben), wenn<select name="actmode">')+
              '<option value="">'+auto+'</option>'+
-             '<option value="status"'+(mode == "status" ? " selected" : "")+'>Status-Text ist on/open/\u2026</option>'+
-             '<option value="rule"'+(mode == "rule" ? " selected" : "")+'>eigene Regel (Reading)</option></select></label>'+
+             '<option value="status"'+(mode == "status" ? " selected" : "")+T('>Status-Text ist on/open/\u2026</option>')+
+             '<option value="rule"'+(mode == "rule" ? " selected" : "")+T('>eigene Regel (Reading)</option></select></label>')+
            '<div class="tl-row tl-actrule">'+
              '<label>Reading<input name="actr" list="tl-rdl" value="'+esc(a.r || "")+'" placeholder="power"></label>'+
-             '<label>Bedingung<select name="actop">'+opts+'</select></label>'+
-             '<label>Wert<input name="actv" value="'+esc(a.v === undefined ? "" : a.v)+'" placeholder="1"></label>'+
+             T('<label>Bedingung<select name="actop">')+opts+'</select></label>'+
+             T('<label>Wert<input name="actv" value="')+esc(a.v === undefined ? "" : a.v)+'" placeholder="1"></label>'+
              '<datalist id="tl-rdl">'+dl+'</datalist></div>'+
            '<div class="tl-sub" data-actnow></div>';
   }
 
-  function fmtW(w) { if(w >= MAXW) return "ganze Reihe"; return String(w).replace(".", ",")+(w == 1 ? " Kachel" : " Kacheln"); }
+  function fmtW(w) { if(w >= MAXW) return T("ganze Reihe"); return dec(w)+" "+T(w == 1 ? "Kachel" : "Kacheln"); }
 
   function moveTile(tr, dir) {
     var sib = dir < 0 ? tr.prevAll("tr.tl-tile").first() : tr.nextAll("tr.tl-tile").first();
@@ -4798,7 +5198,7 @@ var tl = (function($){
   // Bewegung per requestAnimationFrame gebuendelt; Zeiger fest am Griff (Pointer Capture) -> kein Stocken.
   var gripEnd = 0;
   function gripOn(el, center, onSize, minFn) {
-    var g = $('<div class="tl-dlgrs" title="Gr\u00f6\u00dfe \u00e4ndern" aria-hidden="true" draggable="false"></div>').appendTo(el), k = center ? 2 : 1;
+    var g = $(T('<div class="tl-dlgrs" title="Gr\u00f6\u00dfe \u00e4ndern" aria-hidden="true" draggable="false"></div>')).appendTo(el), k = center ? 2 : 1;
     // Browser-eigenes Ziehen (Drag&Drop, Textauswahl) wuerde die Zeigerereignisse abbrechen -> "Haken"
     g.on("dragstart mousedown selectstart", function(e){ e.preventDefault(); e.stopPropagation(); });
     g.on("click", function(e){ e.stopPropagation(); });
@@ -4859,68 +5259,68 @@ var tl = (function($){
 
     var d = openDlg(
       '<form method="dialog" class="tl-form">'+
-        '<header><div><h3>Kachel bearbeiten</h3><div class="tl-sub">'+esc(dev)+'</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
-        '<label>Titel<input name="title" value="'+esc(c.title)+'" placeholder="'+esc(orig)+'"></label>'+
-        '<label>Icon <small>FHEM-Icon (z.B. light_light, hue_room_garage) oder Emoji</small>'+
+        T('<header><div><h3>Kachel bearbeiten</h3><div class="tl-sub">')+esc(dev)+'</div></div>'+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
+        T('<label>Titel<input name="title" value="')+esc(c.title)+'" placeholder="'+esc(orig)+'"></label>'+
+        T('<label>Icon <small>FHEM-Icon (z.B. light_light, hue_room_garage) oder Emoji</small>')+
           '<input name="icon" value="'+esc(c.icon)+'" placeholder="'+esc(orig.charAt(0).toUpperCase())+'"></label>'+
         '<div class="tl-hint" data-ichint>'+(tr.attr("data-missing-icon") ?
-          'FHEM findet das Icon \u201e'+esc(tr.attr("data-missing-icon"))+'\u201c aus dem Attribut <i>icon</i> nicht.' : '')+'</div>'+
+          T('FHEM findet das Icon \u201e')+esc(tr.attr("data-missing-icon"))+T('\u201c aus dem Attribut <i>icon</i> nicht.') : '')+'</div>'+
         '<div class="tl-row">'+
-          '<label>Akzentfarbe<input type="color" name="color" value="'+esc(c.color || document.documentElement.style.getPropertyValue("--tl-accent") || cfg.s.accent)+'"></label>'+
-          '<label class="tl-chk"><input type="checkbox" name="usecolor"'+(c.color ? " checked" : "")+'> eigene Farbe</label>'+
+          T('<label>Akzentfarbe<input type="color" name="color" value="')+esc(c.color || document.documentElement.style.getPropertyValue("--tl-accent") || cfg.s.accent)+'"></label>'+
+          '<label class="tl-chk"><input type="checkbox" name="usecolor"'+(c.color ? " checked" : "")+T('> eigene Farbe</label>')+
         '</div>'+
         swatches()+
         dashFields(dev)+
-        '<label>Gruppe<select name="grp">'+allGroups().map(function(g){
+        T('<label>Gruppe<select name="grp">')+allGroups().map(function(g){
             return '<option value="'+esc(g.k)+'">'+esc(g.n)+'</option>'; }).join("")+
-          '<option value="__new">+ neue Gruppe \u2026</option></select></label>'+
+          T('<option value="__new">+ neue Gruppe \u2026</option></select></label>')+
         '<label class="tl-chk"><input type="checkbox" name="hidden"'+(isHid(dev) ? " checked" : "")+
-          '> Kachel in diesem Raum ausblenden <small>(nur beim Bearbeiten sichtbar)</small></label>'+
+          T('> Kachel in diesem Raum ausblenden <small>(nur beim Bearbeiten sichtbar)</small></label>')+
         '<label class="tl-chk"><input type="checkbox" name="su"'+(getSu(dev) ? " checked" : "")+
-          '> unter die vorige Kachel stapeln <small>(Desktop; oder beim Ziehen unteres Drittel einer Kachel)</small></label>'+
+          T('> unter die vorige Kachel stapeln <small>(Desktop; oder beim Ziehen unteres Drittel einer Kachel)</small></label>')+
         (isMobile() ? '' : '<label class="tl-chk"><input type="checkbox" name="nr"'+(rowStartOf(tr[0]) ? " checked" : "")+
           (tr.prevAll("tr.tl-tile:visible").length ? "" : " disabled")+
-          '> in neuer Reihe beginnen <small>(Kachel wandert in die n\u00e4chste Reihe, ohne Stapeln)</small></label>')+
-        '<div class="tl-field"><span class="tl-lh">Breite<b data-o="w"></b></span>'+
-          '<div class="tl-row tl-mid"><input type="range" name="w" min="'+MINW+'" max="'+MAXW+'" step="0.25" value="'+(c.w || 1)+'" aria-label="Breite">'+
+          T('> in neuer Reihe beginnen <small>(Kachel wandert in die n\u00e4chste Reihe, ohne Stapeln)</small></label>'))+
+        T('<div class="tl-field"><span class="tl-lh">Breite<b data-o="w"></b></span>')+
+          '<div class="tl-row tl-mid"><input type="range" name="w" min="'+MINW+'" max="'+MAXW+'" step="0.25" value="'+(c.w || 1)+T('" aria-label="Breite">')+
           '<label class="tl-chk tl-auto"><input type="checkbox" name="wauto"'+((c.wa || !c.w) ? " checked" : "")+'> auto</label></div>'+
-          '<div class="tl-sub">auto: Kachel f\u00fcllt die Reihe mit auf. Ohne auto: genau diese Breite, wird nicht gestreckt; ganz rechts = ganze Reihe (Handy: halb/ganz).</div></div>'+
-        '<div class="tl-field"><span class="tl-lh">H\u00f6he<b data-o="h"></b></span>'+
+          T('<div class="tl-sub">auto: Kachel f\u00fcllt die Reihe mit auf. Ohne auto: genau diese Breite, wird nicht gestreckt; ganz rechts = ganze Reihe (Handy: halb/ganz).</div></div>')+
+        T('<div class="tl-field"><span class="tl-lh">H\u00f6he<b data-o="h"></b></span>')+
           '<div class="tl-row tl-mid"><input type="range" name="h" min="'+minContentH(tr[0])+'" max="'+MAXH+'" step="5" value="'+
-            (c.h || Math.round(tr[0].offsetHeight) || cfg.s.rowh)+'" aria-label="H\u00f6he">'+
+            (c.h || Math.round(tr[0].offsetHeight) || cfg.s.rowh)+T('" aria-label="H\u00f6he">')+
           '<label class="tl-chk tl-auto"><input type="checkbox" name="hauto"'+(c.h ? "" : " checked")+'> auto</label></div></div>'+
         (tr.find("td:not(.tl-head) table").length ?
-          '<label>Tabelle in der Kachel (z.B. DOIF uiTable)<select name="tbl">'+
-            '<option value="">untereinander (Liste)</option>'+
-            '<option value="grid">nebeneinander (Raster)</option></select></label>' : '')+
-        '<label>Auf dem Handy<select name="mw">'+
-          '<option value="">Standard ('+MWTXT[cfg.s.mw || ""]+')</option>'+
-          '<option value="half">'+MWTXT.half+'</option><option value="full">'+MWTXT.full+'</option></select></label>'+
-        '<label>Breiter Inhalt <small class="tl-prof">('+(prof == "m" ? "nur Handy/Tablet" : "nur Desktop")+')</small><select name="fit">'+
-          '<option value="">Standard ('+FITTXT[cfg.s.fit]+')</option>'+
-          (cfg.s.fit == "fit" ? "" : '<option value="fit">'+FITTXT.fit+'</option>')+   // Best Fit nur einmal: als Standard, sonst einzeln
-          '<option value="scroll">'+FITTXT.scroll+'</option>'+
-          '<option value="clip">'+FITTXT.clip+'</option><option value="scale">'+FITTXT.scale+'</option></select></label>'+
-        '<label>Befehle/Schalter<select name="cmds">'+
-          '<option value="">Standard ('+(cfg.s.cmds ? "anzeigen" : "ausblenden")+')</option>'+
-          '<option value="1">anzeigen</option><option value="0">ausblenden</option></select></label>'+
+          T('<label>Tabelle in der Kachel (z.B. DOIF uiTable)<select name="tbl">')+
+            T('<option value="">untereinander (Liste)</option>')+
+            T('<option value="grid">nebeneinander (Raster)</option></select></label>') : '')+
+        T('<label>Auf dem Handy<select name="mw">')+
+          T('<option value="">Standard (')+T(MWTXT[cfg.s.mw || ""])+')</option>'+
+          '<option value="half">'+T(MWTXT.half)+'</option><option value="full">'+T(MWTXT.full)+'</option></select></label>'+
+        T('<label>Breiter Inhalt <small class="tl-prof">(')+(prof == "m" ? T("nur Handy/Tablet") : T("nur Desktop"))+')</small><select name="fit">'+
+          T('<option value="">Standard (')+T(FITTXT[cfg.s.fit])+')</option>'+
+          (cfg.s.fit == "fit" ? "" : '<option value="fit">'+T(FITTXT.fit)+'</option>')+   // Best Fit nur einmal: als Standard, sonst einzeln
+          '<option value="scroll">'+T(FITTXT.scroll)+'</option>'+
+          '<option value="clip">'+T(FITTXT.clip)+'</option><option value="scale">'+T(FITTXT.scale)+'</option></select></label>'+
+        T('<label>Befehle/Schalter<select name="cmds">')+
+          T('<option value="">Standard (')+(cfg.s.cmds ? T("anzeigen") : T("ausblenden"))+')</option>'+
+          T('<option value="1">anzeigen</option><option value="0">ausblenden</option></select></label>')+
         actFields(tr, c)+
-        '<label>Eingeschaltet hervorheben (blau)<select name="hl">'+
-          '<option value="">Standard ('+(cfg.s.onhl !== false ? "ja" : "nein")+')</option>'+
-          '<option value="1">ja</option><option value="0">nein</option></select></label>'+
-        '<label class="tl-chk"><input type="checkbox" name="big"'+(c.big ? " checked" : "")+'> Status gro\u00df anzeigen</label>'+
+        T('<label>Eingeschaltet hervorheben (blau)<select name="hl">')+
+          T('<option value="">Standard (')+(cfg.s.onhl !== false ? T("ja") : T("nein"))+')</option>'+
+          T('<option value="1">ja</option><option value="0">nein</option></select></label>')+
+        '<label class="tl-chk"><input type="checkbox" name="big"'+(c.big ? " checked" : "")+T('> Status gro\u00df anzeigen</label>')+
         '<div class="tl-row">'+
-          '<button type="button" class="tl-btn" data-mv="-1">'+ic("left")+' nach vorne</button>'+
-          '<button type="button" class="tl-btn" data-mv="1">nach hinten '+ic("right")+'</button></div>'+
-        '<div class="tl-row tl-mid"><button type="button" class="tl-btn" data-tdbg><span>Debug kopieren</span></button>'+
-          '<div class="tl-sub">f\u00fcrs Forum, enth\u00e4lt Ger\u00e4tenamen und Werte dieser Kachel</div></div>'+
+          '<button type="button" class="tl-btn" data-mv="-1">'+ic("left")+T(' nach vorne</button>')+
+          T('<button type="button" class="tl-btn" data-mv="1">nach hinten ')+ic("right")+'</button></div>'+
+        T('<div class="tl-row tl-mid"><button type="button" class="tl-btn" data-tdbg><span>Debug kopieren</span></button>')+
+          T('<div class="tl-sub">f\u00fcrs Forum, enth\u00e4lt Ger\u00e4tenamen und Werte dieser Kachel</div></div>')+
         '<hr><footer>'+
-          '<button type="button" class="tl-btn tl-danger" data-reset>Zur\u00fccksetzen</button>'+
-          '<a class="tl-btn" href="'+root()+'?detail='+encodeURIComponent(dev)+'">Ger\u00e4t</a>'+
+          T('<button type="button" class="tl-btn tl-danger" data-reset>Zur\u00fccksetzen</button>')+
+          '<a class="tl-btn" href="'+root()+'?detail='+encodeURIComponent(dev)+T('">Ger\u00e4t</a>')+
           '<span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
-          '<button type="submit" class="tl-btn tl-primary" value="ok">Speichern</button>'+
+          T('<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>')+
+          T('<button type="submit" class="tl-btn tl-primary" value="ok">Speichern</button>')+
         '</footer>'+
       '</form>',
       function(rv){
@@ -4946,7 +5346,7 @@ var tl = (function($){
       var r = f.actmode.value == "rule" ? $.trim(f.actr.value) : (ruleOf(tr) || {}).r;
       var v = r ? rv(dev, r) : undefined;
       $(f).find("[data-actnow]").text(r ? (r+" = "+(v === undefined ? "?" : v)+"  \u2192  "+
-        (tr.hasClass("tl-on") ? "aktiv" : "nicht aktiv")) : (tr.hasClass("tl-on") ? "aktiv" : "nicht aktiv"));
+        (tr.hasClass("tl-on") ? T("aktiv") : T("nicht aktiv"))) : (tr.hasClass("tl-on") ? T("aktiv") : T("nicht aktiv")));
       if(r && v === undefined) {                                     // Wert nachladen
         var one = {}; one[dev] = {}; one[dev][r] = 1;
         fwReadings(one, function(R){
@@ -5019,7 +5419,7 @@ var tl = (function($){
       if(!v || !/^[\w.\-]+(@.*)?$/.test(v)) { hint.text(""); return; }
       var img = new Image();
       img.onload  = function(){ if(f.icon.value.trim() == v) hint.text(""); };
-      img.onerror = function(){ if(f.icon.value.trim() == v) hint.text("Icon \u201e"+v+"\u201c gibt es in deinem FHEM nicht (iconPath)."); };
+      img.onerror = function(){ if(f.icon.value.trim() == v) hint.text(T("Icon \u201e")+v+T("\u201c gibt es in deinem FHEM nicht (iconPath).")); };
       img.src = root()+"/icons/"+encodeURIComponent(v.replace(/@.*/, ""));
     };
     $(f.icon).on("change blur", chkIcon);
@@ -5064,42 +5464,42 @@ var tl = (function($){
              (list ? ' list="'+list+'"' : '')+' autocomplete="off" autocapitalize="off" spellcheck="false">';
     };
     return '<div class="tl-hrow" data-i="'+esc(h.i)+'">'+
-      '<button type="button" class="tl-hib" data-hpick title="Icon w\u00e4hlen" aria-label="Icon w\u00e4hlen" aria-expanded="false">'+(hdrIcon(h.i) || ic("m-plus"))+'</button>'+
-      inp("d", "Ger\u00e4t", "Ger\u00e4t", "tl-hdevs")+inp("r", "Reading (state)", "Reading", "tl-hrds")+
-      '<div class="tl-hrow2">'+inp("l", "Name", "Beschriftung")+inp("u", "Einheit", "Einheit", "tl-hunits")+
-        '<select data-h="n" aria-label="Nachkommastellen" title="Nachkommastellen (auto = wie im Reading)">'+
-          [["", "auto"], ["0", "0"], ["1", "0,0"], ["2", "0,00"]].map(function(o){
+      T('<button type="button" class="tl-hib" data-hpick title="Icon w\u00e4hlen" aria-label="Icon w\u00e4hlen" aria-expanded="false">')+(hdrIcon(h.i) || ic("m-plus"))+'</button>'+
+      inp("d", T("Ger\u00e4t"), T("Ger\u00e4t"), "tl-hdevs")+inp("r", "Reading (state)", "Reading", "tl-hrds")+
+      '<div class="tl-hrow2">'+inp("l", "Name", T("Beschriftung"))+inp("u", T("Einheit"), T("Einheit"), "tl-hunits")+
+        T('<select data-h="n" aria-label="Nachkommastellen" title="Nachkommastellen (auto = wie im Reading)">')+
+          [["", "auto"], ["0", "0"], ["1", T("0,0")], ["2", T("0,00")]].map(function(o){
             return '<option value="'+o[0]+'"'+(String(h.n === undefined ? "" : h.n) == o[0] ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+'</select>'+
-        '<button type="button" class="tl-x tl-hup" data-hmv="-1" title="nach vorne" aria-label="nach vorne">'+ic("h-up")+'</button>'+
-        '<button type="button" class="tl-x" data-hmv="1" title="nach hinten" aria-label="nach hinten">'+ic("h-down")+'</button>'+
-        '<button type="button" class="tl-x tl-hdel" data-hdel title="Entfernen" aria-label="Entfernen">'+ic("h-del")+'</button></div>'+
+        T('<button type="button" class="tl-x tl-hup" data-hmv="-1" title="nach vorne" aria-label="nach vorne">')+ic("h-up")+'</button>'+
+        T('<button type="button" class="tl-x" data-hmv="1" title="nach hinten" aria-label="nach hinten">')+ic("h-down")+'</button>'+
+        T('<button type="button" class="tl-x tl-hdel" data-hdel title="Entfernen" aria-label="Entfernen">')+ic("h-del")+'</button></div>'+
       '<button type="button" class="tl-hrb" data-hrule aria-expanded="false">'+ic("m-bell")+'<span></span></button>'+
       '<div class="tl-hal" hidden>'+
-        '<select data-h="al" aria-label="Stufe">'+[["", "keine Meldung"], ["info", "Info"], ["warn", "Warnung"], ["alarm", "Alarm (quittieren)"]].map(function(o){
+        T('<select data-h="al" aria-label="Stufe">')+[["", T("keine Meldung")], ["info", "Info"], ["warn", T("Warnung")], ["alarm", T("Alarm (quittieren)")]].map(function(o){
           return '<option value="'+o[0]+'"'+((h.al || "") == o[0] ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+'</select>'+
         '<div class="tl-hal2">'+
-          '<span>wenn Wert</span><select data-h="ao" aria-label="Vergleich">'+Object.keys(OPS).map(function(o){
-            return '<option value="'+esc(o)+'"'+((h.ao || "=") == o ? " selected" : "")+'>'+esc(OPS[o])+'</option>'; }).join("")+'</select>'+
-          inp("av", "z.B. open oder 20", "Vergleichswert")+
-          '<span>Text</span>'+inp("at", "z.B. Fenster Bad offen", "Text der Meldung").replace("<input", '<input class="tl-hw"')+
-          '<span>erst nach</span><input type="number" min="0" max="1440" step="1" data-h="am" value="'+esc(h.am)+'" placeholder="0" aria-label="Minuten"><span>Minuten</span>'+
-          '<label class="tl-chk"><input type="checkbox" data-h="ah"'+(h.ah ? " checked" : "")+'> nur bei Meldung anzeigen</label>'+
-          '<label class="tl-chk tl-hala"><input type="checkbox" data-h="as"'+(h.as ? " checked" : "")+'> mit Ton'+
-            '<button type="button" class="tl-btn tl-mini" data-altest>Testen</button></label>'+
+          T('<span>wenn Wert</span><select data-h="ao" aria-label="Vergleich">')+Object.keys(OPS).map(function(o){
+            return '<option value="'+esc(o)+'"'+((h.ao || "=") == o ? " selected" : "")+'>'+esc(T(OPS[o]))+'</option>'; }).join("")+'</select>'+
+          inp("av", T("z.B. open oder 20"), T("Vergleichswert"))+
+          '<span>Text</span>'+inp("at", T("z.B. Fenster Bad offen"), T("Text der Meldung")).replace("<input", '<input class="tl-hw"')+
+          T('<span>erst nach</span><input type="number" min="0" max="1440" step="1" data-h="am" value="')+esc(h.am)+T('" placeholder="0" aria-label="Minuten"><span>Minuten</span>')+
+          '<label class="tl-chk"><input type="checkbox" data-h="ah"'+(h.ah ? " checked" : "")+T('> nur bei Meldung anzeigen</label>')+
+          '<label class="tl-chk tl-hala"><input type="checkbox" data-h="as"'+(h.as ? " checked" : "")+T('> mit Ton')+
+            T('<button type="button" class="tl-btn tl-mini" data-altest>Testen</button></label>')+
         '</div></div>'+
-      '<div class="tl-hpick" hidden><div class="tl-hgrid"><button type="button" data-hi="" title="kein Icon">\u2013</button>'+
-        HICONS.map(function(g){ return '<span class="tl-hgh">'+esc(g[0])+'</span>'+Object.keys(g[1]).map(function(k){
-          return '<button type="button" data-hi="'+k+'" title="'+esc(g[1][k])+'" aria-label="'+esc(g[1][k])+'">'+ic(k)+'</button>'; }).join(""); }).join("")+'</div>'+
-        '<input type="text" class="tl-ls" data-hown value="'+(h.i && !P.hasOwnProperty(h.i) ? esc(h.i) : '')+'" placeholder="oder FHEM-Icon / Emoji, z.B. temp_outside" aria-label="FHEM-Icon oder Emoji">'+
+      T('<div class="tl-hpick" hidden><div class="tl-hgrid"><button type="button" data-hi="" title="kein Icon">\u2013</button>')+
+        HICONS.map(function(g){ return '<span class="tl-hgh">'+esc(T(g[0]))+'</span>'+Object.keys(g[1]).map(function(k){
+          return '<button type="button" data-hi="'+k+'" title="'+esc(T(g[1][k]))+'" aria-label="'+esc(T(g[1][k]))+'">'+ic(k)+'</button>'; }).join(""); }).join("")+'</div>'+
+        '<input type="text" class="tl-ls" data-hown value="'+(h.i && !P.hasOwnProperty(h.i) ? esc(h.i) : '')+T('" placeholder="oder FHEM-Icon / Emoji, z.B. temp_outside" aria-label="FHEM-Icon oder Emoji">')+
         '<div class="tl-hint" data-hhint></div></div></div>';
   }
   function hdrSettings(s) {
-    return '<div class="tl-field"><span class="tl-lh">Eigene Werte<small>beliebige Readings, live</small></span>'+
+    return T('<div class="tl-field"><span class="tl-lh">Eigene Werte<small>beliebige Readings, live</small></span>')+
       '<div class="tl-hrows">'+($.isArray(s.hdr) ? s.hdr : []).map(hdrRow).join("")+'</div>'+
       '<datalist id="tl-hdevs"></datalist><datalist id="tl-hrds"></datalist><datalist id="tl-hunits">'+
         ["\u00b0C","%","W","kW","kWh","V","A","km/h","m/s","hPa","mm","lx","ppm","\u20ac","l","m\u00b3","min"].map(function(u){ return '<option value="'+u+'">'; }).join("")+'</datalist>'+
-      '<button type="button" class="tl-btn" data-hadd>+ Wert hinzuf\u00fcgen</button>'+
-      ($("body").attr("longpoll") == "0" ? '<div class="tl-hint" style="margin-top:0">An diesem FHEMWEB ist longpoll abgeschaltet \u2013 die Werte aktualisieren sich nur beim Laden der Seite.</div>' : '')+
+      T('<button type="button" class="tl-btn" data-hadd>+ Wert hinzuf\u00fcgen</button>')+
+      ($("body").attr("longpoll") == "0" ? T('<div class="tl-hint" style="margin-top:0">An diesem FHEMWEB ist longpoll abgeschaltet \u2013 die Werte aktualisieren sich nur beim Laden der Seite.</div>') : '')+
       '</div>';
   }
   function hdrRead(f) {
@@ -5121,8 +5521,8 @@ var tl = (function($){
     var ruleSum = function(row){
       var g = function(k){ return $.trim(row.find("[data-h="+k+"]").val() || ""); }, al = g("al");
       row.find(".tl-hal2").prop("hidden", !al); row.find(".tl-hala").prop("hidden", al != "alarm");
-      row.find("[data-hrule]").attr("data-lv", al).children("span").last().text(!al ? "Meldung einrichten" :
-        { info:"Info", warn:"Warnung", alarm:"Alarm" }[al]+(g("av") ? ", wenn "+OPS[g("ao")]+" "+g("av")+(+g("am") ? " (nach "+g("am")+" min)" : "") : ": Wert fehlt noch"));
+      row.find("[data-hrule]").attr("data-lv", al).children("span").last().text(!al ? T("Meldung einrichten") :
+        { info:"Info", warn:T("Warnung"), alarm:"Alarm" }[al]+(g("av") ? T(", wenn ")+T(OPS[g("ao")])+" "+g("av")+(+g("am") ? T(" (nach ")+g("am")+" min)" : "") : T(": Wert fehlt noch")));
     };
     $(f).find(".tl-hrow").each(function(){ ruleSum($(this)); });
     $(f).on("input change", ".tl-hal [data-h]", function(){ ruleSum($(this).closest(".tl-hrow")); });
@@ -5164,7 +5564,7 @@ var tl = (function($){
       setIcon(row, v); read();
       if(!/^[\w.\-]+(@.*)?$/.test(v) || P.hasOwnProperty(v)) return;
       var img = new Image();
-      img.onerror = function(){ if(row.attr("data-i") == v) hint.text("Icon \u201e"+v+"\u201c gibt es in deinem FHEM nicht (iconPath)."); };
+      img.onerror = function(){ if(row.attr("data-i") == v) hint.text(T("Icon \u201e")+v+T("\u201c gibt es in deinem FHEM nicht (iconPath).")); };
       img.src = root()+"/icons/"+encodeURIComponent(v.replace(/@.*/, ""));
     });
     // Vorschlaege erst holen, wenn sie gebraucht werden
@@ -5206,8 +5606,8 @@ var tl = (function($){
     var old = $.extend({}, cfg.s), s = cfg.s;
     // kleiner Knopf "auf Standard" neben jedem Regler
     var rst = function(k){
-      return '<button type="button" class="tl-rst" data-rst="'+k+'" title="Auf Standard zur\u00fccksetzen" '+
-             'aria-label="Auf Standard zur\u00fccksetzen">'+ic("reset")+'</button>';
+      return '<button type="button" class="tl-rst" data-rst="'+k+T('" title="Auf Standard zur\u00fccksetzen" ')+
+             T('aria-label="Auf Standard zur\u00fccksetzen">')+ic("reset")+'</button>';
     };
     var range = function(name, label, min, max, step){
       return '<div class="tl-field"><span class="tl-lh">'+label+
@@ -5225,7 +5625,7 @@ var tl = (function($){
     // Schriftfarbe: Farbwahl + Schnellfarben + "auto"
     var txPick = function(name, v, cols){
       var def = name == "txd" ? "#e7e9ee" : "#1b2130";
-      return '<input type="color" name="'+name+'" value="'+esc(v || def)+'" aria-label="Schriftfarbe">'+
+      return '<input type="color" name="'+name+'" value="'+esc(v || def)+T('" aria-label="Schriftfarbe">')+
              '<div class="tl-preview">'+cols.map(function(c){
                return '<button type="button" class="tl-sw" data-tx="'+name+'" data-col="'+c+'" style="background:'+c+'" title="'+c+'"></button>';
              }).join("")+'</div>'+
@@ -5243,136 +5643,140 @@ var tl = (function($){
     var hlp = s.hlp == null ? 10 : s.hlp;
     var d = openDlg(
       '<form method="dialog" class="tl-form">'+
-        '<header><div><h3>Design</h3><div class="tl-sub">gilt f\u00fcr '+esc(webName || "dieses FHEMWEB")+'</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+        T('<header><div><h3>Design</h3><div class="tl-sub">gilt f\u00fcr ')+esc(webName || T("dieses FHEMWEB"))+'</div></div>'+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
 
-        sec("Sichtbarkeit")+
+        sec("Sprache / Language")+T('<label>Sprache der Oberfl\u00e4che / Interface language<select name="lang"><option value="de">Deutsch</option><option value="en">English</option></select></label><div class="tl-sub">Die Seite l\u00e4dt nach dem Speichern neu. Gilt f\u00fcr alle Ger\u00e4te, die dieses FHEMWEB nutzen.</div>')+sec(T("Sichtbarkeit"))+
         '<label class="tl-switch"><input type="checkbox" name="hinv"'+(s.hinv ? " checked" : "")+'>'+
           '<span class="tl-swk" aria-hidden="true"></span>'+
-          '<span class="tl-swt"><b>Alle Ger\u00e4te ausblenden</b>'+
-          '<small>Kacheln sind in allen R\u00e4umen ausgeblendet. Im Bearbeitungsmodus erscheinen sie halb durchsichtig '+
-          'und werden mit dem Auge auf der Kachel einzeln sichtbar gemacht. Dashboards sind ausgenommen.</small></span></label>'+
+          T('<span class="tl-swt"><b>Alle Ger\u00e4te ausblenden</b>')+
+          T('<small>Kacheln sind in allen R\u00e4umen ausgeblendet. Im Bearbeitungsmodus erscheinen sie halb durchsichtig ')+
+          T('und werden mit dem Auge auf der Kachel einzeln sichtbar gemacht. Dashboards sind ausgenommen.</small></span></label>')+
 
-        sec("Kopfzeile")+
-        swi("clock", "Uhr", "Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile.")+
+        sec(T("Kopfzeile"))+
+        swi("clock", T("Uhr"), T("Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile."))+
         hdrSettings(s)+
-        swi("wx", "Wetter", "Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t.")+
+        swi("wx", T("Wetter"), T("Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t."))+
         '<div class="tl-wxset"'+(s.wx ? '' : ' hidden')+'>'+
-          '<label>Wetterger\u00e4t <small>z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA</small>'+
-            '<input name="wxdev" list="tl-wxlist" value="'+esc(s.wxdev)+'" placeholder="Name des Ger\u00e4ts"><datalist id="tl-wxlist"></datalist></label>'+
+          T('<label>Wetterger\u00e4t <small>z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA</small>')+
+            '<input name="wxdev" list="tl-wxlist" value="'+esc(s.wxdev)+T('" placeholder="Name des Ger\u00e4ts"><datalist id="tl-wxlist"></datalist></label>')+
           '<div class="tl-row">'+
-            '<label>Reading Temperatur<input name="wxtemp" value="'+esc(s.wxtemp)+'" placeholder="temperature"></label>'+
-            '<label>Reading Wetter<input name="wxcond" value="'+esc(s.wxcond)+'" placeholder="icon"></label></div></div>'+
-        swi("cmdline", "Befehlszeile", "Eingabefeld f\u00fcr FHEM-Befehle. Antippen macht es breit, auf dem Handy \u00fcber die ganze Kopfzeile.")+
+            T('<label>Reading Temperatur<input name="wxtemp" value="')+esc(s.wxtemp)+'" placeholder="temperature"></label>'+
+            T('<label>Reading Wetter<input name="wxcond" value="')+esc(s.wxcond)+'" placeholder="icon"></label></div></div>'+
+        swi("cmdline", T("Befehlszeile"), T("Eingabefeld f\u00fcr FHEM-Befehle. Antippen macht es breit, auf dem Handy \u00fcber die ganze Kopfzeile."))+
 
-        sec("Farben")+
-        '<label>Farbschema<select name="theme">'+
-          '<option value="auto">Automatisch (System)</option><option value="light">Hell</option>'+
-          '<option value="dark">Dunkel</option><option value="daynight">Tag/Nacht (FHEM isday)</option>'+
+        sec(T("Farben"))+
+        T('<label>Farbschema<select name="theme">')+
+          T('<option value="auto">Automatisch (System)</option><option value="light">Hell</option>')+
+          T('<option value="dark">Dunkel</option><option value="daynight">Tag/Nacht (FHEM isday)</option>')+
         '</select></label>'+
-        '<label>Farbstil<select name="pal"><option value="">Eigene Farben (Regler)</option>'+
-          Object.keys(PALS).map(function(k){ return '<option value="'+k+'">'+PALS[k].n+'</option>'; }).join("")+'</select></label>'+
-        '<div class="tl-field" data-own><span class="tl-lh">Akzentfarbe<small>Schalter, Slider, Auswahl</small></span>'+
+        T('<label>Farbstil<select name="pal"><option value="">Eigene Farben (Regler)</option>')+
+          Object.keys(PALS).map(function(k){ return '<option value="'+k+'">'+T(PALS[k].n)+'</option>'; }).join("")+'</select></label>'+
+        '<div class="tl-row" data-pal>'+
+          T('<label>Helles Design<select name="pall"><option value="">Creme</option><option value="w">Wei\u00df</option></select></label>')+
+          T('<label>Dunkles Design<select name="pald"><option value="">Dunkel</option><option value="c">Gr\u00fcn</option></select></label>')+'</div>'+
+        T('<div class="tl-field" data-own><span class="tl-lh">Akzentfarbe<small>Schalter, Slider, Auswahl</small></span>')+
           '<div class="tl-rr"><input type="color" name="accent" value="'+esc(s.accent)+'">'+swatches()+rst("accent")+'</div></div>'+
-        '<div class="tl-field" data-own><span class="tl-lh">Hell-Design<small>Hintergrund und Kacheln</small></span>'+
-          row("Farbton", hue("lh", s.lh, "Farbton hell"), '', undefined, "lh")+
-          row("Helligkeit", '<input type="range" class="tl-lum tl-lum-l" name="ll" min="0" max="100" step="1" value="'+s.ll+'" aria-label="Helligkeit hell">', '', undefined, "ll")+
-          row("Schrift", txPick("txl", s.txl, ["#000000","#1b2130","#2b3a55"]), '', undefined, "txl")+
+        T('<div class="tl-field" data-own><span class="tl-lh">Hell-Design<small>Hintergrund und Kacheln</small></span>')+
+          row(T("Farbton"), hue("lh", s.lh, T("Farbton hell")), '', undefined, "lh")+
+          row(T("Helligkeit"), '<input type="range" class="tl-lum tl-lum-l" name="ll" min="0" max="100" step="1" value="'+s.ll+T('" aria-label="Helligkeit hell">'), '', undefined, "ll")+
+          row(T("Schrift"), txPick("txl", s.txl, ["#000000","#1b2130","#2b3a55"]), '', undefined, "txl")+
         '</div>'+
-        '<div class="tl-field" data-own><span class="tl-lh">Dunkel-Design<small>Hintergrund und Kacheln</small></span>'+
-          row("Farbton", hue("dh", s.dh, "Farbton dunkel"), '', undefined, "dh")+
-          row("Helligkeit", '<input type="range" class="tl-lum tl-lum-d" name="dl" min="0" max="175" step="1" value="'+s.dl+'" aria-label="Helligkeit dunkel">', '', undefined, "dl")+
-          row("Schrift", txPick("txd", s.txd, ["#ffffff","#e7e9ee","#ffe9c7"]), '', undefined, "txd")+
+        T('<div class="tl-field" data-own><span class="tl-lh">Dunkel-Design<small>Hintergrund und Kacheln</small></span>')+
+          row(T("Farbton"), hue("dh", s.dh, T("Farbton dunkel")), '', undefined, "dh")+
+          row(T("Helligkeit"), '<input type="range" class="tl-lum tl-lum-d" name="dl" min="0" max="175" step="1" value="'+s.dl+T('" aria-label="Helligkeit dunkel">'), '', undefined, "dl")+
+          row(T("Schrift"), txPick("txd", s.txd, ["#ffffff","#e7e9ee","#ffe9c7"]), '', undefined, "txd")+
         '</div>'+
-        '<div class="tl-field"><span class="tl-lh">Eingeschaltete Ger\u00e4te<small>Hintergrund der Kachel</small></span>'+
-          '<label class="tl-chk"><input type="checkbox" name="onhl"'+(s.onhl !== false ? " checked" : "")+'> farbig hervorheben</label>'+
-          row("Farbe", hue("hlh", s.hlh >= 0 ? s.hlh : 210, "Farbton Hervorhebung"),
-              '<label class="tl-chk tl-auto"><input type="checkbox" name="hlacc"'+(!(s.hlh >= 0) ? " checked" : "")+'> Akzent</label>', undefined, "hl")+
-          row("St\u00e4rke", '<input type="range" name="hlp" min="4" max="45" step="1" value="'+hlp+'" aria-label="St\u00e4rke Hervorhebung">',
+        T('<div class="tl-field"><span class="tl-lh">Eingeschaltete Ger\u00e4te<small>Hintergrund der Kachel</small></span>')+
+          '<label class="tl-chk"><input type="checkbox" name="onhl"'+(s.onhl !== false ? " checked" : "")+T('> farbig hervorheben</label>')+
+          row(T("Farbe"), hue("hlh", s.hlh >= 0 ? s.hlh : 210, T("Farbton Hervorhebung")),
+              '<label class="tl-chk tl-auto"><input type="checkbox" name="hlacc"'+(!(s.hlh >= 0) ? " checked" : "")+T('> Akzent</label>'), undefined, "hl")+
+          row(T("St\u00e4rke"), '<input type="range" name="hlp" min="4" max="45" step="1" value="'+hlp+T('" aria-label="St\u00e4rke Hervorhebung">'),
               '', hlp+" %", "hlp")+
         '</div>'+
-        '<div class="tl-field"><span class="tl-lh">Schatten der Kacheln</span>'+
-          row("Farbe", hue("shh", s.shh >= 0 ? s.shh : 210, "Farbton Schatten"),
+        T('<div class="tl-field"><span class="tl-lh">Schatten der Kacheln</span>')+
+          row(T("Farbe"), hue("shh", s.shh >= 0 ? s.shh : 210, T("Farbton Schatten")),
               '<label class="tl-chk tl-auto"><input type="checkbox" name="shneu"'+(!(s.shh >= 0) ? " checked" : "")+'> neutral</label>', undefined, "sh")+
-          row("St\u00e4rke", '<input type="range" name="shp" min="0" max="100" step="1" value="'+(s.shp >= 0 ? s.shp : 25)+'" aria-label="St\u00e4rke Schatten">',
-              '', s.shp >= 0 ? s.shp+" %" : "Std.", "shp")+
+          row(T("St\u00e4rke"), '<input type="range" name="shp" min="0" max="100" step="1" value="'+(s.shp >= 0 ? s.shp : 25)+T('" aria-label="St\u00e4rke Schatten">'),
+              '', s.shp >= 0 ? s.shp+" %" : T("Std."), "shp")+
         '</div>'+
-        '<button type="button" class="tl-btn" data-palreset>'+ic("reset")+' Alle Farben auf Standard</button>'+
+        '<button type="button" class="tl-btn" data-palreset>'+ic("reset")+T(' Alle Farben auf Standard</button>')+
 
-        '<hr>'+sec("Kacheln & Anordnung")+
-        '<label>Gruppen<select name="layout">'+
-          '<option value="groups">kleine Gruppen nebeneinander</option>'+
-          '<option value="stack">jede Gruppe eigene Zeile</option>'+
-          '<option value="flat">ohne Gruppen, alles am St\u00fcck</option>'+
-          '<option value="pages">jede Gruppe eine Seite (bl\u00e4ttern)</option></select></label>'+
-        range("min",    "Kachelbreite (min.)", 120, 360, 10)+
-        range("rowh",   "Kachelh\u00f6he (min.)",    80, 240, 10)+
-        range("gap",    "Abstand",               4,  28,  1)+
-        range("radius", "Eckenradius",           0,  28,  1)+
-        '<label>Kacheln auf dem Handy<select name="mw">'+
-          '<option value="">'+MWTXT[""]+'</option><option value="half">'+MWTXT.half+'</option>'+
-          '<option value="full">'+MWTXT.full+'</option></select></label>'+
-        '<label>Schalter auf dem Handy<select name="mwrap">'+
-          '<option value="">anzeigen</option>'+
-          '<option value="popup">bei Popup-Men\u00fc nur das Men\u00fc</option>'+
-          '<option value="all">immer ausblenden (wie f18)</option></select></label>'+
-        '<label>Breiter Inhalt in Kacheln<select name="fit">'+
-          '<option value="fit">'+FITTXT.fit+'</option><option value="scroll">'+FITTXT.scroll+'</option>'+
-          '<option value="clip">'+FITTXT.clip+'</option></select></label>'+
+        '<hr>'+sec(T("Kacheln & Anordnung"))+
+        T('<label>Gruppen<select name="layout">')+
+          T('<option value="groups">kleine Gruppen nebeneinander</option>')+
+          T('<option value="stack">jede Gruppe eigene Zeile</option>')+
+          T('<option value="flat">ohne Gruppen, alles am St\u00fcck</option>')+
+          T('<option value="pages">jede Gruppe eine Seite (bl\u00e4ttern)</option></select></label>')+
+        range("min",    T("Kachelbreite (min.)"), 120, 360, 10)+
+        range("rowh",   T("Kachelh\u00f6he (min.)"),    80, 240, 10)+
+        range("gap",    T("Abstand"),               4,  28,  1)+
+        range("radius", T("Eckenradius"),           0,  28,  1)+
+        T('<label>Kacheln auf dem Handy<select name="mw">')+
+          '<option value="">'+T(MWTXT[""])+'</option><option value="half">'+T(MWTXT.half)+'</option>'+
+          '<option value="full">'+T(MWTXT.full)+'</option></select></label>'+
+        T('<label>Schalter auf dem Handy<select name="mwrap">')+
+          T('<option value="">anzeigen</option>')+
+          T('<option value="popup">bei Popup-Men\u00fc nur das Men\u00fc</option>')+
+          T('<option value="all">immer ausblenden</option></select></label>')+
+        T('<label>Breiter Inhalt in Kacheln<select name="fit">')+
+          '<option value="fit">'+T(FITTXT.fit)+'</option><option value="scroll">'+T(FITTXT.scroll)+'</option>'+
+          '<option value="clip">'+T(FITTXT.clip)+'</option></select></label>'+
         (cfg.rs[room] ? '<div class="tl-row"><button type="button" class="tl-btn" data-rowsauto>'+
-          'Feste Reihen in diesem Raum l\u00f6sen</button></div>' : '')+
+          T('Feste Reihen in diesem Raum l\u00f6sen</button></div>') : '')+
         '<label class="tl-chk"><input type="checkbox" name="glock"'+(s.glock !== false ? " checked" : "")+
-          '> Gruppen nur beim Bearbeiten ein-/ausklappen</label>'+
+          T('> Gruppen nur beim Bearbeiten ein-/ausklappen</label>')+
         '<label class="tl-chk"><input type="checkbox" name="cmds"'+(s.cmds ? " checked" : "")+
-          '> Befehle/Schalter auf Kacheln anzeigen</label>'+
+          T('> Befehle/Schalter auf Kacheln anzeigen</label>')+
 
-        '<hr>'+sec("Anzeige")+
+        '<hr>'+sec(T("Anzeige"))+
         '<label class="tl-chk"><input type="checkbox" name="charts"'+(s.charts !== false ? " checked" : "")+
-          '> Diagramme (eCharts) an Design und Kachelbreite anpassen</label>'+
+          T('> Diagramme (eCharts) an Design und Kachelbreite anpassen</label>')+
         '<label class="tl-chk"><input type="checkbox" name="micons"'+(s.micons !== false ? " checked" : "")+
-          '> Icons im Seitenmen\u00fc <small>(eigene per FHEM-Attribut roomIcons)</small></label>'+
+          T('> Icons im Seitenmen\u00fc <small>(eigene per FHEM-Attribut roomIcons)</small></label>')+
         '<label class="tl-chk"><input type="checkbox" name="fhemIcons"'+(s.fhemIcons ? " checked" : "")+
-          '> Bedien-Symbole aus FHEM laden</label>'+
+          T('> Bedien-Symbole aus FHEM laden</label>')+
         '<hr>'+dashSettings()+
         '<hr>'+
-        sec("Funktionen <small>gilt sofort, nur in diesem Browser</small>")+
-        chk("showMicro",     "Mikrofon / Spracheingabe (STT)")+
-        chk("showSpeaker",   "Lautsprecher (Audio-Ausgabe)")+
-        chk("tl_rawEdit",    "Rohdefinitions-Editor", true)+
-        chk("tl_ai",         "Claude-Assistent <small>(Knopf neben \u201eSave config\u201c, mit Debug-Panel)</small>")+
-        '<div class="tl-row tl-mid">'+chk("tl_motion", "Standby / Bewegungserkennung")+
-          '<button type="button" class="tl-btn" data-motion>Einstellungen \u2026</button></div>'+
-        chk("tl_fs", "Vollbild-Knopf oben anzeigen")+
+        sec(T("Funktionen <small>gilt sofort, nur in diesem Browser</small>"))+
+        chk("showMicro",     T("Mikrofon / Spracheingabe (STT)"))+
+        chk("showSpeaker",   T("Lautsprecher (Audio-Ausgabe)"))+
+        chk("tl_rawEdit",    T("Rohdefinitions-Editor"), true)+
+        chk("tl_ai",         T("Claude-Assistent <small>(Knopf neben \u201eSave config\u201c, mit Debug-Panel)</small>"))+
+        '<div class="tl-row tl-mid">'+chk("tl_motion", T("Standby / Bewegungserkennung"))+
+          T('<button type="button" class="tl-btn" data-motion>Einstellungen \u2026</button></div>')+
+        chk("tl_fs", T("Vollbild-Knopf oben anzeigen"))+
         '<hr>'+Voice.card()+
-        '<label>Stimme<select class="tl-ls" name="voice"><option value="">Standard</option></select></label>'+
+        T('<label>Stimme<select class="tl-ls" name="voice"><option value="">Standard</option></select></label>')+
         '<div class="tl-row">'+
-          '<label><span class="tl-lh">Tempo<b data-vo="rate"></b></span>'+
-            '<input class="tl-ls" type="range" name="rate" min="0.5" max="2" step="0.1" value="'+(lsg("f18_rate") || 1)+'"></label>'+
-          '<label><span class="tl-lh">Tonh\u00f6he<b data-vo="pitch"></b></span>'+
-            '<input class="tl-ls" type="range" name="pitch" min="0.5" max="2" step="0.1" value="'+(lsg("f18_pitch") || 1)+'"></label>'+
+          T('<label><span class="tl-lh">Tempo<b data-vo="rate"></b></span>')+
+            '<input class="tl-ls" type="range" name="rate" min="0.5" max="2" step="0.1" value="'+(lsg("tl_tts_rate") || 1)+'"></label>'+
+          T('<label><span class="tl-lh">Tonh\u00f6he<b data-vo="pitch"></b></span>')+
+            '<input class="tl-ls" type="range" name="pitch" min="0.5" max="2" step="0.1" value="'+(lsg("tl_tts_pitch") || 1)+'"></label>'+
         '</div>'+
-        '<button type="button" class="tl-btn" data-speaktest>Sprachausgabe testen</button>'+
-        '<hr>'+sec("Experimentell <small>gilt sofort, nur in diesem Browser</small>")+
-        chk("tl_vt", "Weicher Seitenwechsel <small>(Raum/Ger\u00e4t blendet \u00fcber statt neu aufzubauen"+
-          ("onpagereveal" in window ? "" : "; kann dieser Browser nicht")+")</small>")+
-        chk("tl_pre", "Seiten vorausladen <small>(schon beim Dr\u00fccken auf den Link"+
-          (preCan() ? "" : window.isSecureContext ? "; kann dieser Browser nicht" : "; geht nur \u00fcber https")+")</small>")+
-        '<hr>'+sec("Sichern")+
-        '<label>Export / Import <small>(Konfiguration als JSON)</small>'+
+        T('<button type="button" class="tl-btn" data-speaktest>Sprachausgabe testen</button>')+
+        '<hr>'+sec(T("Experimentell <small>gilt sofort, nur in diesem Browser</small>"))+
+        chk("tl_vt", T("Weicher Seitenwechsel <small>(Raum/Ger\u00e4t blendet \u00fcber statt neu aufzubauen")+
+          ("onpagereveal" in window ? "" : T("; kann dieser Browser nicht"))+")</small>")+
+        chk("tl_pre", T("Seiten vorausladen <small>(schon beim Dr\u00fccken auf den Link")+
+          (preCan() ? "" : window.isSecureContext ? T("; kann dieser Browser nicht") : T("; geht nur \u00fcber https"))+")</small>")+
+        '<hr>'+sec(T("Sichern"))+
+        T('<label>Export / Import <small>(Konfiguration als JSON)</small>')+
           '<textarea name="json" rows="4" spellcheck="false">'+esc(JSON.stringify(persistObj()))+'</textarea></label>'+
         '<div class="tl-row">'+
-          '<button type="button" class="tl-btn" data-import>Importieren</button>'+
-          '<button type="button" class="tl-btn tl-danger" data-resetall>Alles zur\u00fccksetzen</button></div>'+
+          T('<button type="button" class="tl-btn" data-import>Importieren</button>')+
+          T('<button type="button" class="tl-btn tl-danger" data-resetall>Alles zur\u00fccksetzen</button></div>')+
         '<footer>'+
           '<span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>'+
-          '<button type="submit" class="tl-btn tl-primary" value="ok">Speichern</button>'+
+          T('<button type="button" class="tl-btn" data-close="cancel">Abbrechen</button>')+
+          T('<button type="submit" class="tl-btn tl-primary" value="ok">Speichern</button>')+
         '</footer>'+
       '</form>',
       function(rv){
         var again = function(){ if(inl) setTimeout(editSettings, 0); };   // Seite: Formular bleibt stehen
         if(rv == "ok") {                          // Icons beim naechsten Laden neu pruefen
           try { localStorage.removeItem("tl_icons_t"); } catch(e) {}
+          if((cfg.s.lang == "en" ? "en" : "de") != LANG) { save(true); setTimeout(function(){ location.reload(); }, 600); return; }   // andere Sprache: Seite neu aufbauen
           save(); again(); return;
         }
         if(rv == "reload") return;
@@ -5392,11 +5796,11 @@ var tl = (function($){
     bindDashSettings(f, d);
     bindHdrSettings(f, function(){ read(); });
     Voice.bindCard(f);
-    f.theme.value = s.theme;
-    f.pal.value = PALS[s.pal] ? s.pal : "";
+    f.theme.value = s.theme; f.lang.value = s.lang == "en" ? "en" : "de";
+    f.pal.value = PALS[s.pal] ? s.pal : ""; f.pall.value = s.pall || ""; f.pald.value = s.pald || "";
     var palUi = function(){                                // fertiger Farbstil: Regler ohne Wirkung ausblenden
-      $(f).find("[data-own]").prop("hidden", !!f.pal.value);
-      $(f.hlacc).parent().contents().last()[0].nodeValue = f.pal.value ? " Farbstil" : " Akzent";
+      $(f).find("[data-own]").prop("hidden", !!f.pal.value); $(f).find("[data-pal]").toggle(!!f.pal.value);
+      $(f.hlacc).parent().contents().last()[0].nodeValue = f.pal.value ? T(" Farbstil") : T(" Akzent");
     };
     palUi();
     f.layout.value = s.layout;
@@ -5405,7 +5809,7 @@ var tl = (function($){
     f.mwrap.value = s.mwrap || "";
     var read = function(){
       cfg.s = $.extend({}, cfg.s, {
-        theme: f.theme.value, pal: f.pal.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
+        theme: f.theme.value, lang: f.lang.value, pal: f.pal.value, pall: f.pall.value, pald: f.pald.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
         onhl: f.onhl.checked,
         layout: f.layout.value, fit: f.fit.value, mw: f.mw.value, mwrap: f.mwrap.value, glock: f.glock.checked, hinv: f.hinv.checked,
         clock: f.clock.checked, hdr: hdrRead(f), wx: f.wx.checked, cmdline: f.cmdline.checked,
@@ -5415,7 +5819,7 @@ var tl = (function($){
         hlh: f.hlacc.checked ? -1 : +f.hlh.value, hlp: +f.hlp.value,
         shh: f.shneu.checked ? -1 : +f.shh.value, shp: shDef ? -1 : +f.shp.value,
         txl: f.txlauto.checked ? "" : f.txl.value, txd: f.txdauto.checked ? "" : f.txd.value });
-      $(f.shp).closest(".tl-rr").find(".tl-rv").text(shDef ? "Std." : f.shp.value+" %");
+      $(f.shp).closest(".tl-rr").find(".tl-rv").text(shDef ? T("Std.") : f.shp.value+" %");
       $(f.hlp).closest(".tl-rr").find(".tl-rv").text(f.hlp.value+" %");
       menuIcons(); palUi();
       $(f).find("b[data-v]").each(function(){ $(this).text(cfg.s[$(this).attr("data-v")]+"px"); });
@@ -5437,7 +5841,7 @@ var tl = (function($){
       if(prevTheme !== null) { f.theme.value = prevTheme; prevTheme = null; read(); }
     });
     $(f).on("click", "[data-palreset]", function(){
-      ["pal", "accent", "lh", "ll", "dh", "dl", "txl", "txd", "hl", "hlp", "sh", "shp"].forEach(setDef); read();
+      ["pal", "pall", "pald", "accent", "lh", "ll", "dh", "dl", "txl", "txd", "hl", "hlp", "sh", "shp"].forEach(setDef); read();
     });
     $(f).on("input change", "select:not(.tl-ls),input:not(.tl-ls)", read);
 
@@ -5457,7 +5861,7 @@ var tl = (function($){
     var fillVoices = function(){
       vs.find("option:gt(0)").remove();
       syn.getVoices().forEach(function(v){ vs.append(new Option(v.name+" ("+v.lang+")", v.name)); });
-      vs.val(lsg("f18_voice") || "");
+      vs.val(lsg("tl_tts_voice") || "");
     };
     if(syn) { fillVoices(); syn.onvoiceschanged = fillVoices; }
     else vs.prop("disabled", true);
@@ -5465,9 +5869,9 @@ var tl = (function($){
       $(f).find("b[data-vo]").each(function(){ $(this).text((+f[$(this).attr("data-vo")].value).toFixed(1)); });
     };
     showVo();
-    vs.on("change", function(){ ls("f18_voice", vs.val()); if(syn) { syn.cancel(); speak("Hallo"); } });
+    vs.on("change", function(){ ls("tl_tts_voice", vs.val()); if(syn) { syn.cancel(); speak(T("Hallo")); } });
     $(f.rate).add(f.pitch).on("input", showVo).on("change", function(){
-      ls("f18_"+this.name, this.value); if(syn) { syn.cancel(); speak("Hallo"); }
+      ls("tl_tts_"+this.name, this.value); if(syn) { syn.cancel(); speak(T("Hallo")); }
     });
     $(f.hlh).on("input", function(){ f.hlacc.checked = false; });
     var shDef = !(s.shp >= 0);                            // Schatten-Staerke noch Standard?
@@ -5492,23 +5896,23 @@ var tl = (function($){
     };
     $(f).on("click", "[data-rst]", function(e){ e.preventDefault(); setDef($(this).attr("data-rst")); read(); });
     $(f).on("click", "[data-motion]", function(){ Motion.dialog(); });
-    $(f).on("click", "[data-speaktest]", function(){ Voice.test("Hallo, hier spricht FHEM."); });
+    $(f).on("click", "[data-speaktest]", function(){ Voice.test(T("Hallo, hier spricht FHEM.")); });
     $(f).on("click", ".tl-sw:not([data-tx])", function(){ f.accent.value = $(this).attr("data-col"); read(); });
     $(f).on("click", "[data-import]", function(){
       try {
         var n = JSON.parse(f.json.value);
-        if(!n || typeof n != "object") throw "kein Objekt";
+        if(!n || typeof n != "object") throw T("kein Objekt");
         sd.tiles = n; initCfg(); applyProfile(); save(true);
         d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
-      } catch(e) { alertMsg("Import fehlgeschlagen: "+e); }
+      } catch(e) { alertMsg(T("Import fehlgeschlagen: ")+e); }
     });
     $(f).on("click", "[data-rowsauto]", function(){
       delete cfg.rs[room]; save(); relayout(true);
-      $(this).prop("disabled", true).text("Reihen werden wieder automatisch verteilt");
+      $(this).prop("disabled", true).text(T("Reihen werden wieder automatisch verteilt"));
     });
     var armed = false;
     $(f).on("click", "[data-resetall]", function(){
-      if(!armed) { armed = true; $(this).text("Wirklich?"); return; }
+      if(!armed) { armed = true; $(this).text(T("Wirklich?")); return; }
       delete sd.tiles; initCfg(); applyProfile(); save(true);
       d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
     });
@@ -5668,7 +6072,7 @@ var tl = (function($){
       if(!camAvail()) { camNo = true; return Promise.resolve(); }
       return navigator.mediaDevices.getUserMedia({ video:{ facingMode:"user", width:320, height:180 }, audio:false })
         .then(function(s){ s.getTracks().forEach(function(t){ t.stop(); }); camOk = true; camNo = false; })
-        .catch(function(e){ camNo = true; camOk = false; if(window.console) console.warn("Kamera nicht freigegeben:", e); });
+        .catch(function(e){ camNo = true; camOk = false; if(window.console) console.warn(T("Kamera nicht freigegeben:"), e); });
     }
     function initPerm() {
       if(permDone || !c.camEnabled) return;
@@ -5685,8 +6089,8 @@ var tl = (function($){
       }).catch(askCam);
     }
     function camText() {
-      if(!camAvail()) return window.isSecureContext === false ? "nur \u00fcber https oder localhost" : "nicht verf\u00fcgbar";
-      return camNo ? "gesperrt" : (camOk ? "freigegeben" : "noch nicht freigegeben");
+      if(!camAvail()) return window.isSecureContext === false ? T("nur \u00fcber https oder localhost") : T("nicht verf\u00fcgbar");
+      return camNo ? T("gesperrt") : (camOk ? T("freigegeben") : T("noch nicht freigegeben"));
     }
 
     // --- Kamera: Start / Bild vergleichen / Stop
@@ -5717,7 +6121,7 @@ var tl = (function($){
         return video.play().then(function(){ if(tk == token) camT = setTimeout(sample, c.camInterval); });
       })
       .catch(function(e){
-        if(window.console) console.warn("Kamera-Start fehlgeschlagen:", e);
+        if(window.console) console.warn(T("Kamera-Start fehlgeschlagen:"), e);
         if(tk == token) camStop();          // Antippen weckt weiterhin auf
       })
       .then(function(){ starting = false; });
@@ -5735,9 +6139,9 @@ var tl = (function($){
           for(i = 0; i < n; i++) { var d = cur[i] - prev[i]; if(d >= th || d <= -th) chg++; }
           var pct = chg*100/n;
           hits = pct >= c.camAreaPct ? hits+1 : 0;
-          dbg("Bewegung "+pct.toFixed(1)+"% (Ziel "+c.camAreaPct+"%) Treffer "+hits+"/"+c.camHits);
+          dbg(T("Bewegung ")+pct.toFixed(1)+T("% (Ziel ")+c.camAreaPct+T("%) Treffer ")+hits+"/"+c.camHits);
           if(hits >= c.camHits) { wake(); return; }
-        } else dbg("Aufw\u00e4rmen \u2026");
+        } else dbg(T("Aufw\u00e4rmen \u2026"));
         var t = prev; prev = cur; cur = t; have = true;
       } catch(e) { camStop(); return; }
       camT = setTimeout(sample, c.camInterval);
@@ -5769,8 +6173,8 @@ var tl = (function($){
     function clkText() {
       var e = clk(); if(!e) return;
       var d = new Date();
-      e.children[0].textContent = d.toLocaleTimeString("de-DE", { hour:"2-digit", minute:"2-digit" });
-      e.children[1].textContent = d.toLocaleDateString("de-DE", { weekday:"long", day:"numeric", month:"long" });
+      e.children[0].textContent = d.toLocaleTimeString(LANG == "en" ? "en-GB" : "de-DE", { hour:"2-digit", minute:"2-digit" });
+      e.children[1].textContent = d.toLocaleDateString(LANG == "en" ? "en-GB" : "de-DE", { weekday:"long", day:"numeric", month:"long" });
     }
     function clkPlace() {
       var e = clk(); if(!e) return;
@@ -5859,35 +6263,35 @@ var tl = (function($){
       };
       var d = openDlg(
         '<form method="dialog" class="tl-form tl-small tl-mo-form">'+
-          '<header><div><h3>Standby</h3><div class="tl-sub">nur dieses Ger\u00e4t / dieser Browser</div></div>'+
-            '<button type="button" class="tl-x" data-close="ok" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
-          '<label class="tl-chk"><input type="checkbox" name="on"'+(enabled() ? " checked" : "")+'> <b>Standby aktiv</b></label>'+
-          '<div class="tl-field"><span class="tl-lh">Abdunkeln</span></div>'+
-          rng("idleMin", "Nach", 1, 30, 1, " min")+
-          chk("hidePage", "Seite darunter nicht zeichnen (spart Strom)")+
-          '<hr><div class="tl-field"><span class="tl-lh">Uhr im Standby<small>wandert, schont OLED</small></span></div>'+
-          chk("clockEnabled", "Uhr und Datum anzeigen")+
-          '<div class="tl-row">'+rng("clockSize", "Gr\u00f6\u00dfe", 3, 20, 1, "")+rng("clockBright", "Helligkeit", 10, 100, 5, " %")+'</div>'+
-          rng("clockMoveSec", "Verschieben alle", 10, 300, 10, " s")+
-          '<hr><div class="tl-field"><span class="tl-lh">Aufwachen per Kamera<small>Antippen weckt immer auf</small></span></div>'+
-          chk("camEnabled", "Bewegung vor der Kamera erkennen")+
-          '<div class="tl-sub">Kamera: <span data-camst>'+camText()+'</span> '+
-            '<button type="button" class="tl-btn tl-mini" data-camask>Freigabe anfragen</button></div>'+
-          '<div class="tl-row">'+rng("camInterval", "Pr\u00fcfintervall", 200, 2000, 100, " ms")+
-            rng("camPixelDiff", "Pixel-Schwelle", 5, 80, 1, "")+'</div>'+
-          '<div class="tl-row">'+rng("camAreaPct", "Bewegungsfl\u00e4che", 0.5, 20, 0.5, " %")+
-            rng("camHits", "Treffer in Folge", 1, 6, 1, "\u00d7")+'</div>'+
-          '<div class="tl-row">'+rng("camWarmup", "Startverz\u00f6gerung", 0, 10, 1, " s")+
-            '<label><span class="tl-lh">Analyse-Aufl\u00f6sung</span><select data-mo="camRes">'+
+          T('<header><div><h3>Standby</h3><div class="tl-sub">nur dieses Ger\u00e4t / dieser Browser</div></div>')+
+            T('<button type="button" class="tl-x" data-close="ok" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
+          '<label class="tl-chk"><input type="checkbox" name="on"'+(enabled() ? " checked" : "")+T('> <b>Standby aktiv</b></label>')+
+          T('<div class="tl-field"><span class="tl-lh">Abdunkeln</span></div>')+
+          rng("idleMin", T("Nach"), 1, 30, 1, " min")+
+          chk("hidePage", T("Seite darunter nicht zeichnen (spart Strom)"))+
+          T('<hr><div class="tl-field"><span class="tl-lh">Uhr im Standby<small>wandert, schont OLED</small></span></div>')+
+          chk("clockEnabled", T("Uhr und Datum anzeigen"))+
+          '<div class="tl-row">'+rng("clockSize", T("Gr\u00f6\u00dfe"), 3, 20, 1, "")+rng("clockBright", T("Helligkeit"), 10, 100, 5, " %")+'</div>'+
+          rng("clockMoveSec", T("Verschieben alle"), 10, 300, 10, " s")+
+          T('<hr><div class="tl-field"><span class="tl-lh">Aufwachen per Kamera<small>Antippen weckt immer auf</small></span></div>')+
+          chk("camEnabled", T("Bewegung vor der Kamera erkennen"))+
+          T('<div class="tl-sub">Kamera: <span data-camst>')+camText()+'</span> '+
+            T('<button type="button" class="tl-btn tl-mini" data-camask>Freigabe anfragen</button></div>')+
+          '<div class="tl-row">'+rng("camInterval", T("Pr\u00fcfintervall"), 200, 2000, 100, " ms")+
+            rng("camPixelDiff", T("Pixel-Schwelle"), 5, 80, 1, "")+'</div>'+
+          '<div class="tl-row">'+rng("camAreaPct", T("Bewegungsfl\u00e4che"), 0.5, 20, 0.5, " %")+
+            rng("camHits", T("Treffer in Folge"), 1, 6, 1, "\u00d7")+'</div>'+
+          '<div class="tl-row">'+rng("camWarmup", T("Startverz\u00f6gerung"), 0, 10, 1, " s")+
+            T('<label><span class="tl-lh">Analyse-Aufl\u00f6sung</span><select data-mo="camRes">')+
               ["64x36","96x54","160x90"].map(function(r){
                 return '<option'+(c.camRes == r ? " selected" : "")+'>'+r+'</option>'; }).join("")+
             '</select></label></div>'+
-          chk("camDebug", "Messwert im Dunkeln anzeigen (zum Einstellen)")+
+          chk("camDebug", T("Messwert im Dunkeln anzeigen (zum Einstellen)"))+
           '<footer>'+
-            '<button type="button" class="tl-btn" data-modef>Standardwerte</button>'+
+            T('<button type="button" class="tl-btn" data-modef>Standardwerte</button>')+
             '<span class="tl-sp"></span>'+
-            '<button type="button" class="tl-btn" data-motest>Jetzt testen</button>'+
-            '<button type="submit" class="tl-btn tl-primary" value="ok">Fertig</button>'+
+            T('<button type="button" class="tl-btn" data-motest>Jetzt testen</button>')+
+            T('<button type="submit" class="tl-btn tl-primary" value="ok">Fertig</button>')+
           '</footer>'+
         '</form>');
       var f = d.querySelector("form");
@@ -5934,8 +6338,8 @@ var tl = (function($){
     var DEF = { ww:false, model:"alexa", modelName:"Alexa", sens:"normal", vad:true, strict:null, dbg:false, lock:true,         // Wakeword im Browser
                 esp:false, espDev:"", espRd:"wakeword", espVal:"",                            // Wakeword per ESP
                 tts:false, out:"browser",                                                     // Antworten vorlesen
-                sttDev:"global", sttRd:"STT_output", sttId:true,                              // Pfade
-                inDev:"global", inRd:"TTS_input", outDev:"global", outRd:"TTS_output",
+                sttDev:"", sttRd:"STT_output", sttId:true,                                    // Pfade; Geraet "" = aktuelle FHEMWEB-Instanz
+                inDev:"", inRd:"TTS_input", outDev:"", outRd:"TTS_output", dv:2,
                 micDelay:1000, silence:1500, ttsMin:1800,
                 stt:"cloud",                                                                  // Spracherkennung: cloud = Google, local = im Geraet (Chrome am PC ab 139)
                 pcm:"tab",                                                                    // Aufnahme am PC: tab = genau wie am Tablet, db = eigenes Mikro mit Pegelanzeige
@@ -5954,32 +6358,39 @@ var tl = (function($){
     var rec = null, finishCur = null, status = "aus", problem = false, bubT = null, inf = null;
 
     function load() {
-      try { return $.extend({}, DEF, JSON.parse(localStorage.getItem(KEY) || "{}")); }
-      catch(e) { return $.extend({}, DEF); }
+      try {
+        var o = JSON.parse(localStorage.getItem(KEY) || "{}");
+        // frueher war "global" der Standard: einmalig auf die aktuelle Instanz umstellen (dv = schon umgestellt)
+        if(!o.dv) ["sttDev", "inDev", "outDev"].forEach(function(k){ if(o[k] == "global") delete o[k]; });
+        return $.extend({}, DEF, o);
+      } catch(e) { return $.extend({}, DEF); }
     }
     function store() { ls(KEY, JSON.stringify(c)); }
+    // FHEMWEB-Instanz, ueber die diese Seite laeuft (WEB, WEBtablet ...)
+    function self() { return webName || $("body").attr("data-webName") || "global"; }
+    function dev(k) { return c[k] || (k == "espDev" ? "" : self()); }
     function hasWw() { return c.ww || c.esp; }                         // dann gibt es den Knopf
     function active() { return !hasWw() || lsb(ON, true); }            // Knopf auf "an" (ohne Knopf: immer)
     function isFully() { return typeof fully != "undefined" && typeof fully.textToSpeech == "function"; }
     function SR() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
     function isPc() { return !/Android|Mobile/i.test(navigator.userAgent); }
-    function lang() { return $("body").attr("data-language") == "EN" ? "en-US" : "de-DE"; }
+    function lang() { return LANG == "en" || $("body").attr("data-language") == "EN" ? "en-US" : "de-DE"; }
     // Erkennung direkt im Geraet: braucht einmalig ein Sprachpaket (laedt der Browser), danach geht kein Ton ins Internet
     function canLocal() { var R = SR(); return !!R && typeof R.available == "function" && typeof R.install == "function"; }
     function isLocal() { return c.stt == "local" && canLocal(); }
     function sttState(load) {
       var h = $("[data-vcstt]"), R = SR(), o = function(){ return { langs:[lang()], processLocally:true }; };
       if(!isLocal()) { h.text(""); return; }
-      var ok = "\u2713 Sprachpaket ist da. Der Ton bleibt auf diesem Ger\u00e4t.", bad = "Sprachpaket fehlt: ";
-      h.text("Pr\u00fcfe Sprachpaket \u2026");
+      var ok = T("\u2713 Sprachpaket ist da. Der Ton bleibt auf diesem Ger\u00e4t."), bad = T("Sprachpaket fehlt: ");
+      h.text(T("Pr\u00fcfe Sprachpaket \u2026"));
       Promise.resolve().then(function(){ return R.available(o()); }).then(function(a){
-        log("SPRACHPAKET "+lang()+": "+a);
+        log(T("SPRACHPAKET ")+lang()+": "+a);
         if(a == "available") return ok;
-        if(a == "unavailable") return bad+"Dieser Browser bietet "+lang()+" nicht an. Bitte wieder Google w\u00e4hlen.";
-        if(!load) return bad+(a == "downloading" ? "wird gerade geladen." : "bitte einmal auf Google und wieder zur\u00fcck stellen.");
-        h.text("Lade Sprachpaket \u2026 (einmalig, kann etwas dauern)");
-        return R.install(o()).then(function(y){ log("SPRACHPAKET Installation: "+y); return y ? ok : bad+"Laden hat nicht geklappt."; });
-      }).catch(function(e){ log("SPRACHPAKET Fehler: "+e); return bad+e; }).then(function(t){ if(isLocal()) h.text(t); });
+        if(a == "unavailable") return bad+T("Dieser Browser bietet ")+lang()+T(" nicht an. Bitte wieder Google w\u00e4hlen.");
+        if(!load) return bad+(a == "downloading" ? T("wird gerade geladen.") : T("bitte einmal auf Google und wieder zur\u00fcck stellen."));
+        h.text(T("Lade Sprachpaket \u2026 (einmalig, kann etwas dauern)"));
+        return R.install(o()).then(function(y){ log(T("SPRACHPAKET Installation: ")+y); return y ? ok : bad+T("Laden hat nicht geklappt."); });
+      }).catch(function(e){ log(T("SPRACHPAKET Fehler: ")+e); return bad+e; }).then(function(t){ if(isLocal()) h.text(t); });
     }
     function shown() { return document.visibilityState == "visible"; }
 
@@ -5987,7 +6398,7 @@ var tl = (function($){
     function draw() {
       var on = active(), cl = !on ? "off" : listening ? "listen" : speaking || fhemTalk ? "speak" : busy ? "wait" : problem ? "err" : "on";
       $("#tl-voice").attr({ "data-st":cl, "aria-pressed":String(on),
-        title:"Wakeword "+(on ? "ausschalten" : "einschalten")+(c.ww ? " ("+status+")" : "") });
+        title:(on ? T("Wakeword ausschalten") : T("Wakeword einschalten"))+(c.ww ? " ("+status+")" : "") });
       $("[data-vcst]").text(status);
     }
     function setStatus(t, err) { status = t; problem = !!err; draw(); }
@@ -6035,16 +6446,16 @@ var tl = (function($){
     function logShow() { var x = $("[data-vclog]"); if(x.length) { x.val(logGet()); x[0].scrollTop = x[0].scrollHeight; } }
     function logHit(x) {
       var p = function(v){ return Math.round(v*100)+"%"; };
-      log((x.hit ? "AUSGEL\u00d6ST " : "verworfen  ")+" Spitze "+p(x.peak)+" | Dauer "+x.ms+" ms | Mittel "+p(x.avg)+" (Schwelle "+(x.cut*100).toFixed(1)+"%) | Sprache "+
-        p(x.speech)+" | Pegel "+Math.round(20*Math.log10(Math.max(1, x.level)/32768))+" dB"+
-        (x.hit ? "" : " | Grund: "+(!x.crossed ? "zu kurz oder unsicher" : x.start ? "direkt nach Mikrofonstart" : "keine Sprache")));
+      log((x.hit ? T("AUSGEL\u00d6ST ") : T("verworfen  "))+T(" Spitze ")+p(x.peak)+T(" | Dauer ")+x.ms+T(" ms | Mittel ")+p(x.avg)+T(" (Schwelle ")+(x.cut*100).toFixed(1)+T("%) | Sprache ")+
+        p(x.speech)+T(" | Pegel ")+Math.round(20*Math.log10(Math.max(1, x.level)/32768))+" dB"+
+        (x.hit ? "" : T(" | Grund: ")+(!x.crossed ? T("zu kurz oder unsicher") : x.start ? T("direkt nach Mikrofonstart") : T("keine Sprache"))));
     }
     function logHead() {
       var m = {};
       try { m = wstream ? wstream.getAudioTracks()[0].getSettings() : {}; } catch(e) {}
-      return "tiles Wakeword-Protokoll ("+(typeof FW_version == "object" && FW_version["tiles.js"] || "")+")\n"+
-        "Modell: "+withVer(c.modelName, modelVer(c.model))+" ("+c.model+") | Empfindlichkeit: "+c.sens+" | streng: "+strict()+" | Filter: "+c.vad+" | Browser-Wakeword: "+c.ww+" | ESP: "+c.esp+"\n"+
-        "Mikro: "+JSON.stringify({ name:(function(){ try { return wstream.getAudioTracks()[0].label; } catch(e) { return "?"; } })(), rate:m.sampleRate, noiseSuppression:m.noiseSuppression, autoGainControl:m.autoGainControl, echoCancellation:m.echoCancellation })+"\n"+
+      return T("tiles Wakeword-Protokoll (")+(typeof FW_version == "object" && FW_version["tiles.js"] || "")+")\n"+
+        T("Modell: ")+withVer(c.modelName, modelVer(c.model))+" ("+c.model+T(") | Empfindlichkeit: ")+c.sens+T(" | streng: ")+strict()+T(" | Filter: ")+c.vad+T(" | Browser-Wakeword: ")+c.ww+" | ESP: "+c.esp+"\n"+
+        T("Mikro: ")+JSON.stringify({ name:(function(){ try { return wstream.getAudioTracks()[0].label; } catch(e) { return "?"; } })(), rate:m.sampleRate, noiseSuppression:m.noiseSuppression, autoGainControl:m.autoGainControl, echoCancellation:m.echoCancellation })+"\n"+
         "Browser: "+navigator.userAgent+"\n\n";
     }
 
@@ -6055,13 +6466,13 @@ var tl = (function($){
       var now = performance.now();
       mt = c.dbg ? { t0:now, s:[] } : null;
       if(mt) {
-        mt.s.push("Pause davor "+(lastMt ? Math.round((now - lastMt)/60000)+" min" : "erste Sitzung"));
-        if(frLag !== null) mt.s.push("Audio-R\u00fcckstau "+Math.round(frLag)+" ms");
-        setTimeout(function(){ mark("Seite reagiert"); }, 0);
+        mt.s.push(T("Pause davor ")+(lastMt ? Math.round((now - lastMt)/60000)+" min" : T("erste Sitzung")));
+        if(frLag !== null) mt.s.push(T("Audio-R\u00fcckstau ")+Math.round(frLag)+" ms");
+        setTimeout(function(){ mark(T("Seite reagiert")); }, 0);
       }
       lastMt = now; frLag = null;
     }
-    function markEnd() { if(mt) { log("ZEITEN ms  "+mt.s.join(" | ")); mt = null; } }
+    function markEnd() { if(mt) { log(T("ZEITEN ms  ")+mt.s.join(" | ")); mt = null; } }
 
     // --- An FHEM senden. ";" trennt in FHEM Befehle -> verdoppeln
     function setReading(dev, rd, txt) {
@@ -6076,9 +6487,9 @@ var tl = (function($){
       if(!txt) { if(cb) cb(); return; }
       if(c.out == "fhem") {
         // gleicher Pfad fuer Antwort und Ausgabe: wuerde sich endlos selbst ausloesen
-        if(c.tts && c.outDev == c.inDev && c.outRd == c.inRd) bubble("Pfade: Antwort und Ausgabe sind gleich", 5000);
+        if(c.tts && dev("outDev") == dev("inDev") && c.outRd == c.inRd) bubble(T("Pfade: Antwort und Ausgabe sind gleich"), 5000);
         else {
-          setReading(c.outDev, c.outRd, txt);
+          setReading(dev("outDev"), c.outRd, txt);
           var sid = ++sayId;                                 // Ende unbekannt: Wellen fuer die geschaetzte Dauer bewegen
           fhemTalk = true; draw(); mouth(true);
           setTimeout(function(){ if(sid == sayId) { fhemTalk = false; draw(); mouth(false); } }, Math.max(1500, txt.length*90 + 800));
@@ -6089,37 +6500,37 @@ var tl = (function($){
       var id = ++sayId, done = false, guard = null, mk = cb ? mark : function(){};
       var end = function(why){
         if(done) return;
-        mk("Ansage Ende ("+why+")");
+        mk(T("Ansage Ende (")+why+")");
         done = true; clearTimeout(guard);
         if(id == sayId) { speaking = false; draw(); mouth(false); }
         if(cb) cb();
       };
       speaking = true; fhemTalk = false; draw();
       if(isFully()) {                                       // Fully meldet kein Ende -> Dauer schaetzen
-        try { fully.textToSpeech(txt); mouth(true); mk("an Fully \u00fcbergeben"); guard = setTimeout(end, Math.max(c.ttsMin, txt.length*90 + 800), "Dauer gesch\u00e4tzt"); return; } catch(e) {}
+        try { fully.textToSpeech(txt); mouth(true); mk(T("an Fully \u00fcbergeben")); guard = setTimeout(end, Math.max(c.ttsMin, txt.length*90 + 800), T("Dauer gesch\u00e4tzt")); return; } catch(e) {}
       }
       var syn = window.speechSynthesis;
-      if(!syn) { bubble("Keine Sprachausgabe verf\u00fcgbar", 4000); end("keine Ausgabe"); return; }
+      if(!syn) { bubble(T("Keine Sprachausgabe verf\u00fcgbar"), 4000); end(T("keine Ausgabe")); return; }
       try {
         // cancel() direkt vor speak() klingt auf Android abgehackt -> nur wenn wirklich noch etwas laeuft
-        if(syn.speaking || syn.pending) { mk("alte Ausgabe hing noch"); syn.cancel(); }
+        if(syn.speaking || syn.pending) { mk(T("alte Ausgabe hing noch")); syn.cancel(); }
         var u = new SpeechSynthesisUtterance(txt), vs = syn.getVoices();
-        var v = vs.filter(function(x){ return x.name == lsg("f18_voice"); })[0] ||
-                vs.filter(function(x){ return /^de/i.test(x.lang); })[0];
-        u.lang = v ? v.lang : "de-DE";
+        var v = vs.filter(function(x){ return x.name == lsg("tl_tts_voice"); })[0] ||
+                vs.filter(function(x){ return x.lang.toLowerCase().indexOf(LANG) == 0; })[0];
+        u.lang = v ? v.lang : LANG == "en" ? "en-US" : "de-DE";
         if(v) u.voice = v;
-        u.rate = +(lsg("f18_rate") || 1); u.pitch = +(lsg("f18_pitch") || 1);
-        mk("Stimme "+(v ? v.name+(v.localService ? " (lokal)" : " (ONLINE)") : "Standard"));
-        u.onstart = function(){ if(!done && id == sayId) mouth(true); mk("Ansage h\u00f6rbar"); };
-        u.onend = function(){ end("gemeldet"); };
+        u.rate = +(lsg("tl_tts_rate") || 1); u.pitch = +(lsg("tl_tts_pitch") || 1);
+        mk(T("Stimme ")+(v ? v.name+(v.localService ? T(" (lokal)") : " (ONLINE)") : T("Standard")));
+        u.onstart = function(){ if(!done && id == sayId) mouth(true); mk(T("Ansage h\u00f6rbar")); };
+        u.onend = function(){ end(T("gemeldet")); };
         u.onerror = function(e){
-          if(e && e.error == "not-allowed") bubble("Bitte einmal tippen (Sprachausgabe gesperrt)", 5000);
-          end("Fehler "+(e && e.error));
+          if(e && e.error == "not-allowed") bubble(T("Bitte einmal tippen (Sprachausgabe gesperrt)"), 5000);
+          end(T("Fehler ")+(e && e.error));
         };
-        guard = setTimeout(end, txt.length*150 + 5000, "NOTBREMSE, Browser meldete kein Ende");     // Android meldet manchmal nie ein Ende
+        guard = setTimeout(end, txt.length*150 + 5000, T("NOTBREMSE, Browser meldete kein Ende"));     // Android meldet manchmal nie ein Ende
         syn.speak(u);
-        mk("speak() aufgerufen");
-      } catch(e) { end("Fehler "+e); }
+        mk(T("speak() aufgerufen"));
+      } catch(e) { end(T("Fehler ")+e); }
     }
 
     // --- Audio warmhalten: Android schaltet den Ausgang kurz nach dem letzten Ton ab, der Mikro-Ton klingt sonst
@@ -6148,11 +6559,11 @@ var tl = (function($){
       var done = false, guard = null, end = function(why){
         if(done) return;
         done = true; clearTimeout(guard);
-        mark("Ton Ende ("+why+")");
+        mark(T("Ton Ende (")+why+")");
         if(cb) cb();
       };
-      if(!kaCtx) return end("kein Audio");
-      guard = setTimeout(end, 1500, "NOTBREMSE, Ton nicht m\u00f6glich");
+      if(!kaCtx) return end(T("kein Audio"));
+      guard = setTimeout(end, 1500, T("NOTBREMSE, Ton nicht m\u00f6glich"));
       kaCtx.resume().then(function(){
         if(done) return;                                     // zu spaet: nicht mehr ins offene Mikro toenen
         var t = kaCtx.currentTime + .02, len = .35, o = kaCtx.createOscillator(), g = kaCtx.createGain();
@@ -6161,10 +6572,10 @@ var tl = (function($){
         g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .05);
         g.gain.setValueAtTime(.35, t + len - .1); g.gain.exponentialRampToValueAtTime(.0001, t + len);
         o.connect(g); g.connect(kaCtx.destination);
-        o.onended = function(){ g.disconnect(); end("gemeldet"); };
+        o.onended = function(){ g.disconnect(); end(T("gemeldet")); };
         o.start(t); o.stop(t + len);
-        mark("Ton gestartet");
-      }).catch(function(e){ end("Fehler "+e); });
+        mark(T("Ton gestartet"));
+      }).catch(function(e){ end(T("Fehler ")+e); });
     }
 
     // --- Eigenes Mikro waehrend der Spracherkennung (nur PC, Android gibt es nicht zweimal her): Pegelanzeige, Pegel im
@@ -6205,12 +6616,12 @@ var tl = (function($){
             // Tonspur: laeuft von rechts nach links, laute Stellen hoch
             m.lv.shift(); m.lv.push(Math.max(.08, Math.min(1, (d + 65)/55)));
             for(i = 0; i < m.bars.length; i++) m.bars[i].style.transform = "scaleY("+m.lv[i].toFixed(2)+")";
-            m.box.lastChild.textContent = Math.round(d)+" dB \u00b7 "+(!talk ? (m.spoke ? "Pause "+(m.quiet/1000).toFixed(1).replace(".", ",")+" s" : "still") : d < -45 ? "sehr leise" : d < -8 ? "Sprache" : "zu laut");
+            m.box.lastChild.textContent = Math.round(d)+" dB \u00b7 "+(!talk ? (m.spoke ? "Pause "+dec((m.quiet/1000).toFixed(1))+" s" : T("still")) : d < -45 ? T("sehr leise") : d < -8 ? T("Sprache") : T("zu laut"));
           }
           if(m.tick) m.tick();
         }, 50);
         return x.resume();
-      }).catch(function(e){ log("PEGEL nicht m\u00f6glich: "+(e && e.name || e)); micClose(); });
+      }).catch(function(e){ log(T("PEGEL nicht m\u00f6glich: ")+(e && e.name || e)); micClose(); });
     }
     function micClose() {
       if(!mic) return;
@@ -6233,8 +6644,8 @@ var tl = (function($){
         engP = new Promise(function(ok, no){
           var s = document.createElement("script");
           s.src = (VC_SRC ? VC_SRC.replace(/[^\/]*$/, "") : root()+"/pgm2/")+"tiles_wakeword.js";
-          s.onload = function(){ window.VoiceWakeEngine ? ok(window.VoiceWakeEngine) : no(new Error("tiles_wakeword.js ist defekt")); };
-          s.onerror = function(){ no(new Error("tiles_wakeword.js nicht gefunden")); };
+          s.onload = function(){ window.VoiceWakeEngine ? ok(window.VoiceWakeEngine) : no(new Error(T("tiles_wakeword.js ist defekt"))); };
+          s.onerror = function(){ no(new Error(T("tiles_wakeword.js nicht gefunden"))); };
           document.head.appendChild(s);
         });
         engP.catch(function(){ engP = null; });
@@ -6251,7 +6662,7 @@ var tl = (function($){
         return (wanted() && !wstream ? open() : Promise.resolve()).then(function(){ if(again) return step(); });
       };
       step().then(function(){
-        if(!wstream && !blocked) setStatus(!c.ww ? "aus" : !active() ? "ausgeschaltet" : "pausiert");
+        if(!wstream && !blocked) setStatus(!c.ww ? T("aus") : !active() ? T("ausgeschaltet") : T("pausiert"));
       }).catch(fail).then(function(){
         syncing = false;
         if(again) sync();
@@ -6260,10 +6671,10 @@ var tl = (function($){
     function open() {
       clearTimeout(retryT);
       if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
-        var e = new Error("kein Mikrofonzugriff \u2013 die Seite muss \u00fcber https laufen"); e.fatal = true;
+        var e = new Error(T("kein Mikrofonzugriff \u2013 die Seite muss \u00fcber https laufen")); e.fatal = true;
         return Promise.reject(e);
       }
-      setStatus("startet \u2026");
+      setStatus(T("startet \u2026"));
       var eng, key = wkey();
       return engine().then(function(x){
         eng = x;
@@ -6301,12 +6712,12 @@ var tl = (function($){
         // Ohne Beruehrung der Seite darf der Browser evtl. noch kein Audio starten
         setTimeout(function(){
           if(!wstream || wctx.state == "running") return;
-          setStatus("wartet auf Antippen", true);
-          bubble("Einmal tippen, um das Wakeword zu starten", 6000);
+          setStatus(T("wartet auf Antippen"), true);
+          bubble(T("Einmal tippen, um das Wakeword zu starten"), 6000);
         }, 700);
       });
     }
-    function ready() { if(wstream && wctx.state == "running") setStatus("h\u00f6rt auf \u201e"+c.modelName+"\u201c"); }
+    function ready() { if(wstream && wctx.state == "running") setStatus(T("h\u00f6rt auf \u201e")+c.modelName+T("\u201c")); }
     function close() {
       if(wnode) { wnode.port.onmessage = null; try { wnode.disconnect(); } catch(e) {} wnode = null; }
       if(wsrc) { try { wsrc.disconnect(); } catch(e) {} wsrc = null; }
@@ -6314,14 +6725,14 @@ var tl = (function($){
       if(wctx) wctx.suspend().catch(function(){});
     }
     function fail(err) {
-      if(window.console) console.warn("Wakeword:", err);
+      if(window.console) console.warn(T("Wakeword:"), err);
       close();
       var n = err && err.name, no = n == "NotAllowedError" || n == "SecurityError", old = n == "CompileError" || n == "LinkError";
       blocked = no || old || !!(err && err.fatal);           // dauerhaft: erst nach Aus/An oder Einstellung neu versuchen
-      var t = no ? "Mikrofon nicht freigegeben" : old ? "Browser zu alt (Chrome 137 oder neuer n\u00f6tig)" : (err && err.message || String(err));
-      if(status != "Fehler: "+t && lastErr != t) bubble("Wakeword: "+t, 6000);
+      var t = no ? T("Mikrofon nicht freigegeben") : old ? T("Browser zu alt (Chrome 137 oder neuer n\u00f6tig)") : errT(err && err.message || String(err));
+      if(status != T("Fehler: ")+t && lastErr != t) bubble(T("Wakeword: ")+t, 6000);
       lastErr = t;
-      setStatus("Fehler: "+t, true);
+      setStatus(T("Fehler: ")+t, true);
       clearTimeout(retryT);
       if(!blocked) retryT = setTimeout(sync, 30000);
     }
@@ -6334,7 +6745,7 @@ var tl = (function($){
       if(muted) {
         if(performance.now() < muteTo) return;
         muted = false; d.reset();
-        if(muteAt && performance.now() - muteAt > 15000) log("TAUB  "+Math.round((performance.now() - muteAt)/1000)+" s nicht zugeh\u00f6rt (Sprachausgabe lief oder hing)");
+        if(muteAt && performance.now() - muteAt > 15000) log(T("TAUB  ")+Math.round((performance.now() - muteAt)/1000)+T(" s nicht zugeh\u00f6rt (Sprachausgabe lief oder hing)"));
         muteAt = 0;
       }
       if(!d.process(data)) return;
@@ -6363,13 +6774,13 @@ var tl = (function($){
       sync();
       Motion.alarm();                                        // Standby-Vorhang weg
       keepAlive(true);
-      if(c.ack == "ja") bubble("Ja?", 12000, "think"); else bubble("Einen Moment \u2026", 6000, "think");
+      if(c.ack == "ja") bubble(T("Ja?"), 12000, "think"); else bubble(T("Einen Moment \u2026"), 6000, "think");
       var over = false;
       var finish = finishCur = function(){
         if(over) return;
         over = true; busy = listening = false; finishCur = null;
         micClose();
-        mark("beendet, Mikro ging nicht auf"); markEnd();    // schon geschrieben, wenn das Mikro offen war
+        mark(T("beendet, Mikro ging nicht auf")); markEnd();    // schon geschrieben, wenn das Mikro offen war
         keepAlive(false); draw();
         setTimeout(sync, 500);                               // Android laesst das Mikro erst kurz danach los
       };
@@ -6377,11 +6788,11 @@ var tl = (function($){
         var go = function(){ setTimeout(function(){ if(!over) listen(finish); }, 100); };
         return c.ack == "ton" ? chime(go) : go();
       }
-      say("Ja?", function(){
+      say(T("Ja?"), function(){
         var t0 = Date.now(), wait = function(){              // manche Browser melden das Ende zu frueh
           var syn = window.speechSynthesis;
           if(c.out != "fhem" && !isFully() && syn && (syn.speaking || syn.pending) && Date.now() - t0 < 5000) return setTimeout(wait, 100);
-          mark("Ausgabe frei, dann Pause "+(c.micDelay + (c.out == "fhem" ? 1000 : 0)));
+          mark(T("Ausgabe frei, dann Pause ")+(c.micDelay + (c.out == "fhem" ? 1000 : 0)));
           setTimeout(function(){ if(!over) listen(finish); }, c.micDelay + (c.out == "fhem" ? 1000 : 0));
         };
         wait();
@@ -6396,10 +6807,10 @@ var tl = (function($){
     function hear(finish, until, nr, pc) {
       var R = SR(), ev = [], wi = 0, way = null, track = null;
       nr = nr || 1;
-      if(!R) { bubble("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt", 5000); return finish(); }
+      if(!R) { bubble(T("Spracherkennung wird von diesem Browser nicht unterst\u00fctzt"), 5000); return finish(); }
       var r = new R(), txt = "", quiet = null, max = null, err = false, ended = false, late = null, micOn = false, heard = false, shut = 0, idle = null, isFin = false, meter = isPc() && !!mic;
       // Messung ab offenem Mikro (nur Debug-Protokoll, ohne den gesprochenen Text)
-      var o0 = 0, first = 0, last = 0, same = 0, why = "vom Browser beendet", since = function(t){ return "+"+Math.round((t || performance.now()) - o0); };
+      var o0 = 0, first = 0, last = 0, same = 0, why = T("vom Browser beendet"), since = function(t){ return "+"+Math.round((t || performance.now()) - o0); };
       r.lang = lang();
       if(isLocal()) r.processLocally = true;
       // Chrome am PC liefert im Dauermodus teils erst nach dem Stopp Text -> einzelner Satz: beendet sich dann selbst
@@ -6408,10 +6819,10 @@ var tl = (function($){
         if(way.own && mic) track = mic.out.stream.getAudioTracks()[0].clone();
       }
       r.continuous = !pc || !!way.cont; r.interimResults = true; r.maxAlternatives = 1;
-      var note = function(t){ if(c.dbg && ev.length < 14) ev.push(t+" "+(o0 ? since() : "vor Mikro")); };
-      r.onsoundstart = function(){ note("Ger\u00e4usch"); };
-      r.onspeechend = function(){ note("Sprache Ende"); };
-      r.onnomatch = function(){ note("nicht verstanden"); };
+      var note = function(t){ if(c.dbg && ev.length < 14) ev.push(t+" "+(o0 ? since() : T("vor Mikro"))); };
+      r.onsoundstart = function(){ note(T("Ger\u00e4usch")); };
+      r.onspeechend = function(){ note(T("Sprache Ende")); };
+      r.onnomatch = function(){ note(T("nicht verstanden")); };
       // Ende: Text senden, Sitzung schliessen - genau einmal
       var fin = function(){
         if(ended) return;
@@ -6422,11 +6833,11 @@ var tl = (function($){
         micArm(false); if(mic) mic.tick = null;
         if(track) track.stop();
         if(pc && txt) ls(WAY, String(wi));
-        if(o0) log("AUFNAHME ms ab Mikro offen  "+(first ? "erster Text "+since(first)+" | letzte \u00c4nderung "+since(last) : "kein Text")+
-          " | "+(isLocal() ? "lokal" : "Google")+" | W\u00f6rter "+(txt ? txt.split(" ").length : 0)+" | Wiederholungen "+same+" | "+why+" | "+(txt ? "gesendet " : "zu ")+since()+(shut ? " | Warten auf Antwort nach Mikro zu "+Math.round(performance.now() - shut)+" ms" : "")+" | Versuch "+nr+" | Verlauf: "+(ev.join(", ") || "nichts geh\u00f6rt")+
-          (pc ? " | Weg: "+way.n+(way.own && !track ? " (nicht verf\u00fcgbar)" : "") : " | Weg: "+(isPc() ? "wie Tablet" : "Tablet/Handy"))+
-          (mic ? " | Pegel max "+Math.round(mic.max)+" dB, Ruhe "+Math.round(mic.floor)+" dB, gesprochen "+mic.loud+" ms, Pausen "+mic.pauses+", Verst\u00e4rkung x"+mic.gain.toFixed(1)+
-            " | dB je 0,5 s: "+mic.hist.slice(0, 80).join(" ") : ""));
+        if(o0) log(T("AUFNAHME ms ab Mikro offen  ")+(first ? T("erster Text ")+since(first)+T(" | letzte \u00c4nderung ")+since(last) : T("kein Text"))+
+          " | "+(isLocal() ? T("lokal") : "Google")+T(" | W\u00f6rter ")+(txt ? txt.split(" ").length : 0)+T(" | Wiederholungen ")+same+" | "+why+" | "+(txt ? T("gesendet ") : T("zu "))+since()+(shut ? T(" | Warten auf Antwort nach Mikro zu ")+Math.round(performance.now() - shut)+" ms" : "")+T(" | Versuch ")+nr+T(" | Verlauf: ")+(ev.join(", ") || T("nichts geh\u00f6rt"))+
+          (pc ? T(" | Weg: ")+T(way.n)+(way.own && !track ? T(" (nicht verf\u00fcgbar)") : "") : T(" | Weg: ")+(isPc() ? T("wie Tablet") : T("Tablet/Handy")))+
+          (mic ? T(" | Pegel max ")+Math.round(mic.max)+T(" dB, Ruhe ")+Math.round(mic.floor)+T(" dB, gesprochen ")+mic.loud+T(" ms, Pausen ")+mic.pauses+T(", Verst\u00e4rkung x")+mic.gain.toFixed(1)+
+            T(" | dB je 0,5 s: ")+mic.hist.slice(0, 80).join(" ") : ""));
         var none = !txt && (!err || err == "no-speech");     // nichts verstanden, aber kein echter Fehler
         var lazy = !heard && !(mic && mic.spoke);            // Chrome gibt nach etwa 8 s ohne Sprache auf: weiter zuhoeren
         if((pc || (isPc() && lazy)) && none && active() && nr < 4) {
@@ -6434,17 +6845,17 @@ var tl = (function($){
           if(shut) until += now - shut;                      // Wartezeit auf Google geht nicht von der Sprechzeit ab
           if(heard) until = Math.max(until, now + 7000);     // gesprochen, nicht verstanden: Zeit zum Wiederholen
           if(until - now > 2500) {
-            if(!lazy) bubble("Nicht verstanden \u2026", 4000, "think");
+            if(!lazy) bubble(T("Nicht verstanden \u2026"), 4000, "think");
             setTimeout(function(){ if(finishCur === finish) listen(finish, until, nr + 1); }, 150);
             return;
           }
         }
         if(txt && active()) {
-          bubble("\u2713 \u201e"+txt+"\u201c", 5000, "ok");
-          setReading(c.sttDev, c.sttRd, txt+(c.sttId ? " ["+($("body").attr("fw_id") || "")+"]" : ""));
-        } else if(none && active()) bubble((heard ? "Nicht verstanden" : "Nichts geh\u00f6rt")+" \u2013 Mikro ist zu. Bitte wieder "+
-            (c.ww ? "\u201e"+c.modelName+"\u201c" : "das Wakeword")+" sagen.", 6000, "bad");
-        else if(err && err != "aborted") bubble(err == "not-allowed" ? "Mikrofon nicht freigegeben" : err == "language-not-supported" ? "Sprachpaket fehlt \u2013 siehe Einstellungen, Spracherkennung" : "Fehler: "+err, 5000, "bad");
+          bubble(T("\u2713 \u201e")+txt+T("\u201c"), 5000, "ok");
+          setReading(dev("sttDev"), c.sttRd, txt+(c.sttId ? " ["+($("body").attr("fw_id") || "")+"]" : ""));
+        } else if(none && active()) bubble((heard ? T("Nicht verstanden") : T("Nichts geh\u00f6rt"))+T(" \u2013 Mikro ist zu. Bitte wieder ")+
+            (c.ww ? T("\u201e")+c.modelName+T("\u201c") : T("das Wakeword"))+T(" sagen."), 6000, "bad");
+        else if(err && err != "aborted") bubble(err == "not-allowed" ? T("Mikrofon nicht freigegeben") : err == "language-not-supported" ? T("Sprachpaket fehlt \u2013 siehe Einstellungen, Spracherkennung") : T("Fehler: ")+err, 5000, "bad");
         else $("#tl-vbub").removeClass("tl-show");
         draw();
         finish();
@@ -6453,17 +6864,17 @@ var tl = (function($){
       var stop = function(){
         clearTimeout(quiet); clearTimeout(max); clearTimeout(late);
         if(ended) return;
-        why = "Stille/Zeit um "+since();
+        why = T("Stille/Zeit um ")+since();
         try { r.stop(); } catch(e) {}
-        late = setTimeout(function(){ why += ", Browser antwortet nicht"; fin(); try { r.abort(); } catch(e) {} }, txt ? 700 : isPc() ? 12000 : 6000);
+        late = setTimeout(function(){ why += T(", Browser antwortet nicht"); fin(); try { r.abort(); } catch(e) {} }, txt ? 700 : isPc() ? 12000 : 6000);
         if(txt && isPc()) settle();
-        if(!txt && o0) bubble("Wird erkannt \u2026 bitte warten", 13000, "think");
+        if(!txt && o0) bubble(T("Wird erkannt \u2026 bitte warten"), 13000, "think");
       };
       // PC, nach dem Stopp: der Text hinkt Sekunden hinterher -> senden, wenn er feststeht und nichts mehr nachkommt.
       // Bei Sprechpausen liefert Chrome mehrere Teile, dann etwas laenger warten
       var settle = function(){
         clearTimeout(late);
-        late = setTimeout(function(){ why += isFin ? ", Endergebnis" : ", ohne Endergebnis"; fin(); try { r.abort(); } catch(e) {} },
+        late = setTimeout(function(){ why += isFin ? T(", Endergebnis") : T(", ohne Endergebnis"); fin(); try { r.abort(); } catch(e) {} },
           !isFin ? 9000 : mic && mic.pauses ? 1500 : 300);
       };
       // kurze Stille beendet den Satz erst, wenn schon etwas erkannt wurde - vorher laenger warten
@@ -6472,32 +6883,32 @@ var tl = (function($){
         if(ended) return;
         o0 = performance.now(); micOn = listening = true;
         if(!until) until = o0 + 15000;
-        mark("MIKRO OFFEN"); markEnd(); draw(); micArm(true);
+        mark(T("MIKRO OFFEN")); markEnd(); draw(); micArm(true);
 // Dauermodus beendet sich nicht selbst: fertig ist, wer laut Pegel so lange still war wie eingestellt
-        if(mic && r.continuous) mic.tick = function(){ if(!late && mic.spoke && mic.quiet >= c.silence) { note("Stille laut Pegel"); stop(); } };
-        bubble(nr > 1 && pc ? "Bitte noch einmal sprechen" : "Jetzt sprechen", 45000, "speak", isPc() ? until - o0 : 0);
+        if(mic && r.continuous) mic.tick = function(){ if(!late && mic.spoke && mic.quiet >= c.silence) { note(T("Stille laut Pegel")); stop(); } };
+        bubble(nr > 1 && pc ? T("Bitte noch einmal sprechen") : T("Jetzt sprechen"), 45000, "speak", isPc() ? until - o0 : 0);
         max = setTimeout(stop, isPc() ? 45000 : 20000);
         if(isPc()) idle = setTimeout(function(){                 // Balken abgelaufen und nichts gesagt: wirklich zu
           if(heard || txt || (mic && mic.spoke)) return;
-          why = "Sprechzeit abgelaufen"; fin(); try { r.abort(); } catch(e) {}
+          why = T("Sprechzeit abgelaufen"); fin(); try { r.abort(); } catch(e) {}
         }, until - o0);
       };
       r.onaudioend = function(){                             // ab hier hoert niemand mehr zu -> sofort zeigen
-        note("Mikro zu");
+        note(T("Mikro zu"));
         if(ended) return;
         micOn = listening = false; shut = performance.now(); draw();
         if(mic) mic.on = false;
-        if(txt) bubble("\u201e"+txt+"\u201c \u2026", 12000, "ok"); else bubble("Wird erkannt \u2026 bitte warten", 12000, "think");
+        if(txt) bubble(T("\u201e")+txt+T("\u201c \u2026"), 12000, "ok"); else bubble(T("Wird erkannt \u2026 bitte warten"), 12000, "think");
         if(!pc) return;
         clearTimeout(quiet); clearTimeout(idle); clearTimeout(late);
-        late = setTimeout(function(){ why += ", keine Antwort"; fin(); try { r.abort(); } catch(e) {} }, 9000);
+        late = setTimeout(function(){ why += T(", keine Antwort"); fin(); try { r.abort(); } catch(e) {} }, 9000);
         if(txt) settle();
       };
       r.onspeechstart = function(){
-        note("Sprache");
+        note(T("Sprache"));
         if(ended) return;
         heard = true;
-        if(micOn && !txt) bubble("Ich h\u00f6re dich \u2026", 45000, "speak");
+        if(micOn && !txt) bubble(T("Ich h\u00f6re dich \u2026"), 45000, "speak");
         if(!txt && !late) arm();
       };
       r.onresult = function(e){
@@ -6512,7 +6923,7 @@ var tl = (function($){
           else if(!acc || acc.indexOf(t.toLowerCase()) < 0) parts.push(t);
         }
         txt = $.trim(parts.join(" ").replace(/\s+/g, " ")).toLowerCase();
-        if(txt) bubble("\u201e"+txt+"\u201c", 45000, micOn ? "speak" : "ok");   // Gesprochenes immer gruen, mit Punkt = Mikro noch offen
+        if(txt) bubble(T("\u201e")+txt+T("\u201c"), 45000, micOn ? "speak" : "ok");   // Gesprochenes immer gruen, mit Punkt = Mikro noch offen
         isFin = !!txt && e.results[e.results.length - 1].isFinal;
         if(isPc() && late && txt) settle();
         // Chrome am PC meldet denselben Text mehrfach: die Stille zaehlt nur bei neuem Text von vorn
@@ -6523,14 +6934,14 @@ var tl = (function($){
       r.onend = fin;
       r.onerror = function(e){
         var k = e && e.error;
-        mark("Fehler "+k); note("Fehler "+k);
-        err = k || "unbekannt";                              // Meldung oder neuer Versuch: siehe fin()
+        mark(T("Fehler ")+k); note(T("Fehler ")+k);
+        err = k || T("unbekannt");                              // Meldung oder neuer Versuch: siehe fin()
         setTimeout(fin, 2000);                            // onend folgt normalerweise noch
       };
       if(rec) try { rec.abort(); } catch(e) {}
       rec = r;
-      mark("Mikro angefordert");
-      try { track ? r.start(track) : r.start(); } catch(e) { if(track) track.stop(); rec = null; bubble("Fehler: "+e, 4000, "bad"); finish(); }
+      mark(T("Mikro angefordert"));
+      try { track ? r.start(track) : r.start(); } catch(e) { if(track) track.stop(); rec = null; bubble(T("Fehler: ")+e, 4000, "bad"); finish(); }
     }
 
     // --- Ereignisse aus FHEM (Longpoll/Websocket): Wakeword vom ESP, Text zum Vorlesen
@@ -6538,11 +6949,11 @@ var tl = (function($){
       if(!d || typeof d[0] != "string" || d.length < 2) return;
       var i = d[0].indexOf("-"), v = $.trim(String(d[1] == null ? "" : d[1]));
       if(i < 1 || !active()) return;
-      var dev = d[0].substr(0, i), rd = d[0].substr(i+1);
-      if(c.esp && rd == c.espRd && (!c.espDev || dev == c.espDev) && (c.espVal ? v == c.espVal : v)) {
-        if(!busy && !speaking) { log("AUSGEL\u00d6ST  durch ESP/FHEM: "+dev+" "+rd+" = "+v); start(); }
+      var dn = d[0].substr(0, i), rd = d[0].substr(i+1);
+      if(c.esp && rd == c.espRd && (!c.espDev || dn == c.espDev) && (c.espVal ? v == c.espVal : v)) {
+        if(!busy && !speaking) { log(T("AUSGEL\u00d6ST  durch ESP/FHEM: ")+dn+" "+rd+" = "+v); start(); }
       }
-      if(c.tts && dev == c.inDev && rd == c.inRd && v && v != "no" && v != "definition") {
+      if(c.tts && dn == dev("inDev") && rd == c.inRd && v && v != "no" && v != "definition") {
         Motion.alarm();
         bubble(v.replace(/_/g, " "), Math.max(3000, v.length*80), "ok");
         say(v);
@@ -6552,7 +6963,7 @@ var tl = (function($){
     function specs() {
       var o = [];
       if(c.esp) o.push(c.espDev || "r:"+c.espRd.replace(/[.]/g, "\\.")+"=.+");      // ohne Geraet: alle mit diesem Reading
-      if(c.tts) o.push(c.inDev);
+      if(c.tts) o.push(dev("inDev"));
       return o;
     }
     function linked() { inf = specs().join(","); }           // offene Verbindung kennt diese Geraete
@@ -6567,7 +6978,7 @@ var tl = (function($){
         if(finishCur) finishCur();
       }
       restart(); draw();
-      bubble(on ? "Wakeword an" : "Wakeword aus", 2000);
+      bubble(on ? T("Wakeword an") : T("Wakeword aus"), 2000);
     }
     var unlocked = false;
     function unlock() {                                       // erste Beruehrung: Ton und Mikrofon-Verarbeitung freigeben
@@ -6579,7 +6990,7 @@ var tl = (function($){
     }
     function init() {
       if(typeof FW_widgets == "object") FW_widgets.tilesVoice = { updateLine: onEvent };
-      $("#tl-voice").on("click", toggle);
+      status = T("aus"); $("#tl-voice").on("click", toggle);
       ["click", "touchend"].forEach(function(ev){ document.addEventListener(ev, unlock, { passive:true, capture:true }); });
       document.addEventListener("visibilitychange", sync);
       sync();
@@ -6592,22 +7003,22 @@ var tl = (function($){
     }
     function ck(k, t) { return '<label class="tl-chk"><input type="checkbox" class="tl-ls" data-vc="'+k+'"'+(c[k] ? " checked" : "")+'> '+t+'</label>'; }
     function tx(k, t, ph) {
-      return '<label>'+t+'<input type="text" class="tl-ls" data-vc="'+k+'" value="'+esc(c[k])+'" placeholder="'+esc(ph || "")+
+      return '<label>'+t+'<input type="text" class="tl-ls" data-vc="'+k+'" value="'+esc(/Dev$/.test(k) ? dev(k) : c[k])+'" placeholder="'+esc(ph || "")+
              '" autocomplete="off" autocapitalize="off" spellcheck="false"></label>';
     }
     function rg(k, t, min, max) {
       return '<div class="tl-field"><span class="tl-lh">'+t+'<span class="tl-lhr"><b data-vcv="'+k+'">'+c[k]+' ms</b>'+
-             '<button type="button" class="tl-rst" data-vcrst="'+k+'" title="Auf Standard zur\u00fccksetzen ('+DEF[k]+' ms)" '+
-             'aria-label="'+t+' auf Standard zur\u00fccksetzen">'+ic("reset")+'</button></span></span>'+
+             '<button type="button" class="tl-rst" data-vcrst="'+k+T('" title="Auf Standard zur\u00fccksetzen (')+DEF[k]+' ms)" '+
+             'aria-label="'+t+T(' auf Standard zur\u00fccksetzen">')+ic("reset")+'</button></span></span>'+
              '<input type="range" class="tl-ls" data-vc="'+k+'" min="'+min+'" max="'+max+'" step="100" value="'+c[k]+'" aria-label="'+t+'"></div>';
     }
     function path(t, sub, dk, rk) {
       return '<div class="tl-field"><span class="tl-lh">'+t+'<small>'+sub+'</small></span>'+
-             '<div class="tl-row">'+tx(dk, "Ger\u00e4t", DEF[dk] || "alle")+tx(rk, "Reading", DEF[rk])+'</div><div class="tl-hint" data-vch="'+dk+'"></div></div>';
+             '<div class="tl-row">'+tx(dk, T("Ger\u00e4t"), dk == "espDev" ? T("alle") : self())+tx(rk, "Reading", DEF[rk])+'</div><div class="tl-hint" data-vch="'+dk+'"></div></div>';
     }
     // Version steckt im Katalog (tiles_wakeword.js): "Hey James (V7)"; Alexa ohne Katalog ist das eingebaute Modell
     function modelVer(id) {
-      if(id == "alexa") return "eingebaut";
+      if(id == "alexa") return T("eingebaut");
       var x = window.VoiceWakeEngine && VoiceWakeEngine.catalog.filter(function(m){ return m.id == id; })[0];
       return x && x.ver || "";
     }
@@ -6617,60 +7028,60 @@ var tl = (function($){
       return o("alexa", "Alexa")+(c.model != "alexa" ? o(c.model, c.modelName) : "");
     }
     function card() {
-      return '<div class="tl-sec">Sprachsteuerung <small>gilt sofort, nur in diesem Browser</small></div>'+
-        ($("#fhem-voice-btn").length ? '<div class="tl-hint" style="margin-top:0">Die alte voicecontrol.js ist noch geladen \u2013 bitte aus dem '+
-          'FHEMWEB-Attribut JavaScripts entfernen, sonst l\u00e4uft alles doppelt.</div>' : '')+
-        sw("ww", "Wakeword im Browser", "H\u00f6rt \u00fcber das Mikrofon dieses Ger\u00e4ts. Braucht https und Chrome 137 oder neuer.")+
-        (SR() ? '' : '<div class="tl-hint" data-vcs="hw">Dieser Browser hat keine Spracherkennung: Das Wakeword kann keine Befehle aufnehmen. Am besten Chrome verwenden.</div>')+
+      return T('<div class="tl-sec">Sprachsteuerung <small>gilt sofort, nur in diesem Browser</small></div>')+
+        ($("#fhem-voice-btn").length ? T('<div class="tl-hint" style="margin-top:0">Die alte voicecontrol.js ist noch geladen \u2013 bitte aus dem ')+
+          T('FHEMWEB-Attribut JavaScripts entfernen, sonst l\u00e4uft alles doppelt.</div>') : '')+
+        sw("ww", T("Wakeword im Browser"), T("H\u00f6rt \u00fcber das Mikrofon dieses Ger\u00e4ts. Braucht https und Chrome 137 oder neuer."))+
+        (SR() ? '' : T('<div class="tl-hint" data-vcs="hw">Dieser Browser hat keine Spracherkennung: Das Wakeword kann keine Befehle aufnehmen. Am besten Chrome verwenden.</div>'))+
         '<div class="tl-wxset" data-vcs="ww">'+
           '<div class="tl-sub">Status: <span data-vcst>'+esc(status)+'</span></div>'+
-          '<label>Wakeword<select class="tl-ls" data-vc="model">'+modelOpts()+'</select></label>'+
-          '<label>Weitere Wakewords <small>werden bei Auswahl aus dem Internet geladen</small>'+
-            '<input type="search" class="tl-ls" data-vcq placeholder="Suchen, z.B. Computer" autocomplete="off"></label>'+
+          T('<label>Wakeword<select class="tl-ls" data-vc="model">')+modelOpts()+'</select></label>'+
+          T('<label>Weitere Wakewords <small>werden bei Auswahl aus dem Internet geladen</small>')+
+            T('<input type="search" class="tl-ls" data-vcq placeholder="Suchen, z.B. Computer" autocomplete="off"></label>')+
           '<div class="tl-vcres" data-vcr></div>'+
-          '<label>Empfindlichkeit<select class="tl-ls" data-vc="sens">'+Object.keys(SENS).map(function(k){
-            return '<option value="'+k+'"'+(c.sens == k ? " selected" : "")+'>'+SENS[k].n+'</option>'; }).join("")+'</select></label>'+
+          T('<label>Empfindlichkeit<select class="tl-ls" data-vc="sens">')+Object.keys(SENS).map(function(k){
+            return '<option value="'+k+'"'+(c.sens == k ? " selected" : "")+'>'+(LANG == "en" && k == "high" ? "High" : T(SENS[k].n))+'</option>'; }).join("")+'</select></label>'+
           '<label class="tl-chk"><input type="checkbox" class="tl-ls" data-vc="strict"'+(strict() ? " checked" : "")+'> '+
-            'Ganzes Wakeword verlangen <small>(\u201eJames\u201c allein reicht dann nicht)</small></label>'+
-          ck("vad", "Ger\u00e4usche ausfiltern <small>(l\u00f6st nur aus, wenn jemand spricht)</small>")+
-          '<div class="tl-hint">Oft Fehlausl\u00f6sungen? Ein Wakeword aus zwei W\u00f6rtern w\u00e4hlen, z.B. \u201eHey James\u201c statt \u201eJames\u201c.</div>'+
-          ck("lock", "Display anlassen, solange zugeh\u00f6rt wird")+
+            T('Ganzes Wakeword verlangen <small>(\u201eJames\u201c allein reicht dann nicht)</small></label>')+
+          ck("vad", T("Ger\u00e4usche ausfiltern <small>(l\u00f6st nur aus, wenn jemand spricht)</small>"))+
+          T('<div class="tl-hint">Oft Fehlausl\u00f6sungen? Ein Wakeword aus zwei W\u00f6rtern w\u00e4hlen, z.B. \u201eHey James\u201c statt \u201eJames\u201c.</div>')+
+          ck("lock", T("Display anlassen, solange zugeh\u00f6rt wird"))+
         '</div>'+
         '<div data-vcs="hw">'+
-          ck("dbg", "Debug-Protokoll <small>(schreibt mit, warum das Wakeword ausl\u00f6st)</small>")+
-          '<div data-vcs="dbg"><textarea data-vclog readonly rows="8" wrap="off" aria-label="Debug-Protokoll" style="width:100%;box-sizing:border-box;font-size:11px"></textarea>'+
-            '<div class="tl-vcres"><button type="button" class="tl-btn tl-mini" data-vclc>Kopieren</button>'+
-            '<button type="button" class="tl-btn tl-mini" data-vclx>Leeren</button></div></div>'+
+          ck("dbg", T("Debug-Protokoll <small>(schreibt mit, warum das Wakeword ausl\u00f6st)</small>"))+
+          T('<div data-vcs="dbg"><textarea data-vclog readonly rows="8" wrap="off" aria-label="Debug-Protokoll" style="width:100%;box-sizing:border-box;font-size:11px"></textarea>')+
+            T('<div class="tl-vcres"><button type="button" class="tl-btn tl-mini" data-vclc>Kopieren</button>')+
+            T('<button type="button" class="tl-btn tl-mini" data-vclx>Leeren</button></div></div>')+
         '</div>'+
-        sw("esp", "Wakeword per ESP", "z.B. Atom Echo: der ESP erkennt das Wakeword und setzt in FHEM ein Reading.")+
+        sw("esp", T("Wakeword per ESP"), T("z.B. Atom Echo: der ESP erkennt das Wakeword und setzt in FHEM ein Reading."))+
         '<div class="tl-wxset" data-vcs="esp">'+
-          path("Ausl\u00f6ser", "Ger\u00e4t leer = alle mit diesem Reading", "espDev", "espRd")+
-          tx("espVal", "Nur bei diesem Wert <small>leer = jeder Wert</small>", "z.B. wakeword_detected")+
+          path(T("Ausl\u00f6ser"), T("Ger\u00e4t leer = alle mit diesem Reading"), "espDev", "espRd")+
+          tx("espVal", T("Nur bei diesem Wert <small>leer = jeder Wert</small>"), T("z.B. wakeword_detected"))+
         '</div>'+
         '<div class="tl-field" data-vcs="hw">'+
-          path("Erkannter Text", "geht an FHEM", "sttDev", "sttRd")+
-          ck("sttId", "Browser-Kennung anh\u00e4ngen <small>(\u201elicht an [fw_id]\u201c)</small>")+
+          path(T("Erkannter Text"), T("geht an FHEM, Ger\u00e4t leer = diese FHEMWEB-Instanz"), "sttDev", "sttRd")+
+          ck("sttId", T("Browser-Kennung anh\u00e4ngen <small>(\u201elicht an [fw_id]\u201c)</small>"))+
         '</div>'+
-        sw("tts", "Sprachantworten", "Liest vor, was FHEM in dieses Reading schreibt.")+
-        '<div class="tl-wxset" data-vcs="tts">'+path("Antwort", "kommt von FHEM", "inDev", "inRd")+'</div>'+
-        '<label>TTS-Ausgabe<select class="tl-ls" data-vc="out">'+
-          '<option value="browser"'+(c.out != "fhem" ? " selected" : "")+'>Dieses Ger\u00e4t (Browser / Fully)</option>'+
-          '<option value="fhem"'+(c.out == "fhem" ? " selected" : "")+'>\u00dcber FHEM (Reading)</option></select></label>'+
-        '<div data-vcs="fhem">'+path("Ausgabe", "Text, den FHEM sprechen soll", "outDev", "outRd")+'</div>'+
+        sw("tts", T("Sprachantworten"), T("Liest vor, was FHEM in dieses Reading schreibt."))+
+        '<div class="tl-wxset" data-vcs="tts">'+path(T("Antwort"), T("kommt von FHEM, Ger\u00e4t leer = diese FHEMWEB-Instanz"), "inDev", "inRd")+'</div>'+
+        T('<label>TTS-Ausgabe<select class="tl-ls" data-vc="out">')+
+          '<option value="browser"'+(c.out != "fhem" ? " selected" : "")+T('>Dieses Ger\u00e4t (Browser / Fully)</option>')+
+          '<option value="fhem"'+(c.out == "fhem" ? " selected" : "")+T('>\u00dcber FHEM (Reading)</option></select></label>')+
+        '<div data-vcs="fhem">'+path(T("Ausgabe"), T("Text, den FHEM sprechen soll, Ger\u00e4t leer = diese FHEMWEB-Instanz"), "outDev", "outRd")+'</div>'+
         '<div class="tl-field" data-vcs="hw">'+
-          (isPc() ? '<label>Aufnahme am PC<select class="tl-ls" data-vc="pcm">'+
-            [["tab", "Einfach (empfohlen)"], ["db", "Verst\u00e4rktes Signal, mehrere Versuche"]].map(function(x){
+          (isPc() ? T('<label>Aufnahme am PC<select class="tl-ls" data-vc="pcm">')+
+            [["tab", T("Einfach (empfohlen)")], ["db", T("Verst\u00e4rktes Signal, mehrere Versuche")]].map(function(x){
               return '<option value="'+x[0]+'"'+(c.pcm == x[0] ? " selected" : "")+'>'+x[1]+'</option>'; }).join("")+'</select></label>' : "")+
-          (canLocal() ? '<label>Spracherkennung<select class="tl-ls" data-vc="stt">'+
-            [["cloud", "Google (Internet)"], ["local", "Auf diesem Ger\u00e4t (ohne Internet)"]].map(function(x){
+          (canLocal() ? T('<label>Spracherkennung<select class="tl-ls" data-vc="stt">')+
+            [["cloud", T("Google (Internet)")], ["local", T("Auf diesem Ger\u00e4t (ohne Internet)")]].map(function(x){
               return '<option value="'+x[0]+'"'+(c.stt == x[0] ? " selected" : "")+'>'+x[1]+'</option>'; }).join("")+
             '</select></label><div class="tl-sub" data-vcstt></div>' : "")+
-          '<label>Antwort auf das Wakeword<select class="tl-ls" data-vc="ack">'+
-            [["ja", "\u201eJa?\u201c sprechen"], ["ton", "Kurzer Ton (schneller)"], ["aus", "Nichts, Mikrofon sofort \u00f6ffnen"]].map(function(x){
+          T('<label>Antwort auf das Wakeword<select class="tl-ls" data-vc="ack">')+
+            [["ja", T("\u201eJa?\u201c sprechen")], ["ton", T("Kurzer Ton (schneller)")], ["aus", T("Nichts, Mikrofon sofort \u00f6ffnen")]].map(function(x){
               return '<option value="'+x[0]+'"'+(c.ack == x[0] ? " selected" : "")+'>'+x[1]+'</option>'; }).join("")+'</select></label>'+
-          '<div class="tl-field" data-vcs="ja">'+rg("micDelay", "Pause nach \u201eJa?\u201c", 0, 3000)+
-            (isFully() ? rg("ttsMin", "Sprechdauer \u201eJa?\u201c (Fully)", 800, 4000) : "")+'</div>'+
-          rg("silence", "Satz fertig nach Stille", 600, 6000)+
+          T('<div class="tl-field" data-vcs="ja">')+rg("micDelay", T("Pause nach \u201eJa?\u201c"), 0, 3000)+
+            (isFully() ? rg("ttsMin", T("Sprechdauer \u201eJa?\u201c (Fully)"), 800, 4000) : "")+'</div>'+
+          rg("silence", T("Satz fertig nach Stille"), 600, 6000)+
         '</div>';
     }
     function bindCard(f) {
@@ -6683,19 +7094,19 @@ var tl = (function($){
         engine().then(function(){ $(f).find("[data-vc=model]").html(modelOpts()); }, function(){});
       $(f).on("click", "[data-vclx]", function(){ try { localStorage.removeItem(LOG); } catch(e) {} logShow(); });
       $(f).on("click", "[data-vclc]", function(){
-        var b = $(this), txt = logHead()+(logGet() || "(noch keine Eintr\u00e4ge)");
-        var ok = function(){ b.text("Kopiert"); setTimeout(function(){ b.text("Kopieren"); }, 2000); };
+        var b = $(this), txt = logHead()+(logGet() || T("(noch keine Eintr\u00e4ge)"));
+        var ok = function(){ b.text(T("Kopiert")); setTimeout(function(){ b.text(T("Kopieren")); }, 2000); };
         var alt = function(){                                // ohne https oder ohne Freigabe: Text markieren und klassisch kopieren
           var x = $(f).find("[data-vclog]").val(txt)[0], r = false;
           x.focus(); x.select();
           try { r = document.execCommand("copy"); } catch(e) {}
-          if(r) { ok(); logShow(); } else b.text("Text ist markiert, bitte selbst kopieren");
+          if(r) { ok(); logShow(); } else b.text(T("Text ist markiert, bitte selbst kopieren"));
         };
         if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, alt); else alt();
       });
       var checkDev = function(k){                            // Tippfehler sofort zeigen
         var h = $(f).find("[data-vch="+k+"]").text("");
-        if(c[k]) fwQuery('$defs{"'+c[k]+'"}?1:0', function(r){ if($.trim(r) === "0") h.text("Ger\u00e4t \u201e"+c[k]+"\u201c gibt es in FHEM nicht."); });
+        if(c[k]) fwQuery('$defs{"'+c[k]+'"}?1:0', function(r){ if($.trim(r) === "0") h.text(T("Ger\u00e4t \u201e")+c[k]+T("\u201c gibt es in FHEM nicht.")); });
       };
       ["espDev", "sttDev", "inDev", "outDev"].forEach(function(k){ if(c[k] != DEF[k]) checkDev(k); });
       $(f).on("input", "input[type=range][data-vc]", function(){ $(f).find("[data-vcv="+$(this).attr("data-vc")+"]").text(this.value+" ms"); });
@@ -6708,10 +7119,11 @@ var tl = (function($){
         if(/(Dev|Rd)$/.test(k)) {
           if(!v && k != "espDev") v = DEF[k];
           if(v && !(/Dev$/.test(k) ? DEVRE : RDRE).test(v)) {
-            $(f).find("[data-vch="+k.replace(/Rd$/, "Dev")+"]").text("Nur Buchstaben, Ziffern, . und _"+(/Rd$/.test(k) ? " sowie - und /" : "")+" \u2013 nicht \u00fcbernommen.");
+            $(f).find("[data-vch="+k.replace(/Rd$/, "Dev")+"]").text(T("Nur Buchstaben, Ziffern, . und _")+(/Rd$/.test(k) ? T(" sowie - und /") : "")+T(" \u2013 nicht \u00fcbernommen."));
             return;
           }
-          this.value = v;
+          if(/Dev$/.test(k) && k != "espDev" && v == self()) v = "";   // eigene Instanz: "automatisch" merken, nicht den Namen
+          this.value = /Dev$/.test(k) ? v || (k == "espDev" ? "" : self()) : v;
         }
         c[k] = v;
         if(k == "model") { c.modelName = $(this).find("option:selected").attr("data-n"); c.strict = null; }
@@ -6737,8 +7149,8 @@ var tl = (function($){
             .sort(function(a, b){ return (at(b) === 0) - (at(a) === 0); });
           box.empty();
           hits.slice(0, 24).forEach(function(x){ $('<button type="button" class="tl-btn tl-mini"></button>').attr({ "data-vcm":x.id, "data-n":x.name }).text(withVer(x.name, x.ver)).appendTo(box); });
-          if(!hits.length || hits.length > 24) $('<span class="tl-sub"></span>').text(hits.length ? "\u2026 "+(hits.length - 24)+" weitere, bitte genauer suchen" : "Nichts gefunden").appendTo(box);
-        }).catch(function(e){ box.text(e.message); });
+          if(!hits.length || hits.length > 24) $('<span class="tl-sub"></span>').text(hits.length ? "\u2026 "+(hits.length - 24)+T(" weitere, bitte genauer suchen") : T("Nichts gefunden")).appendTo(box);
+        }).catch(function(e){ box.text(errT(e.message)); });
       }).on("keydown", "[data-vcq],[data-vc]", function(e){ if(e.key == "Enter") { e.preventDefault(); $(this).trigger("change"); } });
       $(f).on("click", "[data-vcm]", function(){
         c.model = $(this).attr("data-vcm"); c.modelName = $(this).attr("data-n"); c.strict = null; store();
@@ -6779,7 +7191,7 @@ var tl = (function($){
     }
     function upd() {                                   // Symbol passend zum Zustand
       $("#tl-fs").html(ic(isFs() ? "fsout" : "fsin")).toggleClass("active", isFs())
-        .attr("title", isFs() ? "Vollbild beenden" : "Vollbild");
+        .attr("title", isFs() ? T("Vollbild beenden") : T("Vollbild"));
     }
     function apply() {
       document.addEventListener("fullscreenchange", upd);
@@ -6796,7 +7208,7 @@ var tl = (function($){
     room    = $("#content").attr("room");
     sd = parseSd();
     if(rd) sd.tiles = rd;                             // Reading hat Vorrang vor dem Attribut
-    initCfg();
+    initCfg(); setLang();
     applyProfile();                                   // Handy oder Desktop
     lastSaved = savedRaw();                           // geladener Stand = gespeicherter Stand
     if(repaired && store == "file") { lastSaved = null; save(); }   // reparierte Umlaute zurueckschreiben
@@ -6808,9 +7220,9 @@ var tl = (function($){
       document.title = dash.n;
       $('<h2 class="tl-dbtitle"></h2>').text(dash.n).prependTo("#content");
       if(!dash.d.length)
-        $('<div class="tl-dbempty">Dieses Dashboard ist noch leer. \u00d6ffne einen Raum, tippe auf '+
-          '<b>Bearbeiten</b>, w\u00e4hle eine Kachel und hake unter <b>Dashboards</b> \u201e'+esc(dash.n)+
-          '\u201c an.</div>').insertAfter("#content > .tl-dbtitle");
+        $(T('<div class="tl-dbempty">Dieses Dashboard ist noch leer. \u00d6ffne einen Raum, tippe auf ')+
+          T('<b>Bearbeiten</b>, w\u00e4hle eine Kachel und hake unter <b>Dashboards</b>')+(LANG == "en" ? " tick \u201c" : T(" \u201e"))+esc(dash.n)+
+          T('\u201c an.</div>')).insertAfter("#content > .tl-dbtitle");
     }
     loadTouch();                       // vor sortable(), patcht $.ui.mouse
     if(room !== undefined && !params().detail) {
@@ -6822,7 +7234,7 @@ var tl = (function($){
     // keine Kacheln (Detailseite, Listen): sofort zeigen; die Einstellungsseite gibt settingsPage() frei
     if(!$(".tl-groups").length && params().cmd != "style select") revealSoon();
     buildChrome();
-    settingsPage();                                     // "Select style": Skin-Einstellungen wie bei f18
+    settingsPage();                                     // "Select style": Skin-Einstellungen
     gpInput();                                          // Gruppen als Seiten: Wischen / Pfeiltasten
     dashMenu();
     menuIcons();
@@ -6845,7 +7257,7 @@ var tl = (function($){
 
   /*!
    * jQuery UI Touch Punch 0.2.3 \u2013 Copyright 2011-2014, Dave Furfero
-   * Dual licensed under the MIT or GPL Version 2 licenses. (aus f18.js)
+   * Dual licensed under the MIT or GPL Version 2 licenses.
    */
   function loadTouch() {
     if(!$.ui || !$.ui.mouse || $.support.touchPunch) return;
@@ -7042,7 +7454,7 @@ var tl = (function($){
       a.download = "tiles-debug-"+String(name || "seite").replace(/[^\w.-]+/g, "_")+".txt";
       document.body.appendChild(a); a.click();
       setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-      say("Als Datei gespeichert"+kb);
+      say(T("Als Datei gespeichert")+kb);
     };
     var alt = function(){
       var ta = document.createElement("textarea"), ok = false, act = document.activeElement;
@@ -7055,9 +7467,9 @@ var tl = (function($){
       document.removeEventListener("copy", put, true);
       ta.remove();
       if(act && act.focus) act.focus({ preventScroll:true });
-      if(ok) say("Kopiert"+kb); else file();
+      if(ok) say(T("Kopiert")+kb); else file();
     };
-    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function(){ say("Kopiert"+kb); }, alt);
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function(){ say(T("Kopiert")+kb); }, alt);
     else alt();
   }
   // naechster Klick auf eine Kachel = Schnappschuss (Klick loest sonst nichts aus)
@@ -7091,31 +7503,31 @@ var tl = (function($){
     var sec = function(t){ return '<div class="tl-sec">'+t+'</div>'; };
     var d = openDlg(
       '<form method="dialog" class="tl-form tl-ai">'+
-        '<header><div><h3>Assistent &amp; Debug</h3><div class="tl-sub">Aufzeichnung und Skin-Sicherungen</div></div>'+
-          '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
-        sec("Debug-Aufzeichnung")+
-        '<label class="tl-chk"><input type="checkbox" name="rec"'+(DBG.on() ? " checked" : "")+'> Aufzeichnen '+
-          '<small>(letzte 3 Minuten, bleibt beim Raumwechsel an)</small></label>'+
+        T('<header><div><h3>Assistent &amp; Debug</h3><div class="tl-sub">Aufzeichnung und Skin-Sicherungen</div></div>')+
+          T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
+        sec(T("Debug-Aufzeichnung"))+
+        '<label class="tl-chk"><input type="checkbox" name="rec"'+(DBG.on() ? " checked" : "")+T('> Aufzeichnen ')+
+          T('<small>(letzte 3 Minuten, bleibt beim Raumwechsel an)</small></label>')+
         '<div class="tl-dbgstat" aria-live="polite"></div>'+
         '<div class="tl-dbgbtns">'+
-          '<button type="button" class="tl-btn" data-snap>Kachel-Schnappschuss</button>'+
-          '<button type="button" class="tl-btn tl-primary" data-export>Debug-Paket exportieren</button>'+
-          '<button type="button" class="tl-btn" data-clear>Leeren</button></div>'+
-        '<p class="tl-note">Das Paket enth\u00e4lt Ger\u00e4tenamen, Werte, Befehle und deine Skin-Einstellungen - '+
-          'keine Passw\u00f6rter. Gib es nur weiter, wenn du das m\u00f6chtest.</p>'+
-        '<hr>'+sec("Ladezeit-Messung")+
-        '<label class="tl-chk"><input type="checkbox" name="diag"'+(localStorage.getItem("tlDiag") ? " checked" : "")+'> Messen '+
-          '<small>(jeder Seitenaufruf wird protokolliert, ab dem n\u00e4chsten Laden)</small></label>'+
-        '<div class="tl-dbgbtns"><button type="button" class="tl-btn" data-dcopy>Messwerte kopieren</button>'+
-          '<button type="button" class="tl-btn" data-dclear>Leeren</button></div>'+
+          T('<button type="button" class="tl-btn" data-snap>Kachel-Schnappschuss</button>')+
+          T('<button type="button" class="tl-btn tl-primary" data-export>Debug-Paket exportieren</button>')+
+          T('<button type="button" class="tl-btn" data-clear>Leeren</button></div>')+
+        T('<p class="tl-note">Das Paket enth\u00e4lt Ger\u00e4tenamen, Werte, Befehle und deine Skin-Einstellungen - ')+
+          T('keine Passw\u00f6rter. Gib es nur weiter, wenn du das m\u00f6chtest.</p>')+
+        '<hr>'+sec(T("Ladezeit-Messung"))+
+        '<label class="tl-chk"><input type="checkbox" name="diag"'+(localStorage.getItem("tlDiag") ? " checked" : "")+T('> Messen ')+
+          T('<small>(jeder Seitenaufruf wird protokolliert, ab dem n\u00e4chsten Laden)</small></label>')+
+        T('<div class="tl-dbgbtns"><button type="button" class="tl-btn" data-dcopy>Messwerte kopieren</button>')+
+          T('<button type="button" class="tl-btn" data-dclear>Leeren</button></div>')+
         '<div class="tl-note tl-diagst"></div>'+
-        '<hr>'+sec("Skin-Sicherungen")+
-        '<div class="tl-bakbtns"><button type="button" class="tl-btn" data-bak>Sicherung jetzt anlegen</button></div>'+
-        '<div class="tl-baklist"><div class="tl-note">Lade Sicherungen \u2026</div></div>'+
-        '<p class="tl-note">Gesichert werden die Skin-Dateien (JS und CSS) nach <code>.tiles/backup</code>, die 15 neuesten S\u00e4tze bleiben. '+
-          'Vor jedem Wiederherstellen wird der aktuelle Stand automatisch gesichert - das l\u00e4sst sich also immer zur\u00fcckdrehen.</p>'+
-        '<footer><button type="button" class="tl-btn" data-tochat>\u2190 Zum Chat</button><span class="tl-sp"></span>'+
-          '<button type="button" class="tl-btn" data-close="ok">Schlie\u00dfen</button></footer>'+
+        '<hr>'+sec(T("Skin-Sicherungen"))+
+        T('<div class="tl-bakbtns"><button type="button" class="tl-btn" data-bak>Sicherung jetzt anlegen</button></div>')+
+        T('<div class="tl-baklist"><div class="tl-note">Lade Sicherungen \u2026</div></div>')+
+        T('<p class="tl-note">Gesichert werden die Skin-Dateien (JS und CSS) nach <code>.tiles/backup</code>, die 15 neuesten S\u00e4tze bleiben. ')+
+          T('Vor jedem Wiederherstellen wird der aktuelle Stand automatisch gesichert - das l\u00e4sst sich also immer zur\u00fcckdrehen.</p>')+
+        T('<footer><button type="button" class="tl-btn" data-tochat>\u2190 Zum Chat</button><span class="tl-sp"></span>')+
+          T('<button type="button" class="tl-btn" data-close="ok">Schlie\u00dfen</button></footer>')+
       '</form>',
       function(){ unl(); clearInterval(tick); }, { panel:true, side:"right" });
     $(d).on("click", "[data-tochat]", function(){ chatPanel(); });
@@ -7125,9 +7537,9 @@ var tl = (function($){
       L.forEach(function(e){ if(e.k == "err" || (e.k == "con" && e.l == "error") || e.k == "httperr") err++; if(e.k == "ev") ev++; });
       var dur = L.length ? Math.round((Date.now() - L[0].t)/1000) : 0;
       $d.find(".tl-dbgstat").html(DBG.on()
-        ? '<span class="tl-recdot"></span> l\u00e4uft \u00b7 '+L.length+' Eintr\u00e4ge \u00b7 '+dur+' s \u00b7 '+ev+' FHEM-Events \u00b7 '+
-          (err ? '<b class="tl-errc">'+err+' Fehler</b>' : '0 Fehler')+' \u00b7 '+x.snaps.length+' Schnappsch\u00fcsse'
-        : (L.length ? 'aus \u00b7 '+L.length+' Eintr\u00e4ge gespeichert' : 'aus'));
+        ? T('<span class="tl-recdot"></span> l\u00e4uft \u00b7 ')+L.length+T(' Eintr\u00e4ge \u00b7 ')+dur+' s \u00b7 '+ev+T(' FHEM-Events \u00b7 ')+
+          (err ? '<b class="tl-errc">'+err+T(' Fehler</b>') : T('0 Fehler'))+' \u00b7 '+x.snaps.length+T(' Schnappsch\u00fcsse')
+        : (L.length ? T('aus \u00b7 ')+L.length+T(' Eintr\u00e4ge gespeichert') : T('aus')));
       $("#tl-ai").toggleClass("tl-rec", DBG.on());
     };
     var pend = false, unl = DBG.listen(function(){ if(!pend) { pend = true; setTimeout(function(){ pend = false; stat(); }, 400); } });
@@ -7138,70 +7550,70 @@ var tl = (function($){
     var dstat = function(){
       var a = []; try { a = JSON.parse(localStorage.getItem("tl_diag") || "[]"); } catch(e) {}
       var l = a[a.length-1];
-      $d.find(".tl-diagst").text(a.length ? a.length+" Aufrufe gespeichert. Letzter: "+(l.url||"")+" - sichtbar nach "+(l.reveal||"?")+" ms, "+l.lay+" Layouts ("+l.layMs+" ms), "+l.lt+" lange Aufgaben." : "Keine Messwerte.");
+      $d.find(".tl-diagst").text(a.length ? a.length+T(" Aufrufe gespeichert. Letzter: ")+(l.url||"")+T(" - sichtbar nach ")+(l.reveal||"?")+" ms, "+l.lay+T(" Layouts (")+l.layMs+" ms), "+l.lt+T(" lange Aufgaben.") : T("Keine Messwerte."));
     };
     dstat();
     $d.on("change", "[name=diag]", function(){ try { if(this.checked) localStorage.setItem("tlDiag", "1"); else localStorage.removeItem("tlDiag"); } catch(e) {} });
     $d.on("click", "[data-dclear]", function(){ try { localStorage.removeItem("tl_diag"); } catch(e) {} dstat(); });
     $d.on("click", "[data-dcopy]", function(){
-      var b = $(this), t = localStorage.getItem("tl_diag") || "[]", done = function(){ b.text("Kopiert"); setTimeout(function(){ b.text("Messwerte kopieren"); }, 2000); };
-      if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function(){ prompt("Kopieren:", t); });
+      var b = $(this), t = localStorage.getItem("tl_diag") || "[]", done = function(){ b.text(T("Kopiert")); setTimeout(function(){ b.text(T("Messwerte kopieren")); }, 2000); };
+      if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function(){ prompt(T("Kopieren:"), t); });
       else { var ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch(e) {} ta.remove(); }
     });
     $d.on("click", "[data-export]", function(){
       var r = dbgExport(), b = $(this);
-      b.text("Gespeichert: "+Math.round(r.size/1024)+" KB");
-      setTimeout(function(){ b.text("Debug-Paket exportieren"); }, 3000);
+      b.text(T("Gespeichert: ")+Math.round(r.size/1024)+" KB");
+      setTimeout(function(){ b.text(T("Debug-Paket exportieren")); }, 3000);
     });
     var pickEnd = null;
     $d.on("click", "[data-snap]", function(){
       if($(this).hasClass("active") && pickEnd) { pickEnd(); return; }      // nochmal = abbrechen
-      var b = $(this).text("Kachel antippen \u2026 (hier nochmal = abbrechen)").addClass("active");
+      var b = $(this).text(T("Kachel antippen \u2026 (hier nochmal = abbrechen)")).addClass("active");
       if(!$("body").hasClass("tl-pinned")) $("body").removeClass("tl-menu-open");   // Menue gibt die Kacheln frei
       if(isMobile()) $d.addClass("tl-dbgmin");                                   // Handy: Panel klein, Kacheln frei
       pickEnd = pickTile(function(tr){
         $d.removeClass("tl-dbgmin");
         DBG.snap(tileSnap(tr));
-        b.removeClass("active").text("Schnappschuss: "+(tr.getAttribute("data-dev") || "Popup"));
-        setTimeout(function(){ b.text("Kachel-Schnappschuss"); }, 2500);
+        b.removeClass("active").text(T("Schnappschuss: ")+(tr.getAttribute("data-dev") || "Popup"));
+        setTimeout(function(){ b.text(T("Kachel-Schnappschuss")); }, 2500);
         stat();
-      }, function(){ $d.removeClass("tl-dbgmin"); if(b.hasClass("active")) b.removeClass("active").text("Kachel-Schnappschuss"); });
+      }, function(){ $d.removeClass("tl-dbgmin"); if(b.hasClass("active")) b.removeClass("active").text(T("Kachel-Schnappschuss")); });
     });
     // Sicherungen
-    var fmt = function(ts){ return ts.substr(6,2)+"."+ts.substr(4,2)+"."+ts.substr(0,4)+" "+ts.substr(8,2)+":"+ts.substr(10,2)+":"+ts.substr(12,2); };
-    var TAG = { "manuell":"von Hand", "vor-wiederherstellen":"vor Wiederherstellen", "vor-aenderung":"vor \u00c4nderung" };
+    var fmt = function(ts){ return (LANG == "en" ? ts.substr(0,4)+"-"+ts.substr(4,2)+"-"+ts.substr(6,2) : ts.substr(6,2)+"."+ts.substr(4,2)+"."+ts.substr(0,4))+" "+ts.substr(8,2)+":"+ts.substr(10,2)+":"+ts.substr(12,2); };
+    var TAG = { "manuell":T("von Hand"), "vor-wiederherstellen":T("vor Wiederherstellen"), "vor-aenderung":T("vor \u00c4nderung") };
     var loadList = function(){
       Bak.list(function(sets){
         var box = $d.find(".tl-baklist");
-        if(!sets.length) { box.html('<div class="tl-note">Noch keine Sicherung vorhanden.</div>'); return; }
+        if(!sets.length) { box.html(T('<div class="tl-note">Noch keine Sicherung vorhanden.</div>')); return; }
         box.html(sets.map(function(x){
           return '<div class="tl-bak" data-ts="'+x.ts+'"><div><b>'+fmt(x.ts)+'</b> <small>'+esc(TAG[x.tag] || x.tag)+'</small>'+
                  '<div class="tl-note">'+x.files.map(function(f){ return esc(f.f)+" ("+Math.round(f.n/1024)+" KB)"; }).join(", ")+'</div></div>'+
-                 '<button type="button" class="tl-btn tl-mini" data-restore>Wiederherstellen</button></div>';
+                 T('<button type="button" class="tl-btn tl-mini" data-restore>Wiederherstellen</button></div>');
         }).join(""));
       });
     };
     loadList();
     $d.on("click", "[data-bak]", function(){
-      var b = $(this).prop("disabled", true).text("Sichere \u2026");
+      var b = $(this).prop("disabled", true).text(T("Sichere \u2026"));
       Bak.make("manuell", function(r){
-        b.prop("disabled", false).text(/^\d{14} [1-9]/.test(r) ? "Gesichert" : "Fehler: "+r);
-        setTimeout(function(){ b.text("Sicherung jetzt anlegen"); }, 3000);
+        b.prop("disabled", false).text(/^\d{14} [1-9]/.test(r) ? T("Gesichert") : T("Fehler: ")+r);
+        setTimeout(function(){ b.text(T("Sicherung jetzt anlegen")); }, 3000);
         loadList();
       });
     });
     $d.on("click", "[data-restore]", function(){
       var b = $(this), ts = b.closest(".tl-bak").attr("data-ts");
       if(!b.hasClass("tl-armed")) {
-        $d.find("[data-restore].tl-armed").removeClass("tl-armed tl-danger").text("Wiederherstellen");
-        b.addClass("tl-armed tl-danger").text("Wirklich? Nochmal klicken");
-        setTimeout(function(){ b.removeClass("tl-armed tl-danger").text("Wiederherstellen"); }, 4000);
+        $d.find("[data-restore].tl-armed").removeClass("tl-armed tl-danger").text(T("Wiederherstellen"));
+        b.addClass("tl-armed tl-danger").text(T("Wirklich? Nochmal klicken"));
+        setTimeout(function(){ b.removeClass("tl-armed tl-danger").text(T("Wiederherstellen")); }, 4000);
         return;
       }
-      b.prop("disabled", true).text("Stelle wieder her \u2026");
+      b.prop("disabled", true).text(T("Stelle wieder her \u2026"));
       Bak.restore(ts, function(r){
-        if(/^OK [1-9]/.test(r)) { b.text("Fertig - lade neu \u2026"); DBG.add("restore", { ts:ts }); reloadFresh(); }
-        else { b.prop("disabled", false).removeClass("tl-armed tl-danger").text("Fehler: "+(r || "keine Antwort")); }
+        if(/^OK [1-9]/.test(r)) { b.text(T("Fertig - lade neu \u2026")); DBG.add("restore", { ts:ts }); reloadFresh(); }
+        else { b.prop("disabled", false).removeClass("tl-armed tl-danger").text(T("Fehler: ")+(r || T("keine Antwort"))); }
       });
     });
     return d;
@@ -7377,7 +7789,7 @@ var tl = (function($){
                   "\nFenster: "+innerWidth+"x"+innerHeight+"\nDebug-Aufzeichnung: "+(DBG.on() ? "an ("+ne+" JS-Fehler)" : "aus")+
                   "\nKacheln ("+tiles.length+"):\n"+tiles.join("\n")));
       case "skin_debug":
-        if(!DBG.on() && !DBG.data().log.length) return cb("Die Debug-Aufzeichnung ist aus. Bitte den Benutzer, sie ueber 'Debug & Sicherungen' unten im Chat einzuschalten und das Problem nachzustellen.");
+        if(!DBG.on() && !DBG.data().log.length) return cb("Die Debug-Aufzeichnung ist aus. Bitte den Benutzer, sie ueber '"+(LANG == "en" ? "Debug & backups" : "Debug & Sicherungen")+"' unten im Chat einzuschalten und das Problem nachzustellen.");
         var ks = (a.kinds || "").split(/[\s,]+/).filter(Boolean), lim = Date.now() - (+a.seconds || 180)*1000;
         var L = DBG.data().log.filter(function(e){
           if(e.t < lim) return false;
@@ -7438,7 +7850,7 @@ var tl = (function($){
       var devs = $(".tl-groups tr.tl-tile").map(function(){ return this.getAttribute("data-dev"); }).get();
       return "Du bist Claude und direkt in den FHEM-Skin \"tiles\" eingebaut. Du hilfst dem Benutzer bei seiner FHEM-Hausautomation: "+
         "Geraete verstehen, Automatisierungen (notify, DOIF, at, watchdog, sequence) planen und anlegen, Fehler suchen, und beim Skin selbst (Layout, Zappeln, Darstellung).\n"+
-        "Antworte auf Deutsch, sehr kurz (wenige Saetze, keine langen Erklaerungen). Nutze die Lese-Werkzeuge selbststaendig, bevor du Annahmen triffst, und nenne Zahlen/Namen aus den Ergebnissen.\n"+
+        "Antworte "+(LANG == "en" ? "immer auf Englisch (die Oberflaeche ist auf Englisch gestellt)" : "auf Deutsch")+", sehr kurz (wenige Saetze, keine langen Erklaerungen). Nutze die Lese-Werkzeuge selbststaendig, bevor du Annahmen triffst, und nenne Zahlen/Namen aus den Ergebnissen.\n"+
         "Aendern darfst du nur ueber die Werkzeuge fhem_command, file_write, fhem_file_write bzw. skin_css_try. Jeder Aufruf erscheint beim Benutzer als Karte mit OK-/Ablehnen-Knopf - "+
         "DAS ist die letzte Bestaetigung. Aendere aber NIE von dir aus: Schlage zuerst in ein bis zwei Saetzen vor, was du tun willst und warum, und frag, ob du es machen sollst. "+
         "Erst wenn der Benutzer zustimmt ('ja', 'mach', 'ok') oder etwas ausdruecklich verlangt, rufe das Werkzeug auf. Schreibe Befehle nicht als Codeblock in den Text. "+
@@ -7465,11 +7877,11 @@ var tl = (function($){
       parts.forEach(function(p, i){
         if(i % 2) {
           var code = p.replace(/^[\w-]*\n/, "");
-          h += '<pre class="tl-aicode">'+esc(code)+'</pre><div class="tl-aicodeb"><button type="button" class="tl-btn tl-mini" data-copy>Kopieren</button></div>';
+          h += '<pre class="tl-aicode">'+esc(code)+T('</pre><div class="tl-aicodeb"><button type="button" class="tl-btn tl-mini" data-copy>Kopieren</button></div>');
           var done0 = md.cmds && md.ran && md.ran[$.trim(code)];
-          if(done0) h += '<div class="tl-aicodeb"><div class="tl-aicard-s '+(/^Alle/.test(done0) ? "tl-ok" : "tl-no")+'">'+esc(done0)+'</div></div>';
+          if(done0) h += '<div class="tl-aicodeb"><div class="tl-aicard-s '+(/^Alle/.test(done0) ? "tl-ok" : "tl-no")+'">'+esc(resT(done0))+'</div></div>';
           else if(md.cmds && isFhem(code)) h += '<div class="tl-aicodeb"><button type="button" class="tl-btn tl-mini" data-runcode>'+ic("m-code")+
-                                          ' Ausf\u00fchren ('+rawLines(code).length+')</button></div>';
+                                          T(' Ausf\u00fchren (')+rawLines(code).length+')</button></div>';
           return;
         }
         if(i > 0) p = p.replace(/^\n+/, "");                       // kein Leerraum direkt nach Codebloecken
@@ -7496,36 +7908,36 @@ var tl = (function($){
                fhem_define:"Ger\u00e4t anlegen/\u00e4ndern", file_list:"Dateien", file_read:"Datei lesen", file_write:"Datei schreiben", fhem_file_list:"/opt/fhem: Dateien", fhem_file_read:"/opt/fhem: Datei lesen", fhem_file_write:"/opt/fhem: Datei schreiben" };
     var toolLine = function(b){
       var a = b.input || {}, arg = a.devspec || a.name || a.pattern || a.dev || a.filter || a.kinds || "";
-      return '<div class="tl-aitool">'+ic("m-code")+'<span>'+esc(TL[b.name] || b.name)+(arg ? ': <code>'+esc(String(arg).slice(0, 80))+'</code>' : "")+'</span></div>';
+      return '<div class="tl-aitool">'+ic("m-code")+'<span>'+esc(T(TL[b.name] || b.name))+(arg ? ': <code>'+esc(String(arg).slice(0, 80))+'</code>' : "")+'</span></div>';
     };
     var card = function(b, res){
       var a = b.input || {}, isCss = b.name == "skin_css_try";
       if(b.name == "file_write" || b.name == "fhem_file_write") return fcard(b, res);
       if(b.name == "fhem_define") a = $.extend({}, a, { command:buildDefine(a) });   // Karte zeigt den echten Block
-      var h = '<div class="tl-aicard" data-id="'+esc(b.id)+'"><div class="tl-aicard-h">'+(isCss ? ic("m-palette")+" CSS live testen" : b.name == "fhem_define" ? ic("m-code")+" Ger\u00e4t "+esc(a.name || "")+" anlegen/\u00e4ndern ("+rawLines(a.command).length+" Befehl"+(rawLines(a.command).length > 1 ? "e" : "")+")" : ic("m-code")+" FHEM-Befehl"+(rawLines(a.command).length > 1 ? "e ("+rawLines(a.command).length+")" : ""))+'</div>'+
+      var h = '<div class="tl-aicard" data-id="'+esc(b.id)+'"><div class="tl-aicard-h">'+(isCss ? ic("m-palette")+T(" CSS live testen") : b.name == "fhem_define" ? ic("m-code")+T(" Ger\u00e4t ")+esc(a.name || "")+T(" anlegen/\u00e4ndern (")+rawLines(a.command).length+" "+T(rawLines(a.command).length > 1 ? "Befehle" : "Befehl")+")" : ic("m-code")+" "+T(rawLines(a.command).length > 1 ? "FHEM-Befehle" : "FHEM-Befehl")+(rawLines(a.command).length > 1 ? " ("+rawLines(a.command).length+")" : ""))+'</div>'+
               '<div class="tl-aicard-r">'+esc(a.reason || "")+'</div><pre>'+esc(isCss ? a.css : a.command)+'</pre>';
       var nL = isCss ? 0 : rawLines(a.command).length;
-      if(res === undefined && st.wait && st.wait.b.id == b.id && st.wait.running) h += '<div class="tl-aicard-s tl-run"><span class="tl-aispin"></span> '+esc(st.phase || "L\u00e4uft \u2026")+'</div>';
-      else if(res === undefined) h += '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-ok>'+(isCss ? "Live testen" : nL > 1 ? "Alle "+nL+" ausf\u00fchren" : "Ausf\u00fchren")+'</button>'+
-                                 '<button type="button" class="tl-btn" data-no>Ablehnen</button></div>';
-      else h += '<div class="tl-aicard-s '+(/^abgelehnt|^gesperrt|^abgebrochen/i.test(res) ? "tl-no" : "tl-ok")+'">'+esc(clip(res, 600))+'</div>'+
-                (isCss && st.css[b.id] ? '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-mini" data-undo>R\u00fcckg\u00e4ngig</button></div>' : "");
+      if(res === undefined && st.wait && st.wait.b.id == b.id && st.wait.running) h += '<div class="tl-aicard-s tl-run"><span class="tl-aispin"></span> '+esc(st.phase || T("L\u00e4uft \u2026"))+'</div>';
+      else if(res === undefined) h += '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-ok>'+(isCss ? T("Live testen") : nL > 1 ? T("Alle ")+nL+T(" ausf\u00fchren") : T("Ausf\u00fchren"))+'</button>'+
+                                 T('<button type="button" class="tl-btn" data-no>Ablehnen</button></div>');
+      else h += '<div class="tl-aicard-s '+(/^abgelehnt|^gesperrt|^abgebrochen/i.test(res) ? "tl-no" : "tl-ok")+'">'+esc(resT(clip(res, 600)))+'</div>'+
+                (isCss && st.css[b.id] ? T('<div class="tl-aicard-b"><button type="button" class="tl-btn tl-mini" data-undo>R\u00fcckg\u00e4ngig</button></div>') : "");
       return h+'</div>';
     };
     var fcard = function(b, res){
       var a = b.input || {}, c = String(a.content || ""), kb = (c.length/1024).toFixed(1);
       var fh = b.name == "fhem_file_write", skin = !fh && (/^tiles(style)?\.(js|css)$/i.test(a.name || "") || (a.name || "") == $("script[src*='/pgm2/']").last().attr("src"));
-      var h = '<div class="tl-aicard" data-id="'+esc(b.id)+'"><div class="tl-aicard-h">'+ic("m-code")+' Datei schreiben: '+esc((fh ? "/opt/fhem/" : "")+(a.name || "?"))+
+      var h = '<div class="tl-aicard" data-id="'+esc(b.id)+'"><div class="tl-aicard-h">'+ic("m-code")+T(' Datei schreiben: ')+esc((fh ? "/opt/fhem/" : "")+(a.name || "?"))+
               ' <small>('+kb+' KB)</small></div><div class="tl-aicard-r">'+esc(a.reason || "")+'</div>'+
-              (skin ? '<div class="tl-aicard-r tl-warn">Skin-Datei! Vorher wird gesichert - zur\u00fcck \u00fcber \u201eDebug &amp; Sicherungen\u201c.</div>' : "")+
-              '<details><summary>Inhalt anzeigen ('+c.split("\n").length+' Zeilen)</summary><pre>'+esc(c)+'</pre></details>';
-      if(res === undefined && st.wait && st.wait.b.id == b.id && st.wait.running) h += '<div class="tl-aicard-s tl-run"><span class="tl-aispin"></span> Schreibe \u2026</div>';
-      else if(res === undefined) h += '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-ok>Schreiben</button>'+
-                                      '<button type="button" class="tl-btn" data-no>Ablehnen</button></div>';
-      else h += '<div class="tl-aicard-s '+(/^abgelehnt|^gesperrt|^abgebrochen|^FEHLER|^Ungueltig/i.test(res) ? "tl-no" : "tl-ok")+'">'+esc(clip(res, 400))+'</div>'+
+              (skin ? T('<div class="tl-aicard-r tl-warn">Skin-Datei! Vorher wird gesichert - zur\u00fcck \u00fcber \u201eDebug &amp; Sicherungen\u201c.</div>') : "")+
+              T('<details><summary>Inhalt anzeigen (')+c.split("\n").length+T(' Zeilen)</summary><pre>')+esc(c)+'</pre></details>';
+      if(res === undefined && st.wait && st.wait.b.id == b.id && st.wait.running) h += T('<div class="tl-aicard-s tl-run"><span class="tl-aispin"></span> Schreibe \u2026</div>');
+      else if(res === undefined) h += T('<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-ok>Schreiben</button>')+
+                                      T('<button type="button" class="tl-btn" data-no>Ablehnen</button></div>');
+      else h += '<div class="tl-aicard-s '+(/^abgelehnt|^gesperrt|^abgebrochen|^FEHLER|^Ungueltig/i.test(res) ? "tl-no" : "tl-ok")+'">'+esc(resT(clip(res, 400)))+'</div>'+
                 (/^Geschrieben/.test(res) && /Neue Datei/.test(res) && /^fhemweb_.*\.js$/i.test(a.name || "")
-                  ? '<div class="tl-aicard-r tl-note">Neues Widget: FHEMWEB l\u00e4dt es erst nach einem FHEM-Neustart.</div>'
-                  : /^Geschrieben/.test(res) ? '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-mini" data-reload>Seite neu laden</button></div>' : "");
+                  ? T('<div class="tl-aicard-r tl-note">Neues Widget: FHEMWEB l\u00e4dt es erst nach einem FHEM-Neustart.</div>')
+                  : /^Geschrieben/.test(res) ? T('<div class="tl-aicard-b"><button type="button" class="tl-btn tl-mini" data-reload>Seite neu laden</button></div>') : "");
       return h+'</div>';
     };
     var results = function(){                    // tool_use_id -> Ergebnistext
@@ -7543,12 +7955,12 @@ var tl = (function($){
           if(i > 0) md.ran[$.trim(body.slice(0, i))] = body.slice(i + 12);
         }
       });
-      if(!st.msgs.length) h = '<div class="tl-aiempty"><b>Frag mich etwas zu deinem FHEM.</b><br>z.B. <i>\u201eWie viele notify steuern Licht?\u201c</i>, '+
-                              '<i>\u201eBrauche ich daf\u00fcr ein DOIF?\u201c</i> oder <i>\u201eWarum zappelt die Kachel X?\u201c</i><br><br>'+
-                              '<small>Lesen darf ich selbst. Jede \u00c4nderung zeige ich dir vorher - sie l\u00e4uft erst nach deinem OK.</small></div>';
+      if(!st.msgs.length) h = T('<div class="tl-aiempty"><b>Frag mich etwas zu deinem FHEM.</b><br>z.B. <i>\u201eWie viele notify steuern Licht?\u201c</i>, ')+
+                              T('<i>\u201eBrauche ich daf\u00fcr ein DOIF?\u201c</i> oder <i>\u201eWarum zappelt die Kachel X?\u201c</i><br><br>')+
+                              T('<small>Lesen darf ich selbst. Jede \u00c4nderung zeige ich dir vorher - sie l\u00e4uft erst nach deinem OK.</small></div>');
       st.msgs.forEach(function(x){
         if(x.role == "user") {
-          if(typeof x.content == "string") h += '<div class="tl-aimsg tl-aiu">'+esc(x.content).replace(/\n/g, "<br>")+'</div>';
+          if(typeof x.content == "string") h += '<div class="tl-aimsg tl-aiu">'+esc(resT(x.content)).replace(/\n/g, "<br>")+'</div>';
           else {
             var chips = "", txt = "", an = "";
             x.content.forEach(function(c){
@@ -7557,7 +7969,7 @@ var tl = (function($){
               else if(c.type == "text") {
                 var m0 = /^\[(Anhang|Datei): ([^\]\n]+)\]/.exec(c.text);
                 if(m0) { an = m0[2]; if(m0[1] == "Datei") chips += '<span class="tl-aichip">'+ic("m-file")+'<span>'+esc(m0[2])+'</span></span>'; }
-                else if(c.text == GONE) chips += '<span class="tl-aichip tl-gone">'+ic("m-file")+'<span>Anhang (nach Neuladen weg)</span></span>';
+                else if(c.text == GONE) chips += '<span class="tl-aichip tl-gone">'+ic("m-file")+T('<span>Anhang (nach Neuladen weg)</span></span>');
                 else txt += (txt ? "<br>" : "")+esc(c.text).replace(/\n/g, "<br>");
               }
             });
@@ -7578,20 +7990,20 @@ var tl = (function($){
       if(st.live) (st.live.content || []).forEach(function(c){
         if(!c) return;
         if(c.type == "text" && c.text) h += '<div class="tl-aimsg tl-aia tl-ailive">'+md(c.text)+'</div>';
-        else if(c.type == "tool_use") h += '<div class="tl-aitool">'+ic("m-code")+'<span>'+esc(TL[c.name] || c.name)+' \u2026</span></div>';
+        else if(c.type == "tool_use") h += '<div class="tl-aitool">'+ic("m-code")+'<span>'+esc(T(TL[c.name] || c.name))+' \u2026</span></div>';
       });
       if(st.busy && !(st.live && st.live.content.some(function(c){ return c && c.type == "text" && c.text; })))
         h += '<div class="tl-aimsg tl-aia tl-aibusy"><span></span><span></span><span></span></div>';
       var lastM = st.msgs[st.msgs.length - 1];
       var orphan = !st.busy && !st.wait && lastM && lastM.role == "user";
-      if(st.err || orphan) h += '<div class="tl-aierr">'+esc(st.err || "Die Antwort fehlt (Verbindung unterbrochen oder Seite neu geladen).")+
-                                (orphan ? ' <button type="button" class="tl-btn tl-mini" data-retry>Nochmal versuchen</button>' : "")+'</div>';
+      if(st.err || orphan) h += '<div class="tl-aierr">'+esc(st.err || T("Die Antwort fehlt (Verbindung unterbrochen oder Seite neu geladen)."))+
+                                (orphan ? T(' <button type="button" class="tl-btn tl-mini" data-retry>Nochmal versuchen</button>') : "")+'</div>';
       var box = st.ui.find(".tl-ailog"), atEnd = box[0].scrollHeight - box[0].scrollTop - box[0].clientHeight < 80;
       box.html(h);
       if(atEnd || st.busy) box[0].scrollTop = box[0].scrollHeight;
       st.ui.find("[data-send]").prop("disabled", st.busy || !!st.wait);
       stat();
-      st.ui.find("textarea").attr("placeholder", st.wait ? "Erst die Karte best\u00e4tigen/ablehnen" : "Nachricht an Claude \u2026");
+      st.ui.find("textarea").attr("placeholder", st.wait ? T("Erst die Karte best\u00e4tigen/ablehnen") : T("Nachricht an Claude \u2026"));
     };
 
     // ------------------------------------------------ Ablauf
@@ -7638,8 +8050,8 @@ var tl = (function($){
           var j = null; try { j = JSON.parse(t); } catch(e) {}
           var m = (j && j.error && j.error.message) || t.slice(0, 200);
           if(r.status == 400 && /^messages\./.test(m)) { var e4 = new Error(m); e4.hist = true; throw e4; }   // Verlauf-Format
-          throw new Error(r.status == 401 ? "API-Key ung\u00fcltig ("+m+")" : r.status == 429 ? "Zu viele Anfragen / Limit erreicht: "+m :
-                          r.status == 529 ? "Claude ist gerade \u00fcberlastet - bitte gleich nochmal." : "Fehler "+r.status+": "+m);
+          throw new Error(r.status == 401 ? T("API-Key ung\u00fcltig (")+m+")" : r.status == 429 ? T("Zu viele Anfragen / Limit erreicht: ")+m :
+                          r.status == 529 ? T("Claude ist gerade \u00fcberlastet - bitte gleich nochmal.") : T("Fehler ")+r.status+": "+m);
         });
         var msg = { content:[], stop:null };
         var handle = function(j){
@@ -7647,9 +8059,9 @@ var tl = (function($){
           switch(j.type) {
           case "content_block_start":
             c = $.extend({}, j.content_block);
-            if(c.type == "tool_use") { c._j = ""; c.input = {}; phase("Claude bereitet vor: "+(TL[c.name] || c.name)+" \u2026"); }
-            if(c.type == "text") { c.text = c.text || ""; phase("Claude schreibt \u2026"); }
-            if(c.type == "thinking") { c.thinking = c.thinking || ""; c.signature = c.signature || ""; phase("Claude \u00fcberlegt \u2026"); }
+            if(c.type == "tool_use") { c._j = ""; c.input = {}; phase(T("Claude bereitet vor: ")+T(TL[c.name] || c.name)+" \u2026"); }
+            if(c.type == "text") { c.text = c.text || ""; phase(T("Claude schreibt \u2026")); }
+            if(c.type == "thinking") { c.thinking = c.thinking || ""; c.signature = c.signature || ""; phase(T("Claude \u00fcberlegt \u2026")); }
             msg.content[j.index] = c; break;
           case "content_block_delta":
             c = msg.content[j.index]; if(!c) break;
@@ -7663,7 +8075,7 @@ var tl = (function($){
             if(c && c.type == "tool_use") { try { c.input = c._j ? JSON.parse(c._j) : {}; } catch(e) { c.input = {}; } delete c._j; }
             break;
           case "message_delta": msg.stop = j.delta && j.delta.stop_reason; break;
-          case "error": throw new Error((j.error && j.error.message) || "Fehler im Datenstrom");
+          case "error": throw new Error((j.error && j.error.message) || T("Fehler im Datenstrom"));
           }
           onMsg(msg);
         };
@@ -7701,7 +8113,7 @@ var tl = (function($){
     var step = function(retry){
       if(!retry) st.repaired = false;
       st.busy = true; st.err = ""; st.cancel = false; st.p0 = Date.now();
-      phase("Claude denkt nach \u2026");
+      phase(T("Claude denkt nach \u2026"));
       render();
       DBG.add("ai", { a:"call", n:st.msgs.length });
       call(function(m){ st.live = m; renderSoon(); }).then(function(m){
@@ -7709,15 +8121,15 @@ var tl = (function($){
         var content = m.content.filter(function(c){
           return c && !(c.type == "text" && !$.trim(c.text)) && !(c.type == "thinking" && !(c.thinking && c.signature));
         });
-        if(!content.length) return finish("Leere Antwort von Claude.");
+        if(!content.length) return finish(T("Leere Antwort von Claude."));
         st.msgs.push({ role:"assistant", content:content }); keep();
         var uses = content.filter(function(c){ return c.type == "tool_use"; });
-        if(m.stop == "max_tokens") st.err = "Antwort war zu lang und wurde abgeschnitten. Antwortlänge in den Chat-Einstellungen (Zahnrad) erhöhen.";
+        if(m.stop == "max_tokens") st.err = T("Antwort war zu lang und wurde abgeschnitten. Antwortlänge in den Chat-Einstellungen (Zahnrad) erhöhen.");
         if(!uses.length) { var e0 = st.err; finish(); st.err = e0; render(); return; }
         var res = [], i = 0;
         var abort = function(){                          // Stopp waehrend Werkzeugen: Rest als abgebrochen
           uses.slice(i).forEach(function(u){ res.push({ type:"tool_result", tool_use_id:u.id, content:"abgebrochen vom Benutzer" }); });
-          st.msgs.push({ role:"user", content:res }); keep(); finish("Gestoppt.");
+          st.msgs.push({ role:"user", content:res }); keep(); finish(T("Gestoppt."));
         };
         var next = function(){
           if(st.cancel) return abort();
@@ -7726,13 +8138,13 @@ var tl = (function($){
           var done = function(out){ res.push({ type:"tool_result", tool_use_id:b.id, content:String(out) }); next(); };
           if(!WRITE[b.name]) {
             var a0 = b.input || {}, arg = a0.devspec || a0.name || a0.pattern || a0.dev || a0.filter || "";
-            phase("Liest: "+(TL[b.name] || b.name)+(arg ? " \u201e"+String(arg).slice(0, 40)+"\u201c" : "")+" \u2026");
+            phase(T("Liest: ")+T(TL[b.name] || b.name)+(arg ? T(" \u201e")+String(arg).slice(0, 40)+T("\u201c") : "")+" \u2026");
             render(); return run(b.name, b.input, done);
           }
           if(b.name == "fhem_define" && (!/^[\w.\-]+$/.test((b.input || {}).name || "") || !/^\w+$/.test((b.input || {}).type || "")))
             return done("Ungueltiger Name oder Typ.");
           if(/^fhem_(command|define)$/.test(b.name) && BLOCK.test(cmdOf(b))) return done("Gesperrt: shutdown/restart/rereadcfg sind im Chat nicht erlaubt.");
-          st.busy = false; st.phase = "Wartet auf dein OK"; st.p0 = Date.now();
+          st.busy = false; st.phase = T("Wartet auf dein OK"); st.p0 = Date.now();
           st.wait = { b:b, done:function(out){ st.wait = null; st.busy = true; done(out); } };
           render();
         };
@@ -7746,8 +8158,8 @@ var tl = (function($){
           clean(); keep();
           return step(true);
         }
-        var msg = e && e.name == "AbortError" ? (st.stalled ? "Keine Antwort mehr seit "+Math.round(STALL/1000)+" s - Verbindung abgebrochen?" : "Gestoppt.")
-                                              : (e && e.message == "Failed to fetch" ? "Keine Verbindung zu Claude (Internet/Netzwerk?)." : (e.message || String(e)));
+        var msg = e && e.name == "AbortError" ? (st.stalled ? T("Keine Antwort mehr seit ")+Math.round(STALL/1000)+T(" s - Verbindung abgebrochen?") : T("Gestoppt."))
+                                              : (e && e.message == "Failed to fetch" ? T("Keine Verbindung zu Claude (Internet/Netzwerk?).") : (e.message || String(e)));
         st.stalled = false;
         finish(msg);
       });
@@ -7756,7 +8168,7 @@ var tl = (function($){
       if(!st.busy) return;
       st.cancel = true;
       if(st.ctl) try { st.ctl.abort(); } catch(e) {}
-      phase("Stoppe \u2026");
+      phase(T("Stoppe \u2026"));
     };
     // Statuszeile + Waechter (laeuft nur, solange gearbeitet wird)
     var stat = function(){
@@ -7769,7 +8181,7 @@ var tl = (function($){
       var idle = st.busy && st.ctl ? Math.round((Date.now() - st.lastByte)/1000) : 0;
       el.prop("hidden", false).toggleClass("tl-aiwaitok", !!st.wait);
       el.find(".tl-aistat-t").text(st.phase || "");
-      el.find(".tl-aistat-s").text(sec+" s"+(idle >= 15 ? " \u00b7 seit "+idle+" s keine Daten" : ""));
+      el.find(".tl-aistat-s").text(sec+" s"+(idle >= 15 ? T(" \u00b7 seit ")+idle+T(" s keine Daten") : ""));
       el.find("[data-stop]").prop("hidden", !st.busy || !!(st.wait && st.wait.running));
       if(st.wait && st.wait.running) st.ui.find(".tl-aicard .tl-run").html('<span class="tl-aispin"></span> '+esc(st.phase || ""));
     };
@@ -7784,7 +8196,7 @@ var tl = (function($){
       text = $.trim(text);
       var att = st.att.splice(0);
       if((!text && !att.length) || st.busy || st.wait) { st.att = att.concat(st.att); return; }
-      if(!text) text = att.length > 1 ? "Siehe Anh\u00e4nge." : "Siehe Anhang.";
+      if(!text) text = att.length > 1 ? T("Siehe Anh\u00e4nge.") : T("Siehe Anhang.");
       var blocks = [];
       att.forEach(function(a){
         if(a.kind == "text") { blocks.push({ type:"text", text:"[Datei: "+a.name+"]\n```\n"+a.data+"\n```" }); return; }
@@ -7812,22 +8224,22 @@ var tl = (function($){
       return btoa(s0);
     };
     var addFile = function(f){
-      if(st.att.length >= 6) return attErr("H\u00f6chstens 6 Anh\u00e4nge pro Nachricht.");
+      if(st.att.length >= 6) return attErr(T("H\u00f6chstens 6 Anh\u00e4nge pro Nachricht."));
       var name = f.name || "bild.png";
       if(/^image\/(jpeg|png|gif|webp)$/.test(f.type) || (/^image\//.test(f.type) && !/svg/.test(f.type))) return addImage(f, name);
       if(f.type == "application/pdf" || /\.pdf$/i.test(name)) {
-        if(f.size > 10e6) return attErr(name+": PDF zu gro\u00df (max. 10 MB).");
+        if(f.size > 10e6) return attErr(name+T(": PDF zu gro\u00df (max. 10 MB)."));
         return f.arrayBuffer().then(function(buf){ st.att.push({ kind:"pdf", name:name, size:f.size, data:b64(buf) }); renderAtt(); });
       }
       if(TXT.test(name) || /^text\//.test(f.type) || /svg|json|xml|javascript/.test(f.type)) {
-        if(f.size > 2e6) return attErr(name+": Datei zu gro\u00df (max. 2 MB).");
+        if(f.size > 2e6) return attErr(name+T(": Datei zu gro\u00df (max. 2 MB)."));
         return f.text().then(function(t){
           var MAX = 150000;
           st.att.push({ kind:"text", name:name, size:f.size, data:t.length > MAX ? t.slice(0, MAX)+"\n\u2026 (gek\u00fcrzt, "+t.length+" Zeichen)" : t });
           renderAtt();
         });
       }
-      attErr(name+": Dieses Format kann ich nicht lesen (Bilder, PDF und Textdateien gehen).");
+      attErr(name+T(": Dieses Format kann ich nicht lesen (Bilder, PDF und Textdateien gehen)."));
     };
     // Fotos verkleinern: lange Seite max. 1568 px (mehr nutzt Claude nicht), JPEG
     var addImage = function(f, name){
@@ -7845,7 +8257,7 @@ var tl = (function($){
         var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
         done(c.toDataURL("image/jpeg", 0.85).split(",")[1], "image/jpeg");
       };
-      img.onerror = function(){ URL.revokeObjectURL(url); attErr(name+": Bild l\u00e4sst sich nicht lesen."); };
+      img.onerror = function(){ URL.revokeObjectURL(url); attErr(name+T(": Bild l\u00e4sst sich nicht lesen.")); };
       img.src = url;
     };
     var attErr = function(m){ st.attMsg = m; renderAtt(); setTimeout(function(){ if(st.attMsg == m) { st.attMsg = ""; renderAtt(); } }, 5000); };
@@ -7856,7 +8268,7 @@ var tl = (function($){
       box.html(st.att.map(function(a, i){
         return '<span class="tl-aichip">'+(a.kind == "image" ? '<img src="'+a.thumb+'" alt="">' : ic("m-file"))+
                '<span>'+esc(a.name)+' <small>'+kb(a.size)+'</small></span>'+
-               '<button type="button" data-attx="'+i+'" aria-label="Entfernen">'+ic("x")+'</button></span>';
+               '<button type="button" data-attx="'+i+T('" aria-label="Entfernen">')+ic("x")+'</button></span>';
       }).join("")+(st.attMsg ? '<span class="tl-aiatterr">'+esc(st.attMsg)+'</span>' : "")).prop("hidden", !st.att.length && !st.attMsg);
       st.ui.find("[data-send]").prop("disabled", st.busy || !!st.wait);
     };
@@ -7868,7 +8280,7 @@ var tl = (function($){
       var b = w.b, a = b.input || {};
       if(b.name == "fhem_define") a = $.extend({}, a, { command:buildDefine(a) });
       st.p0 = Date.now();
-      if(ok) { w.running = true; st.busy = true; st.phase = "F\u00fchrt aus \u2026"; render(); }
+      if(ok) { w.running = true; st.busy = true; st.phase = T("F\u00fchrt aus \u2026"); render(); }
       if(!ok) { DBG.add("ai", { a:"abgelehnt", c:DBG.cut(a.command || a.css, 200) }); return w.done("Abgelehnt vom Benutzer."); }
       if(b.name == "fhem_file_write") {
         if(!FHEMOK()) return w.done("Abgebrochen: Zugriff auf /opt/fhem ist aus.");
@@ -7902,7 +8314,7 @@ var tl = (function($){
       var nxt = function(){
         if(k >= L.length) return w.done(L.length > 1 ? "Alle "+L.length+" Befehle ausgefuehrt, keine Fehler." : "Ausgefuehrt (keine Ausgabe = OK).");
         var c = L[k++];
-        st.phase = "F\u00fchrt aus"+(L.length > 1 ? " "+k+"/"+L.length : "")+": "+c.slice(0, 50)+" \u2026"; stat();
+        st.phase = T("F\u00fchrt aus")+(L.length > 1 ? " "+k+"/"+L.length : "")+": "+c.slice(0, 50)+" \u2026"; stat();
         fhemPost(c, function(r){
           r = r == null ? "FEHLER: keine Antwort von FHEM" : $.trim(r);
           if(r === "") return nxt();
@@ -7918,21 +8330,21 @@ var tl = (function($){
     var settings = function(needKey){
       var box = st.ui.find(".tl-aiset");
       box.html(
-        (needKey ? '<p class="tl-note"><b>Einmalig:</b> Damit ich antworten kann, brauche ich einen API-Key aus der Claude Console. '+
-                   'Er bleibt nur in diesem Browser auf diesem Ger\u00e4t - nicht in FHEM. Setz dort am besten ein Ausgabenlimit.</p>' : "")+
-        '<label>API-Key<input type="password" name="key" autocomplete="off" placeholder="sk-ant-\u2026" value="'+esc(lsg2("tl_ai_key", ""))+'"></label>'+
-        '<label>Modell<select name="model">'+MODELS.map(function(m){ return '<option value="'+m[0]+'"'+(lsg2("tl_ai_model", MODELS[0][0]) == m[0] ? " selected" : "")+'>'+m[1]+'</option>'; }).join("")+
+        (needKey ? T('<p class="tl-note"><b>Einmalig:</b> Damit ich antworten kann, brauche ich einen API-Key aus der Claude Console. ')+
+                   T('Er bleibt nur in diesem Browser auf diesem Ger\u00e4t - nicht in FHEM. Setz dort am besten ein Ausgabenlimit.</p>') : "")+
+        T('<label>API-Key<input type="password" name="key" autocomplete="off" placeholder="sk-ant-\u2026" value="')+esc(lsg2("tl_ai_key", ""))+'"></label>'+
+        T('<label>Modell<select name="model">')+MODELS.map(function(m){ return '<option value="'+m[0]+'"'+(lsg2("tl_ai_model", MODELS[0][0]) == m[0] ? " selected" : "")+'>'+T(m[1])+'</option>'; }).join("")+
           '</select></label>'+
-        '<label>Antwortlänge<select name="max">'+[[1024,"Kurz (sparsam)"],[2048,"Mittel"],[4096,"Lang (Standard)"],[8192,"Sehr lang"]]
+        T('<label>Antwortlänge<select name="max">')+[[1024,T("Kurz (sparsam)")],[2048,T("Mittel")],[4096,T("Lang (Standard)")],[8192,T("Sehr lang")]]
           .map(function(o){ return '<option value="'+o[0]+'"'+(String(lsg2("tl_ai_max", 4096)) == String(o[0]) ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+
-          '</select> <small>(begrenzt die Tokens pro Antwort; zu knapp = Satz wird abgeschnitten)</small></label>'+
-        '<label class="tl-chk"><input type="checkbox" name="files"'+(FILES() ? " checked" : "")+'> Zugriff auf <code>www/pgm2</code> '+
-          '<small>(Widgets und Dateien lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)</small></label>'+
-        '<label class="tl-chk"><input type="checkbox" name="fhem"'+(FHEMOK() ? " checked" : "")+'> Zugriff auf <code>/opt/fhem</code> '+
-          '<small>(Konfiguration und Module lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)</small></label>'+
-        '<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-setok>\u00dcbernehmen</button>'+
-          '<button type="button" class="tl-btn" data-setx>Schlie\u00dfen</button>'+
-          (lsg2("tl_ai_key", "") ? '<button type="button" class="tl-btn tl-danger" data-setdel>Key l\u00f6schen</button>' : "")+'</div>'
+          T('</select> <small>(begrenzt die Tokens pro Antwort; zu knapp = Satz wird abgeschnitten)</small></label>')+
+        '<label class="tl-chk"><input type="checkbox" name="files"'+(FILES() ? " checked" : "")+T('> Zugriff auf <code>www/pgm2</code> ')+
+          T('<small>(Widgets und Dateien lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)</small></label>')+
+        '<label class="tl-chk"><input type="checkbox" name="fhem"'+(FHEMOK() ? " checked" : "")+T('> Zugriff auf <code>/opt/fhem</code> ')+
+          T('<small>(Konfiguration und Module lesen; schreiben nur mit deinem OK, vorher automatische Sicherung)</small></label>')+
+        T('<div class="tl-aicard-b"><button type="button" class="tl-btn tl-primary" data-setok>\u00dcbernehmen</button>')+
+          T('<button type="button" class="tl-btn" data-setx>Schlie\u00dfen</button>')+
+          (lsg2("tl_ai_key", "") ? T('<button type="button" class="tl-btn tl-danger" data-setdel>Key l\u00f6schen</button>') : "")+'</div>'
       ).show();
       box.find("[name=key]").trigger("focus");
     };
@@ -7940,24 +8352,24 @@ var tl = (function($){
       if(!keepOn() && !st.busy && !st.wait) { st.msgs = []; st.err = ""; }
       var d = openDlg(
         '<form method="dialog" class="tl-form tl-chat" onsubmit="return false">'+
-          '<header><div><h3>Claude</h3><div class="tl-sub">'+esc((MODELS.filter(function(m){ return m[0] == lsg2("tl_ai_model", MODELS[0][0]); })[0] || [0, lsg2("tl_ai_model", "")])[1])+'</div></div>'+
-            '<button type="button" class="tl-x" data-big title="Gro\u00df / kompakt" aria-label="Fenster gro\u00df oder kompakt">'+ic(lsg2("tl_ai_big", "") ? "m-min" : "m-max")+'</button>'+
-            '<button type="button" class="tl-x" data-new title="Neuer Chat" aria-label="Neuer Chat">'+ic("m-newchat")+'</button>'+
-            '<button type="button" class="tl-x" data-set title="Einstellungen" aria-label="Einstellungen">'+ic("m-gear")+'</button>'+
-            '<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">'+ic("x")+'</button></header>'+
+          '<header><div><h3>Claude</h3><div class="tl-sub">'+esc(T((MODELS.filter(function(m){ return m[0] == lsg2("tl_ai_model", MODELS[0][0]); })[0] || [0, lsg2("tl_ai_model", "")])[1]))+'</div></div>'+
+            T('<button type="button" class="tl-x" data-big title="Gro\u00df / kompakt" aria-label="Fenster gro\u00df oder kompakt">')+ic(lsg2("tl_ai_big", "") ? "m-min" : "m-max")+'</button>'+
+            T('<button type="button" class="tl-x" data-new title="Neuer Chat" aria-label="Neuer Chat">')+ic("m-newchat")+'</button>'+
+            T('<button type="button" class="tl-x" data-set title="Einstellungen" aria-label="Einstellungen">')+ic("m-gear")+'</button>'+
+            T('<button type="button" class="tl-x" data-close="cancel" aria-label="Schlie\u00dfen">')+ic("x")+'</button></header>'+
           '<div class="tl-aiset" hidden></div>'+
           '<div class="tl-ailog" aria-live="polite"></div>'+
           '<footer>'+
             '<div class="tl-aistat" hidden role="status"><span class="tl-aispin"></span><span class="tl-aistat-t"></span>'+
-              '<span class="tl-aistat-s"></span><span class="tl-sp"></span><button type="button" class="tl-btn tl-mini" data-stop>Stopp</button></div>'+
+              T('<span class="tl-aistat-s"></span><span class="tl-sp"></span><button type="button" class="tl-btn tl-mini" data-stop>Stopp</button></div>')+
             '<div class="tl-aiatt" hidden></div>'+
-            '<div class="tl-aiin"><button type="button" class="tl-btn tl-aiplus" data-att title="Foto oder Datei anh\u00e4ngen" aria-label="Foto oder Datei anh\u00e4ngen">'+ic("m-clip")+'</button>'+
+            T('<div class="tl-aiin"><button type="button" class="tl-btn tl-aiplus" data-att title="Foto oder Datei anh\u00e4ngen" aria-label="Foto oder Datei anh\u00e4ngen">')+ic("m-clip")+'</button>'+
               '<input type="file" multiple hidden accept="image/*,application/pdf,.pdf,.txt,.log,.js,.css,.json,.cfg,.conf,.pm,.pl,.html,.htm,.svg,.md,.csv,.xml,.yaml,.yml,.ini,.sh,.py">'+
-              '<textarea rows="1" placeholder="Nachricht an Claude \u2026" aria-label="Nachricht"></textarea>'+
-              '<button type="button" class="tl-btn tl-primary" data-send aria-label="Senden">'+ic("m-send")+'</button></div>'+
-            '<div class="tl-aifoot"><button type="button" class="tl-btn tl-mini" data-dbg>'+(DBG.on() ? '<span class="tl-recdot"></span>' : "")+'Debug &amp; Sicherungen</button>'+
-              '<span class="tl-sp"></span><label class="tl-aikeep" title="An: Verlauf bleibt erhalten (auch nach Neustart des Browsers). Aus: jedes \u00d6ffnen startet einen neuen Chat.">'+
-              '<input type="checkbox" data-keep'+(keepOn() ? " checked" : "")+'> Chat merken</label></div>'+
+              T('<textarea rows="1" placeholder="Nachricht an Claude \u2026" aria-label="Nachricht"></textarea>')+
+              T('<button type="button" class="tl-btn tl-primary" data-send aria-label="Senden">')+ic("m-send")+'</button></div>'+
+            '<div class="tl-aifoot"><button type="button" class="tl-btn tl-mini" data-dbg>'+(DBG.on() ? '<span class="tl-recdot"></span>' : "")+T('Debug &amp; Sicherungen</button>')+
+              T('<span class="tl-sp"></span><label class="tl-aikeep" title="An: Verlauf bleibt erhalten (auch nach Neustart des Browsers). Aus: jedes \u00d6ffnen startet einen neuen Chat.">')+
+              '<input type="checkbox" data-keep'+(keepOn() ? " checked" : "")+T('> Chat merken</label></div>')+
           '</footer>'+
         '</form>',
         function(){ st.ui = null; }, { panel:true, side:"right" });
@@ -8007,20 +8419,20 @@ var tl = (function($){
            .on("drop", function(e){ e.preventDefault(); addFiles((e.originalEvent.dataTransfer || {}).files); });
       st.ui.on("click", "[data-copy]", function(){
         var bt = $(this), txt = bt.closest(".tl-aicodeb").prev("pre").text();
-        var ok = function(){ bt.text("Kopiert"); setTimeout(function(){ bt.text("Kopieren"); }, 1500); };
+        var ok = function(){ bt.text(T("Kopiert")); setTimeout(function(){ bt.text(T("Kopieren")); }, 1500); };
         if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, function(){});
         else { var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); ok(); } catch(e) {} ta.remove(); }
       });
       st.ui.on("click", "[data-runcode]", function(){
         var bt = $(this), code = bt.closest(".tl-aicodeb").prev("pre").text(), L = rawLines(code);
         if(st.busy || st.wait) return;
-        if(BLOCK.test(code)) { bt.replaceWith('<span class="tl-note">Gesperrter Befehl - nicht ausgef\u00fchrt.</span>'); return; }
+        if(BLOCK.test(code)) { bt.replaceWith(T('<span class="tl-note">Gesperrter Befehl - nicht ausgef\u00fchrt.</span>')); return; }
         if(!bt.hasClass("tl-armed")) {
-          bt.addClass("tl-armed tl-primary").html("Wirklich "+L.length+" Befehl"+(L.length > 1 ? "e" : "")+" ausf\u00fchren?");
-          setTimeout(function(){ if(bt.hasClass("tl-armed")) bt.removeClass("tl-armed tl-primary").html(ic("m-code")+" Ausf\u00fchren ("+L.length+")"); }, 5000);
+          bt.addClass("tl-armed tl-primary").html(T("Wirklich ")+L.length+" "+T(L.length > 1 ? "Befehle" : "Befehl")+T(" ausf\u00fchren?"));
+          setTimeout(function(){ if(bt.hasClass("tl-armed")) bt.removeClass("tl-armed tl-primary").html(ic("m-code")+T(" Ausf\u00fchren (")+L.length+")"); }, 5000);
           return;
         }
-        bt.prop("disabled", true).removeClass("tl-armed").html('<span class="tl-aispin"></span> L\u00e4uft \u2026');
+        bt.prop("disabled", true).removeClass("tl-armed").html(T('<span class="tl-aispin"></span> L\u00e4uft \u2026'));
         DBG.add("ai", { a:"codeblock", c:DBG.cut(code, 200) });
         var k = 0, nxt = function(){
           if(k >= L.length) return fin("Alle "+L.length+" Befehle ausgefuehrt, keine Fehler.");
@@ -8032,7 +8444,7 @@ var tl = (function($){
           });
         };
         var fin = function(res){
-          bt.closest(".tl-aicodeb").html('<div class="tl-aicard-s '+(/^Alle/.test(res) ? "tl-ok" : "tl-no")+'">'+esc(res)+'</div>');
+          bt.closest(".tl-aicodeb").html('<div class="tl-aicard-s '+(/^Alle/.test(res) ? "tl-ok" : "tl-no")+'">'+esc(resT(res))+'</div>');
           // Claude Bescheid geben und weitermachen lassen
           st.msgs.push({ role:"user", content:"[Ich habe deinen Befehlsblock ausgefuehrt]\n"+code+"\n\nErgebnis: "+res });
           keep(); step();
@@ -8060,7 +8472,7 @@ var tl = (function($){
 
   function aiButton() {
     if(!lsb("tl_ai", false) || $("#tl-ai").length) return;   // standardmaessig aus, an in den Einstellungen
-    var b = $('<a id="tl-ai" href="#" role="button" title="Claude-Assistent" aria-label="Claude-Assistent">'+ic("m-chat")+'</a>')
+    var b = $(T('<a id="tl-ai" href="#" role="button" title="Claude-Assistent" aria-label="Claude-Assistent">')+ic("m-chat")+'</a>')
       .on("click", function(e){ e.preventDefault(); chatPanel(); });
     var sc = $("#saveCheck");
     if(sc.length) b.insertAfter(sc); else b.appendTo("#tl-actions");
