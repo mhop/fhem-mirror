@@ -1640,6 +1640,9 @@ setup_instance() {
 }
 
 instances_added=0
+if ((!add_instance_only)); then
+  printf '\nWeitere FHEM-Installationen lassen sich auch ohne eigene Instanz anbinden: in Studio unter Zahnradmenü -> FHEM-Server.\n'
+fi
 if ((add_instance_only)) || yes_no_optional 'Weitere FHEM-Installation mit eigener Studio-Instanz einrichten' n; then
   if ! command -v fhem-studio-instance >/dev/null 2>&1; then
     printf 'Hinweis: Die installierte FHEM-Studio-Version kennt noch keine weiteren Instanzen. Bitte zuerst aktualisieren.\n' >&2
