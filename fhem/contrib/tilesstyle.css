@@ -615,7 +615,7 @@ tr.tl-tblgrid td:not(.tl-head) table { width: 100% !important; }
    so viele Spalten wie passen, Rest wird gleichmaessig verteilt */
 tr.tl-tblgrid td:not(.tl-head) table > tbody {
   display: grid; gap: 8px;
-  grid-template-columns: repeat(auto-fill, minmax(min(var(--tl-cell, 140px), 100%), 1fr));
+  grid-template-columns: repeat(var(--tl-cols, auto-fill), minmax(min(var(--tl-cell, 140px), 100%), 1fr));   /* --tl-cols: ausgewogene Spaltenzahl (gridCells) */
 }
 tr.tl-tblgrid td:not(.tl-head) table > tbody > tr {
   display: flex; flex-direction: column; align-items: center; justify-content: space-between;
@@ -1913,9 +1913,10 @@ body.tl-nocmd #hdr > .tl-cmdwrap { display: none !important; }
 /* Befehlszeile angetippt: breiter, Uhr/Wetter weichen (Tablet/PC) */
 body.tl-cmdfocus #tl-hinfo { display: none !important; }
 body.tl-cmdfocus #hdr input.maininput { max-width: none; }
-/* Handy: Kopfzeile ganz fuer die Eingabe, deckt Menue- und Aktionsknoepfe ab */
+/* Handy: Eingabe bis zum rechten Rand (deckt die Aktionsknoepfe ab), der Menueknopf links bleibt frei */
 @media (max-width: 600px) {
-  body.tl-cmdfocus #hdr { z-index: 80; left: 0 !important; padding: 0 10px !important; background: var(--tl-bg) !important; }
+  body.tl-cmdfocus #hdr { z-index: 80; left: 0 !important; padding-right: 10px !important; background: var(--tl-bg) !important; }
+  body.tl-cmdfocus #tl-burger { z-index: 81; }
 }
 
 .tl-wxset { display: flex; flex-direction: column; gap: 10px; padding-left: 56px; }
@@ -1926,9 +1927,6 @@ dialog.tl-dlg.tl-inline .tl-form { display: flex; flex-direction: column; gap: 1
 /* feste Breite = Seitenbreite: sonst richtet sie sich nach den Karten selbst, und die Spaltenzahl pendelt sich
    erst ueber mehrere Bilder ein (Handy: 5 -> 3 -> 2 -> 1 Spalten) */
 dialog.tl-dlg.tl-inline .tl-cards { display: flex; align-items: flex-start; gap: 16px; align-self: stretch; width: 100%; min-width: 0; box-sizing: border-box; }
-.tl-cwide { flex: 2 1 16px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-.tl-csub { display: flex; align-items: flex-start; gap: 16px; }
-.tl-cwide .tl-hrows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tl-ccol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 dialog.tl-dlg.tl-inline .tl-form > header, dialog.tl-dlg.tl-inline .tl-form > footer { align-self: stretch; box-sizing: border-box; width: 100%; }
 dialog.tl-dlg.tl-inline .tl-form > footer { position: sticky; bottom: 8px; }
@@ -2157,3 +2155,101 @@ body.tl-kiosk #tl-alarm { top: 0; left: 0; }
 .tl-vcres:empty { display: none; }
 .tl-vcres .tl-btn.tl-mini { margin-left: 0; height: 32px; }
 /* bewusst auch bei "Animationen reduzieren": die Bewegung zeigt, dass zugehoert bzw. gesprochen wird */
+
+/* ---------- Weitere Werte (Readings) auf der Kachel ---------- */
+tr.tl-tile > td.tl-rdc { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
+.tl-rd { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; white-space: nowrap; font-size: 14px; color: var(--tl-fg); }
+.tl-rd > .tl-iw { width: 17px; height: 17px; color: var(--tl-accent); }
+.tl-rd > .tl-hemo { font-size: 15px; }
+.tl-rd em { font-style: normal; font-size: 13px; color: var(--tl-muted); }
+.tl-rd b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tl-rd small { font-size: 12px; color: var(--tl-muted); margin-left: -2px; }
+.tl-rd.tl-rdlong { white-space: normal; }
+.tl-rd.tl-rdlong b { min-width: 0; overflow-wrap: anywhere; }
+/* Handy kompakt: Popup-Menue bleibt neben dem Status, die Werte stehen darunter */
+:is(body.tl-mwrap-all, body.tl-mwrap-popup) tr.tl-tile:not(.tl-poptop):has(> td.fhem-popup-td) > td.tl-rdc { order: 1; }
+
+/* Einstellungen: Vorschau vor dem Import */
+.tl-mvbox { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--tl-surface2); font-size: 14px; }
+.tl-mvbox[hidden] { display: none; }
+
+/* ---------- readingsGroup: ganze Tabelle in einer Kachel ---------- */
+td.tl-rgcell .dname a { color: var(--tl-fg); }
+td.tl-rgcell .dname a:hover { color: var(--tl-accent); }
+td.tl-rgcell table.readingsGroup :is(td, th) { text-align: left; }
+.tl-rgtog { display: inline-block; margin-bottom: 8px; font-size: 13px; }
+/* breit genug: Zeilen auf mehrere Spalten verteilt (rgCols in tiles.js), Reihenfolge von oben nach unten */
+tr.tl-rgm td.tl-rgcell table.readingsGroup { width: max-content !important; }
+:is(tr.tl-rgm, tr.tl-rgn) td.tl-rgcell table.readingsGroup > tbody > tr > * { white-space: nowrap !important; }
+tr.tl-rgn td.tl-rgcell table.readingsGroup > tbody {
+  display: grid; grid-auto-flow: column; column-gap: var(--tl-rgg);
+  grid-template-columns: repeat(var(--tl-rgn), minmax(0, 1fr)); grid-template-rows: repeat(var(--tl-rgr), auto);
+}
+tr.tl-rgn td.tl-rgcell table.readingsGroup > tbody > tr { display: grid; grid-template-columns: var(--tl-rgc); min-width: 0; }
+tr.tl-rgn td.tl-rgcell table.readingsGroup > tbody > tr > * { display: block; min-width: 0; align-content: center; border-top: 1px solid var(--tl-border) !important; }
+tr.tl-rgn td.tl-rgcell table.readingsGroup > tbody > tr > [colspan="99"] { grid-column: 1 / -1; }
+
+/* ---------- Auswahllisten auf Kacheln: Linie darunter, Pfeil rechts, eigene Liste (DD in tiles.js) ---------- */
+body.tl-dd tr.tl-tile select:not([multiple]):not([size]) {
+  -webkit-appearance: none; appearance: none; pointer-events: none; margin: 0;
+  min-height: 34px !important; padding: 4px 24px 4px 2px !important; text-align: left !important;
+  border: 0 !important; border-bottom: 1.5px solid color-mix(in srgb, var(--tl-muted) 45%, transparent) !important; border-radius: 0 !important;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b94a6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 2px center / 16px 16px !important;
+  color: var(--tl-fg); font-size: 14px; font-weight: 500; box-shadow: none; transition: border-color .15s;
+}
+body.tl-dd tr.tl-tile select:not([multiple]):not([size]):is(.tl-ddopen, :focus-visible) { border-bottom-color: var(--tl-accent) !important; box-shadow: 0 1px 0 var(--tl-accent); }
+body.tl-dd tr.tl-tile select.tl-ddopen:not([multiple]):not([size]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b94a6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 15 6-6 6 6'/%3E%3C/svg%3E") !important; }
+@media (hover: hover) {
+  body.tl-dd:not(.tl-editing) tr.tl-tile > td.tl-cmds:has(select:not([multiple]):not([size])) { cursor: pointer; }
+  body.tl-dd:not(.tl-editing) tr.tl-tile > td.tl-cmds:hover select:not([multiple]):not([size]) { border-bottom-color: var(--tl-accent) !important; }
+}
+#tl-dd {
+  position: fixed; z-index: 74; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; padding: 6px;
+  border-radius: 14px; background: var(--tl-surface); color: var(--tl-fg); box-shadow: 0 0 0 1px var(--tl-border), var(--tl-shadow-hi);
+  animation: tl-ddin .12s ease-out;
+}
+@keyframes tl-ddin { from { opacity: 0; transform: translateY(-4px); } }
+#tl-dd > input { flex: none; margin: 2px 2px 6px; font-size: 14px; }
+.tl-ddl { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.tl-ddl [role=option] {
+  display: flex; align-items: center; gap: 10px; min-height: 36px; box-sizing: border-box; padding: 6px 10px; border-radius: 9px; cursor: pointer; font-size: 14px;
+}
+.tl-ddl [role=option][hidden], .tl-ddg[hidden] { display: none; }
+.tl-ddl [role=option] > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tl-ddl [role=option] .tl-iw { flex: none; width: 16px; height: 16px; }
+.tl-ddl .tl-ddact { background: var(--tl-surface2); }
+.tl-ddl [aria-selected=true] { color: var(--tl-accent); font-weight: 600; }
+.tl-ddl [aria-disabled=true] { opacity: .45; cursor: default; }
+.tl-ddg { padding: 8px 10px 2px; font-size: 12px; color: var(--tl-muted); }
+/* Handy: Blatt von unten */
+#tl-ddbg { position: fixed; inset: 0; z-index: 73; background: rgba(8,12,18,.45); }
+#tl-dd.tl-ddsheet {
+  left: 0; right: 0; bottom: 0; max-height: 70vh; padding: 8px 10px calc(12px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; animation-name: tl-ddup; animation-duration: .18s;
+}
+@keyframes tl-ddup { from { transform: translateY(40%); opacity: 0; } }
+#tl-dd.tl-ddsheet::before { content: ""; flex: none; width: 38px; height: 4px; margin: 2px auto 8px; border-radius: 2px; background: var(--tl-muted); opacity: .5; }
+.tl-ddh { flex: none; padding: 0 10px 8px; font-size: 15px; font-weight: 650; }
+.tl-ddsheet .tl-ddl [role=option] { min-height: 48px; font-size: 16px; }
+.tl-ddsheet > input { font-size: 16px !important; }
+@media (prefers-reduced-motion: reduce) { #tl-dd { animation: none; } }
+
+/* Schalter, die nur aus einem Symbol bestehen: kein Hintergrund (Tippflaeche bleibt gleich gross) */
+td.tl-cmds a:not(.fhem-popup-btn):is(:has(> svg:only-child), :has(> img:only-child)) { background: transparent; }
+@media (hover: hover) { td.tl-cmds a:not(.fhem-popup-btn):is(:has(> svg:only-child), :has(> img:only-child)):hover { background: color-mix(in srgb, var(--tl-accent) 18%, transparent); color: inherit; } }
+td.tl-cmds a:not(.fhem-popup-btn):is(:has(> svg:only-child), :has(> img:only-child)):active { opacity: .55; }
+
+/* Bearbeiten: ausgeblendete Kacheln in eigenen Reihen am Ende - der Rest steht genau so wie nach "Fertig" */
+body.tl-editing table.tl-grid > tbody > tr.tl-tile.tl-hidden { order: 999; }
+body.tl-editing table.tl-grid > tbody:has(> tr.tl-tile.tl-hidden)::before { content: ""; flex: 0 0 100%; height: 0; margin-top: calc(-1 * var(--tl-gap)); order: 998; }
+body.tl-editing.tl-flat .tl-groups > :is(.tl-addgrp, .tl-roomreset) { order: 1000; }
+
+/* EventCollector in Kachel mit fester Hoehe: Kopf und Diagramm im gleichen Verhaeltnis kleiner (ecFit in tiles.js) */
+tr.tl-ecfit .eventCollectorWidget [_echarts_instance_] { height: var(--tl-ech) !important; }
+tr.tl-ecfit .eventCollectorWidget :has(> [_echarts_instance_]) > :not([_echarts_instance_]) { zoom: var(--tl-ecz, 1); }
+
+/* Tabellen-Raster (DOIF uiTable ...): keine Kaesten um die Felder; readingsGroup "Felder" behaelt sie */
+tr.tl-tblgrid:not(.tl-rg) td:not(.tl-head) table > tbody:not(.tl-tbcells) > tr,
+tr.tl-tblgrid:not(.tl-rg) td:not(.tl-head) table > tbody.tl-tbcells > tr > td { background: transparent; border-radius: 0; }
+tr.tl-tblgrid:not(.tl-rg) td:not(.tl-head) table > tbody:not(.tl-tbcells) > tr { padding: 4px 6px; }
+/* Felder spaltenweise wie bei der readingsGroup; Zahl der Zeilen/Spalten setzt tiles.js (gridCells) */
+tr.tl-tblgrid td:not(.tl-head) table > tbody { grid-auto-flow: column; grid-template-rows: var(--tl-rows, none); }

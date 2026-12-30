@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 3.5-farbstile 2026-12-29 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 4.5.4-karten 2026-12-30 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -223,7 +223,9 @@ var tl = (function($){
     "Eingeschaltet hervorheben (blau)":"Highlight when on (blue)", "Status gro\u00df anzeigen":"Show status large", "nach vorne":"move forward",
     "nach hinten":"move back", "Debug kopieren":"Copy debug info",
     "f\u00fcrs Forum, enth\u00e4lt Ger\u00e4tenamen und Werte dieser Kachel":"for the forum, contains device names and values of this tile",
-    "Icon \u201e":"Icon \u201c", "\u201c gibt es in deinem FHEM nicht (iconPath).":"\u201d does not exist in your FHEM (iconPath).",
+    "Icon \u201e":"Icon \u201c", "Weitere Werte":"More values",
+    "Ger\u00e4t leer = dieses Ger\u00e4t":"empty device = this device", "z.B. temperature":"e.g. temperature",
+    "\u201c gibt es in deinem FHEM nicht (iconPath).":"\u201d does not exist in your FHEM (iconPath).",
     // Symbole
     "Energie":"Energy", "PV / Solar":"PV / solar", "Stromnetz":"Power grid", "Strom / Leistung":"Electricity / power", "Batterie":"Battery",
     "Batterie l\u00e4dt":"Battery charging", "Auto":"Car", "Steckdose":"Socket", "Kosten":"Costs", "Klima & Wasser":"Climate & water",
@@ -259,8 +261,7 @@ var tl = (function($){
     "Wetterger\u00e4t":"Weather device",
     "z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA":"e.g. Weather module (OpenWeatherMap), DWD_OpenData, PROPLANTA",
     "Name des Ger\u00e4ts":"Device name", "Reading Temperatur":"Temperature reading", "Reading Wetter":"Weather reading",
-    "Befehlszeile":"Command line",
-    "Eingabefeld f\u00fcr FHEM-Befehle. Antippen macht es breit, auf dem Handy \u00fcber die ganze Kopfzeile.":"Input field for FHEM commands. Tapping widens it, on the phone across the whole header.",
+    "Befehlszeile oben anzeigen":"Show command line at the top",
     // Einstellungen: Farben
     "Farben":"Colors", "Farbschema":"Color scheme", "Automatisch (System)":"Automatic (system)", "Hell":"Light", "Dunkel":"Dark",
     "Tag/Nacht (FHEM isday)":"Day/night (FHEM isday)", "Farbstil":"Color style", "Eigene Farben (Regler)":"Custom colors (sliders)",
@@ -294,7 +295,16 @@ var tl = (function($){
     "(Raum/Ger\u00e4t blendet \u00fcber statt neu aufzubauen":"(room/device cross-fades instead of rebuilding",
     "; kann dieser Browser nicht":"; not supported by this browser", "Seiten vorausladen":"Preload pages",
     "(schon beim Dr\u00fccken auf den Link":"(as soon as the link is pressed", "; geht nur \u00fcber https":"; works over https only",
-    "Sichern":"Backup", "(Konfiguration als JSON)":"(configuration as JSON)", "Importieren":"Import", "Alles zur\u00fccksetzen":"Reset everything",
+    "Sichern":"Backup", "Suchen \u2026":"Search \u2026", "Inhalt braucht":"content needs", "Spalte":"column", "Spalten":"columns", "Tabelle in der Kachel (readingsGroup)":"Table in the tile (readingsGroup)", "automatisch (Spalten nach Breite)":"automatic (columns by width)",
+    "immer untereinander":"always one below the other", "nebeneinander (Felder)":"side by side (boxes)", "Tabelle ein-/ausblenden":"Show/hide table", "Umzug & Sicherung":"Transfer & backup",
+    "Alle Einstellungen in einer Datei, z.B. f\u00fcr ein anderes FHEMWEB oder FHEM.":"All settings in one file, e.g. for another FHEMWEB or FHEM.",
+    "Nicht enthalten: API-Key, Chat und Dateizugriff des Claude-Assistenten.":"Not included: API key, chat and file access of the Claude assistant.",
+    "Exportieren":"Export", "Importieren aus Datei":"Import from file", "oder den kopierten Text hier einf\u00fcgen":"or paste the copied text here",
+    "auch die Einstellungen dieses Browsers":"also the settings of this browser", "(Standby, Sprachsteuerung, Kn\u00f6pfe, Men\u00fc)":"(standby, voice control, buttons, menu)",
+    "Letzten Import r\u00fcckg\u00e4ngig machen":"Undo last import", "Das sind keine Einstellungen dieses Skins.":"These are not settings of this skin.",
+    "Ersetzt alle Einstellungen von":"Replaces all settings of", "Wirklich ersetzen?":"Really replace?", "Speichern in FHEM fehlgeschlagen.":"Saving in FHEM failed.",
+    "Export":"Export", "Ger\u00e4te angepasst":"devices customised", "Dashboard":"dashboard", "Dashboards":"dashboards", "ohne Browser-Einstellungen":"without browser settings",
+    "Importieren":"Import", "Alles zur\u00fccksetzen":"Reset everything",
     "Hallo":"Hello", "Hallo, hier spricht FHEM.":"Hello, this is FHEM speaking.", "kein Objekt":"not an object",
     "Import fehlgeschlagen:":"Import failed:", "Reihen werden wieder automatisch verteilt":"Rows are arranged automatically again",
     "Die Seite l\u00e4dt nach dem Speichern neu. Gilt f\u00fcr alle Ger\u00e4te, die dieses FHEMWEB nutzen.":"The page reloads after saving. Applies to all devices that use this FHEMWEB.",
@@ -1066,7 +1076,7 @@ var tl = (function($){
   // Reihen). Gemeinsam: Design/Farben/Einstellungen, Dashboards, Gruppennamen und das Aussehen
   // einzelner Kacheln (Titel, Icon, Farbe, Hervorhebung ...). Das Handy-Profil startet als Kopie.
   var SPLIT = ["t","o","c","g","dg","st","su","sb","th","gt","gh","rs","ds"];
-  var COSM  = ["title","icon","color","tbl","cmds","big","hl","act"];   // "fit" je Profil (Handy skaliert, Desktop fest)
+  var COSM  = ["title","icon","color","tbl","cmds","big","hl","act","rd"];   // "fit" je Profil (Handy skaliert, Desktop fest)
   var prof = "d", profOther = null;
   function applyProfile() {
     prof = isMobile() ? "m" : "d";
@@ -1268,28 +1278,93 @@ var tl = (function($){
     var p = persistObj();
     return JSON.stringify(store == "file" ? p : $.extend({}, sd, { tiles: p }));
   }
+  // Einstellungen in FHEM schreiben. cb(Fehlertext), "" = gespeichert, null = keine Antwort
+  function writeStore(raw, cb) {
+    cacheSet(raw);
+    // als Hex uebertragen: keine Probleme mit ; { } " im JSON
+    fhemPost('{ my $f = '+tlFile()+';; (my $d = $f) =~ s,/[^/]+$,,;; mkdir($d) if(!-d $d);; '+
+             'FileWrite($f, pack("H*","'+hexOf(raw)+'")) }', function(r){ cb(r === null ? null : $.trim(r)); });
+  }
+  var moving = false;                                   // Import laeuft: nichts Altes mehr dazwischen speichern
   function save(now) {
+    if(moving) return;
     alSaved(); if(alReady) setTimeout(hdrDraw, 0);
     lyDirty++;                                          // Einstellungen geaendert -> naechstes Layout nicht ueberspringen
     clearTimeout(saveTimer);
     var doSave = function(){
-      if(!webName || typeof FW_cmd != "function") return;
+      if(moving || !webName || typeof FW_cmd != "function") return;
       var raw = savedRaw();
       if(raw === lastSaved) return;                     // nichts geaendert
       lastSaved = raw;
       if(store == "file") {
-        cacheSet(raw);
-        // als Hex uebertragen: keine Probleme mit ; { } " im JSON
-        fhemPost('{ my $f = '+tlFile()+';; (my $d = $f) =~ s,/[^/]+$,,;; mkdir($d) if(!-d $d);; '+
-                 'FileWrite($f, pack("H*","'+hexOf(raw)+'")) }',
-          function(r){
-            r = $.trim(r || "");
-            if(r) { console.log("tiles: Speichern fehlgeschlagen: "+r); lastSaved = null; }
-          });
+        writeStore(raw, function(r){
+          if(r) { console.log("tiles: Speichern fehlgeschlagen: "+r); lastSaved = null; }
+        });
       } else
         FW_cmd(root()+"?cmd=attr "+webName+" styleData "+encodeURIComponent(raw.replace(/;/g, ";;"))+"&XHR=1");
     };
     if(now) doSave(); else saveTimer = setTimeout(doSave, 500);
+  }
+
+  // ---------------------------------------------------------------- Umzug: alle Einstellungen exportieren / importieren
+  // Paket = { tilesExport:1, web:<FHEMWEB>, cfg:<alles aus .tiles/<Name>.json>, browser:{ <localStorage> } }.
+  // Bewusst nicht dabei: API-Key, Chatverlauf und Dateizugriff des Assistenten, Zwischenspeicher, Protokolle.
+  var MOVEKEYS = ["tl_pin","tl_menuHidden","showMicro","showSpeaker","tl_audioEnabled","tl_fs","tl_cmdline","tl_rawEdit","tl_vt","tl_pre",
+                  "tl_tts_voice","tl_tts_rate","tl_tts_pitch","tl_motion","motionCfg","tl_voice","tl_voiceCfg",
+                  "tl_ai","tl_ai_big","tl_ai_keep","tl_ai_max","tl_ai_model","tl_ai_stall"];
+  var UNDOKEY = "tl_importUndo";
+  function movePack(conf) {
+    var b = {};
+    MOVEKEYS.forEach(function(k){ var v = lsg(k); if(v !== null) b[k] = v; });
+    return { tilesExport:1, ver:(typeof FW_version == "object" && FW_version["tiles.js"]) || "", time:new Date().toISOString(),
+             web:webName, cfg:conf || persistObj(), browser:b };
+  }
+  // Text -> Paket; nimmt auch den alten Export (nur die Konfiguration). Wirft einen Text, wenn es nichts Passendes ist
+  function moveParse(txt) {
+    var isO = function(x){ return !!x && typeof x == "object" && !$.isArray(x); }, p;
+    try { p = JSON.parse($.trim(String(txt)).replace(/^\ufeff/, "")); } catch(e) { p = null; }
+    if(isO(p) && !p.tilesExport && isO(p.s)) p = { cfg:p };
+    if(!isO(p) || !isO(p.cfg) || !isO(p.cfg.s) || (p.cfg.t !== undefined && !isO(p.cfg.t))) throw T("Das sind keine Einstellungen dieses Skins.");
+    if(!isO(p.browser)) delete p.browser;
+    return p;
+  }
+  function moveInfo(p) {
+    var n = Object.keys(p.cfg.t || {}).length, db = $.isArray(p.cfg.db) ? p.cfg.db.length : 0, t = new Date(p.time || NaN), x = [];
+    if(p.web) x.push(String(p.web));
+    if(!isNaN(t)) x.push(dayMon(t.getDate(), t.getMonth()+1)+" "+("0"+t.getHours()).slice(-2)+":"+("0"+t.getMinutes()).slice(-2));
+    x.push(n+" "+T("Ger\u00e4te angepasst"), db+" "+T(db == 1 ? "Dashboard" : "Dashboards"));
+    if(!p.browser) x.push(T("ohne Browser-Einstellungen"));
+    return x.join(" \u00b7 ");
+  }
+  // Paket uebernehmen und neu laden. browser = auch localStorage; undo = kein neuer Rueckweg; fail(Text)
+  function moveApply(p, browser, undo, fail) {
+    var conf = JSON.parse(JSON.stringify(p.cfg)), back = JSON.stringify(movePack());
+    // Verweise auf das alte FHEMWEB-Geraet umschreiben (Kopfzeile, Werte auf Kacheln)
+    if(p.web && p.web != webName) {
+      var ren = function(l){ if($.isArray(l)) l.forEach(function(h){ if(h && h.d == p.web) h.d = webName; }); };
+      ren(conf.s.hdr);
+      [conf.t, (conf.m || {}).t].forEach(function(t){ for(var d in t || {}) if(t[d]) ren(t[d].rd); });
+    }
+    clearTimeout(saveTimer);
+    moving = true;
+    var old = cacheGet(), done = function(err){
+      if(err !== "") { moving = false; cacheSet(old); fail(T("Speichern in FHEM fehlgeschlagen.")+(err ? " "+err : "")); return; }
+      try { if(undo) localStorage.removeItem(UNDOKEY); else localStorage.setItem(UNDOKEY, back); } catch(e) {}
+      if(browser && p.browser) MOVEKEYS.forEach(function(k){
+        var v = p.browser[k];
+        if(typeof v != "string") { try { localStorage.removeItem(k); } catch(e) {} return; }
+        if(k == "tl_voiceCfg" && p.web && p.web != webName) try {      // "" = aktuelle FHEMWEB-Instanz
+          var o = JSON.parse(v);
+          ["sttDev", "inDev", "outDev"].forEach(function(x){ if(o[x] == p.web) o[x] = ""; });
+          v = JSON.stringify(o);
+        } catch(e) {}
+        ls(k, v);
+      });
+      location.reload();
+    };
+    if(store == "file") writeStore(JSON.stringify(conf), done);
+    else fhemPost("attr "+webName+" styleData "+JSON.stringify($.extend({}, sd, { tiles:conf })).replace(/;/g, ";;"),
+                  function(r){ done(r === null ? null : $.trim(r)); });
   }
 
   // ---------------------------------------------------------------- Dashboards
@@ -1325,14 +1400,32 @@ var tl = (function($){
     el.style.overflow = o;
     return v;
   }
+  // Hoehe des Inhalts: Kachel kurz auf 1 px setzen und messen. Die Seite wird dafuer auf ihrer Hoehe festgehalten -
+  // sonst wird sie einen Moment kuerzer und der Browser springt nach oben (Griff weg vom Mauszeiger, alle Masse falsch).
+  function rawContentH(el) {
+    var de = document.documentElement, dm = de.style.minHeight, x = window.scrollX, y = window.scrollY;
+    var st = el.style, ph = st.height, pm = st.minHeight, pa = st.alignSelf, hold = el.classList.contains("tl-hold");
+    de.style.minHeight = de.scrollHeight+"px";
+    el.classList.remove("tl-hold");                       // gehaltene Hoehe (!important) nicht mitmessen
+    st.minHeight = "0px"; st.height = "1px"; st.alignSelf = "flex-start";
+    var ef = el.classList.contains("tl-ecfit"), ec = ecChart(el);
+    el.classList.remove("tl-ecfit");
+    var v = scrollH(el);
+    if(ec) v = Math.ceil(v - ecParts(ec)*(1 - ECMIN));    // EventCollector passt sich an (ecFit)
+    if(ef) el.classList.add("tl-ecfit");
+    st.height = ph; st.minHeight = pm; st.alignSelf = pa;
+    if(hold) el.classList.add("tl-hold");
+    de.scrollHeight;                                      // alte Hoehe steht wieder, erst dann loslassen
+    de.style.minHeight = dm;
+    if(Math.abs(window.scrollY - y) > 1) window.scrollTo({ left:x, top:y, behavior:"instant" });
+    return v;
+  }
   // Kleinste Hoehe einer Kachel = ihr Inhalt (bei "mit Kachel skalieren" frei bis MINH)
   function minContentH(el) {
     if($(el).hasClass("tl-scale")) return MINH;
-    var ph = el.style.height, pm = el.style.minHeight, pa = el.style.alignSelf;
-    el.style.minHeight = "0px"; el.style.height = "1px"; el.style.alignSelf = "flex-start";
-    var v = scrollH(el);
-    el.style.height = ph; el.style.minHeight = pm; el.style.alignSelf = pa;
-    return Math.max(MINH, v);
+    var m = el._tlRg, less = 0;                            // Tabelle koennte noch mehr Spalten nehmen
+    if(m && m.tb.isConnected) less = (m.rows - tblSpread(m.n, m.cols(el.offsetWidth - m.pad)).r)*(rowH(m) + m.gy);
+    return Math.max(MINH, Math.ceil(rawContentH(el) - Math.max(0, less)));
   }
   function detectDash(r) {
     if(!r || r.indexOf("#devspec=") != 0) return null;
@@ -1631,6 +1724,31 @@ var tl = (function($){
     zoom.remove();
     c.children("br").remove();
   }
+  // readingsGroup: FHEM liefert sie als Tabelle mit einer Zeile je Geraet - das sind keine einzelnen Kacheln.
+  // Die ganze Tabelle kommt unveraendert in EINE Kachel (Geraet = die readingsGroup). FHEM aktualisiert, sortiert und
+  // klappt sie weiter ueber ihre id. Gruppe = Attribut group (auch eine vorhandene), sonst "readingsGroup".
+  function rgRows() {
+    $("#content table.readingsGroup[id^='readingsGroup-']").each(function(){
+      if($(this).parents("table.block").length) return;
+      var rg = $(this), name = this.id.slice(14), outer = rg.parent().closest("table");
+      var hd = outer.find(".devType").first(), link = hd.find("a[href*='detail=']").first(), tog = hd.find("a[onclick*='readingsGroup']").first();
+      var grp = rg.attr("groupId") || "readingsGroup";
+      var tb = $("#content .devType").filter(function(){ return this !== hd[0] && $.trim($(this).text()) == grp; }).first()
+                 .closest("tr").next("tr").find("table.block").not(".readingsGroup").first().children("tbody").first();
+      if(!tb.length) {
+        var box = $('<table class="tl-rgbox"><tbody><tr><td><div class="devType"></div></td></tr><tr><td><table class="block wide"><tbody></tbody></table></td></tr></tbody></table>');
+        box.find(".devType").text(grp);
+        (outer.length ? outer : rg).before(box);
+        tb = box.find("table.block > tbody");
+      }
+      var tr = $('<tr class="tl-rg"><td><div class="col1"></div></td><td class="tl-rgcell tl-extra tl-full" colspan="99"></td></tr>').appendTo(tb);
+      var title = $.trim((link.length ? link : hd.clone().children("a").remove().end()).text().replace(/\u00a0/g, " ")) || name;
+      tr.find(".col1").append($("<a></a>").attr("href", root()+"?detail="+encodeURIComponent(name)).text(title));
+      if(tog.length) tog.text(T("Tabelle ein-/ausblenden")).addClass("tl-rgtog").appendTo(tr.children(".tl-rgcell"));   // Attribut visibility
+      tr.children(".tl-rgcell").append(rg);
+      if(!outer.find("table").length) outer.remove();
+    });
+  }
   function plotCards() {
     fitPlots();
     // FHEM laedt die Plots nach (und ersetzt sie beim Aktualisieren): jedes neue SVG anpassen
@@ -1759,7 +1877,7 @@ var tl = (function($){
 
   // ---------------------------------------------------------------- Kopfzeile: eigene Werte, Wetter, Uhr, Befehlszeile
   // Alles in #hdr nebeneinander: Befehlszeile nimmt den Rest und wird schmaler, je mehr daneben steht.
-  // Antippen der Befehlszeile: breiter (Tablet/PC: Uhr/Wetter weichen), Handy: ganze Kopfzeile, deckt alles ab.
+  // Antippen der Befehlszeile: breiter (Tablet/PC: Uhr/Wetter weichen), Handy: bis zum rechten Rand, nur der Menueknopf bleibt.
   var clkT = null, wxT = null, hdrKey = "", hdrT = null;
   function hdrInfo() {
     var hdr = $("#hdr");
@@ -1772,8 +1890,13 @@ var tl = (function($){
       inp.on("focus", function(){ clearTimeout(ft); $("body").addClass("tl-cmdfocus"); })
          .on("blur", function(){ ft = setTimeout(function(){ $("body").removeClass("tl-cmdfocus"); }, 120); })
          .on("keydown", function(e){ if(e.key == "Escape") this.blur(); });
+      // Handy: der Menueknopf bleibt neben der Eingabe sichtbar. iOS nimmt beim Antippen den Fokus nicht weg -> selbst beenden
+      $(document).on("click", "#tl-burger", function(){
+        if(!$("body").hasClass("tl-cmdfocus")) return;
+        clearTimeout(ft); inp.blur(); clearTimeout(ft); $("body").removeClass("tl-cmdfocus");
+      });
     }
-    $("body").toggleClass("tl-nocmd", cfg.s.cmdline === false);
+    $("body").toggleClass("tl-nocmd", !lsb("tl_cmdline", cfg.s.cmdline !== false));
     var box = $("#tl-hinfo");
     if(!box.length) {
       box = $('<div id="tl-hinfo"><div id="tl-hscr"><span id="tl-hitems" hidden></span><span id="tl-wx" class="tl-hi" role="button" tabindex="0" hidden></span></div>'+
@@ -1834,6 +1957,8 @@ var tl = (function($){
       add(h.d, h.r || "state");
       if(h.al == "alarm" && webName) add(webName, alId(h));      // gemeinsamer Zustand (ausgeloest/quittiert)
     });
+    // Kachelwerte aus anderen Geraeten (nur Kacheln dieser Seite): liegen evtl. in keinem Raum dieser Seite -> mit anmelden
+    $("tr.tl-tile").each(function(){ rdList(this.getAttribute("data-dev")).forEach(function(h){ if(h.d) add(h.d, h.r); }); });
     if(cfg.s.wx && cfg.s.wxdev) {
       var H = wxHour();
       [cfg.s.wxtemp || "temperature", cfg.s.wxcond || "icon", "condition", H+"TTT", H+"ww", H+"wwd", H+"Neff", H+"SunUp"]
@@ -1854,11 +1979,12 @@ var tl = (function($){
       // FHEM baut den Filter in FW_longpoll selbst zusammen; nur waehrend dieses Aufrufs greifen wir ihn ab
       var enc = window.encodeURIComponent;
       window.encodeURIComponent = function(v){ return enc(typeof v == "string" ? infFilter(v) : v); };
+      var again = !!infDevs;                                  // Verbindung war weg: Werte koennen veraltet sein
       infDevs = hdrNeeds(); Voice.linked();
       try { return orig.apply(this, arguments); }
       finally {
         window.encodeURIComponent = enc;
-        clearTimeout(hdrT); hdrT = setTimeout(hdrLoad, 500);
+        clearTimeout(hdrT); hdrT = setTimeout(function(){ hdrLoad(); if(again) loadRuleReadings(); }, 500);
       }
     };
   })();
@@ -1898,6 +2024,7 @@ var tl = (function($){
       hdrBatch = false;
       alStart(R);
       hdrDraw();
+      $("tr.tl-tile").each(function(){ drawRd($(this)); });
       hdrValsReady();
       if(neu) hdrReconnect();
     }, function(){ hdrSnap = false; hdrDraw(); hdrGo("vals"); });
@@ -2861,7 +2988,7 @@ var tl = (function($){
         // Ausnahme: Geraetezeile mit Namen, deren Grafik nur so heisst wie ein Plot (SolarForecast: svg#SVGPLOT_<Name>)
         // -> normale Kachel. Echte Plots stecken immer in .SVGplot
         var named = $(this).children("td").length > 1 && $(this).children("td").first().find(".col1 a[href*='detail='], a.col1, .dname a").length > 0;
-        if(!$(this).hasClass("tl-plotsrc") && $(this).find(".SVGplot, .SVGlabel, embed, iframe"+(named ? "" : ", svg[id^='SVGPLOT']")).length) {
+        if(!$(this).is(".tl-plotsrc,.tl-rg") && $(this).find(".SVGplot, .SVGlabel, embed, iframe"+(named ? "" : ", svg[id^='SVGPLOT']")).length) {
           $(this).addClass("tl-plot");
           return;
         }
@@ -2897,7 +3024,7 @@ var tl = (function($){
           tds.eq(1).addClass("tl-state");
           tds.slice(2).addClass("tl-cmds");
         } else {
-          tds.slice(1).addClass("tl-cmds");   // hideState: keine State-Zelle
+          tds.slice(1).not(".tl-rgcell").addClass("tl-cmds");   // hideState: keine State-Zelle
         }
         processLink(tr);
         markRich(tr);
@@ -3206,6 +3333,7 @@ var tl = (function($){
 
     if(c.h) tr.attr("data-h", c.h); else tr.removeAttr("data-h");
     if(c.mw) tr.attr("data-mw", c.mw); else tr.removeAttr("data-mw");
+    drawRd(tr);                                               // weitere Werte (Readings)
     tr.toggleClass("tl-tblgrid", c.tbl == "grid");            // Tabellenzeilen als Raster
     if(tr.data("tlUpd")) tr.data("tlUpd")();                  // Hervorhebung neu bewerten
     if(c.g) tr.attr("data-g", c.g); else tr.removeAttr("data-g");   // Rasterbreite (x/24 der Reihe)
@@ -3291,12 +3419,36 @@ var tl = (function($){
     var need = {};
     $("tr.tl-tile").each(function(){
       var rule = ruleOf($(this));
-      if(rule) (need[$(this).attr("data-dev")] = need[$(this).attr("data-dev")] || {})[rule.r] = 1;
+      var dev = $(this).attr("data-dev"), add = function(d, x){ (need[d] = need[d] || {})[x] = 1; };
+      if(rule) add(dev, rule.r);
+      rdList(dev).forEach(function(h){ add(h.d || dev, h.r); });
     });
     fwReadings(need, function(R){
       for(var d in R) for(var r in R[d] || {}) setRv(d, r, R[d][r]);
-      $("tr.tl-tile").each(function(){ var u = $(this).data("tlUpd"); if(u) u(); });
+      $("tr.tl-tile").each(function(){ var u = $(this).data("tlUpd"); if(u) u(); drawRd($(this)); });
     });
+  }
+  // Weitere Werte auf der Kachel: cfg.t[dev].rd = [{ d:anderes Geraet (fehlt = das der Kachel), r:Reading, i:Icon, l:Beschriftung, u:Einheit, n:Nachkommastellen }]
+  // Eigene Zelle zwischen Status und Schaltern. Startwerte: loadRuleReadings, danach live per updateLine.
+  function rdList(dev) { var l = (cfg.t[dev] || {}).rd; return $.isArray(l) ? l.filter(function(h){ return h && h.r; }) : []; }
+  function drawRd(tr) {
+    var dev = tr.attr("data-dev"), L = rdList(dev), td = tr.children("td.tl-rdc");
+    if(!L.length) { td.remove(); return; }
+    if(!td.length) {
+      td = $('<td class="tl-rdc"></td>');
+      var st = tr.children("td.tl-state"), nx = tr.children("td.tl-br,td.tl-cmds,td.tl-tools").first();
+      if(st.length) td.insertAfter(st.last()); else if(nx.length) td.insertBefore(nx); else td.appendTo(tr);
+    }
+    var len = 0, html = L.map(function(h){
+      var v = rv(h.d || dev, h.r), y = v === undefined ? ["\u2013", ""] : hdrFmt(v, h);
+      len += y[0].length;
+      return '<span class="tl-rd'+(y[0].length > 16 ? " tl-rdlong" : "")+'" title="'+esc((h.d ? h.d+":" : "")+h.r)+(h.d && hdrGone[h.d] ? " \u2013 "+T("Ger\u00e4t nicht gefunden") : "")+'">'+hdrIcon(h.i)+
+        (h.l ? '<em>'+esc(h.l)+'</em>' : '')+'<b>'+esc(y[0])+'</b>'+(y[1] ? '<small>'+esc(y[1])+'</small>' : '')+'</span>';
+    }).join("");
+    if(td[0]._tlHtml === html) return;                     // nur echte Aenderungen anfassen
+    var old = td[0]._tlLen;
+    td[0]._tlHtml = html; td[0]._tlLen = len; td.html(html);
+    if(old !== undefined && old != len) txRelayout();      // Text kuerzer/laenger: gesammelt neu anordnen
   }
   if(typeof FW_widgets == "object")
     FW_widgets.tilesActive = { updateLine: function(d){
@@ -3307,6 +3459,10 @@ var tl = (function($){
       setRv(dev, r, d[1]);
       var tr = $("tr.tl-tile[data-dev='"+dev.replace(/'/g, "")+"']");
       if(tr.length && tr.data("tlUpd")) tr.data("tlUpd")();
+      $("tr.tl-tile").each(function(){                     // auch Kacheln, die Werte dieses Geraets zeigen
+        var own = this.getAttribute("data-dev");
+        if(rdList(own).some(function(h){ return h.r == r && (h.d || own) == dev; })) drawRd($(this));
+      });
     }};
 
   function watchState(tr) {
@@ -3394,6 +3550,37 @@ var tl = (function($){
       if(Math.abs(h - ch[0].offsetHeight) > 1) ch[0].style.height = h + "px";   // das Modul zeichnet selbst neu
     });
   }
+  // EventCollector in einer Kachel mit fester Hoehe: das Modul vergroessert Schrift und Diagramm mit der Breite und wird
+  // damit zu hoch. Die Kachel bleibt fest, dafuer werden Kopf (CSS zoom, nur Text) und Diagramm (Hoehe, bleibt scharf)
+  // im gleichen Verhaeltnis kleiner. Klasse + Variablen an der Kachel, Regeln im CSS - das Modul merkt davon nichts.
+  var ECMIN = 0.35;
+  function ecChart(t) {
+    var ch = t.querySelectorAll(".eventCollectorWidget [_echarts_instance_]");
+    return ch.length == 1 && ch[0].offsetParent ? ch[0] : null;
+  }
+  function ecParts(ch) {                                   // natuerliche Hoehe von Kopf + Diagramm (ohne tl-ecfit messen)
+    return $(ch.parentNode).children().get().reduce(function(a, e){ return a + e.getBoundingClientRect().height; }, 0);
+  }
+  function ecFit(t) {
+    var ch = t.getAttribute("data-h") && !t.classList.contains("tl-scale") ? ecChart(t) : null, had = t.classList.contains("tl-ecfit");
+    if(!ch && !had) return;
+    var h0 = had ? t.style.getPropertyValue("--tl-ech") : "", st = t.style, mh = st.minHeight;
+    t.classList.remove("tl-ecfit");
+    if(ch) {
+      st.minHeight = "0px";
+      var over = scrollH(t) - t.clientHeight, nat = ecParts(ch);
+      st.minHeight = mh;
+      if(over > 1 && nat > 20) {
+        var z = Math.max(ECMIN, (nat - over - 1)/nat);
+        st.setProperty("--tl-ecz", z.toFixed(4)); st.setProperty("--tl-ech", Math.floor(ch.offsetHeight*z)+"px");
+        t.classList.add("tl-ecfit");
+      }
+    }
+    if((t.classList.contains("tl-ecfit") ? st.getPropertyValue("--tl-ech") : "") !== h0) {
+      var inst = ch && window.echarts && window.echarts.getInstanceByDom && window.echarts.getInstanceByDom(ch);
+      if(inst) try { inst.resize(); } catch(e) {}
+    }
+  }
   function scaleTile(t) {
     ecFill(t);
     // nur grosse Inhalte (Widget, Tabelle, Chart ...) skalieren - normale Schalter bleiben normal
@@ -3463,7 +3650,7 @@ var tl = (function($){
       td.classList.toggle("tl-scroll", mode == "scroll");
       // eingebettete Tabellen (Modul-HTML wie MPD, Kalender ...): passen sie nicht, duerfen ihre
       // Zellen umbrechen statt winzig gezoomt oder Buchstabe fuer Buchstabe gequetscht zu werden
-      var tbls = $(td).find("table").not(".tl-grid").filter(function(){ return !$(this).closest(".tl-tblgrid,.tl-tbcells").length; });
+      var tbls = $(td).find("table").not(".tl-grid,.readingsGroup").filter(function(){ return !$(this).closest(".tl-tblgrid,.tl-tbcells").length; });
       // Merker an der Kachel (nicht an der Tabelle): ersetzt FHEM den Inhalt, gilt er sofort fuer die
       // neue Tabelle - kein kurzes Aufblitzen der breiten Original-Tabelle
       t.classList.remove("tl-wrapall");
@@ -3542,6 +3729,10 @@ var tl = (function($){
       });
     }, 2500);
   }
+  function dropHold(tr) {                                 // Benutzer hat die Groesse geaendert: sofort zeigen
+    clearTimeout(tr._tlHold); tr._tlHold = null; tr._tlHoldH = 0; tr._tlH = 0;
+    tr.classList.remove("tl-hold", "tl-shrink");
+  }
   function mSig(t) {
     var c = t.classList;
     return [c.contains("tl-big"), c.contains("tl-hidecmds"), c.contains("tl-tblgrid"),
@@ -3572,8 +3763,8 @@ var tl = (function($){
     // neutral messen: Status-unter-Name (tl-stack) und Popup-oben (tl-poptop) sind Folgen der
     // Breite - mitgemessen wuerden sie sich selbst festhalten (Kachel bleibt breiter/umgebrochen)
     var neu = todo.map(function(o){
-      var c = o.t.classList, r = [c.contains("tl-stack"), c.contains("tl-poptop")];
-      c.remove("tl-stack"); c.remove("tl-poptop"); return r;
+      var c = o.t.classList, r = [c.contains("tl-stack"), c.contains("tl-poptop"), c.contains("tl-sqz"), c.contains("tl-rgn")];
+      c.remove("tl-stack"); c.remove("tl-poptop"); c.remove("tl-sqz"); c.remove("tl-rgn"); return r;
     });
     var setM = function(mode){
       all.forEach(function(td){
@@ -3599,7 +3790,7 @@ var tl = (function($){
     setM("max-content"); var mxs = all.map(function(td){ return td.offsetWidth; });
     vp.forEach(function(v){ v.m.style.cssText = v.mc; v.d.style.cssText = v.dc; });
     all.forEach(function(td, i){ td.style.cssText = olds[i]; });
-    todo.forEach(function(o, i){ o.t.classList.toggle("tl-stack", neu[i][0]); o.t.classList.toggle("tl-poptop", neu[i][1]); });
+    todo.forEach(function(o, i){ o.t.classList.toggle("tl-stack", neu[i][0]); o.t.classList.toggle("tl-poptop", neu[i][1]); o.t.classList.toggle("tl-sqz", neu[i][2]); o.t.classList.toggle("tl-rgn", neu[i][3]); });
     eb.css("display", "");
     todo.forEach(function(o){ o.zm.forEach(function(td){ td.classList.add("tl-zm"); }); });   // Zoom wieder an
     var k = 0;
@@ -3609,7 +3800,7 @@ var tl = (function($){
                 parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
       var e = { sg:o.sg, pad:pad, tds:o.tds, mn:[], mx:[] };
       o.tds.forEach(function(){ e.mn.push(mns[k]); e.mx.push(mxs[k]); k++; });
-      if(o.t.classList.contains("tl-tblgrid")) e.grid = gridNeed(o.t);
+      if(o.t.classList.contains("tl-tblgrid")) { e.grid = gridNeed(o.t); e.grid1 = gridNeed(o.t, 1); }
       if(mCache) mCache.set(o.t, e); else o.t._tlM = e;
     });
   }
@@ -3622,14 +3813,17 @@ var tl = (function($){
   // Breite, die der Inhalt einer Kachel braucht. base = Breite, bis zu der Text/Schalter
   // umbrechen duerfen. Zeile 1: Icon + Titel + Status, Zeile 2: Schalter nebeneinander.
   function needPx(t, base, out) {
-    var m = measured(t), pad = m.pad;
+    var m = measured(t), pad = m.pad, min1 = base === 1;   // base 1 = kleinste moegliche Breite
     base = Math.max(60, (base || 200) - pad);
     var line1 = 0, other = 0, rich = 0, head = 0, state = 0, cMin = 0, cSum = 0, nc = 0;
     var tds = m.tds, mns = m.mn, mxs = m.mx;
     $(tds).each(function(i){
       var td = $(this), mn = mns[i], mx = mxs[i];
       if(!mx) return;
-      if(td.hasClass("tl-full"))       rich  = Math.max(rich, mx);              // Chart, Karte ...
+      if(td.hasClass("tl-full")) {                                              // Chart, Karte ...
+        // Raster: seine Breite haengt an der aktuellen Spaltenzahl -> zaehlt unten (m.grid)
+        if(!(m.grid && td.find("table > tbody").length)) rich = Math.max(rich, mx);
+      }
       else if(td.hasClass("tl-head"))  { line1 += mx; head = mx; }
       else if(td.hasClass("tl-state") && !$(t).hasClass("tl-big")) { line1 += mx + 10; state = mx; }
       else if(td.hasClass("tl-cmds")) {
@@ -3641,7 +3835,7 @@ var tl = (function($){
       else other = Math.max(other, Math.min(mx, Math.max(mn, base)));     // darf umbrechen
     });
     if(nc) other = Math.max(other, Math.min(cSum + 8*(nc-1), Math.max(cMin, base)));
-    if(m.grid) rich = Math.max(rich, m.grid);           // Raster: mehrere Spalten
+    if(m.grid) rich = Math.max(rich, min1 ? m.grid1 : m.grid);   // Raster: Wunsch bis 4 Spalten, mindestens eine
     line1 = Math.min(line1, base*1.6);            // langer Status bricht um statt Kachel zu sprengen
     if(out) $.extend(out, { pad:pad+1, head:head, state:state, other:other, rich:rich });
     return Math.max(line1, other, rich) + pad + 1;
@@ -3691,17 +3885,25 @@ var tl = (function($){
              $(e).find("tr.tl-tile").first().attr("data-dev") || ("#"+i);
     }).join("|");
   }
-  function linesFit(ls, bs, W, gap) {
+  // Untergrenze beim Stauchen: nie schmaler als der Inhalt (mins), sonst hoechstens bis SQ.
+  // Der Rest von wenigen px ist die Rundung des Rasters (gMinOf rundet um 0.15 Teile ab) und liegt im Innenabstand.
+  function loOf(bs, mins, i) { return Math.min(bs[i], Math.max(bs[i]*SQ, (mins && mins[i]) || 0)); }
+  function loFit(bs, mins, a, b, W, gap) {
+    var need = 0;
+    for(var i = a; i < b; i++) need += loOf(bs, mins, i) + (i > a ? gap : 0);
+    return need <= W + Math.min(4, 0.15*(W + gap)/GRID) + 0.5;
+  }
+  function linesFit(ls, bs, W, gap, mins) {
     var tol = Math.max(16, W*0.03);
     return ls.every(function(l){
       if(l[1]-l[0] < 2) return true;
       var sum = 0; for(var i = l[0]; i < l[1]; i++) sum += bs[i] + (i > l[0] ? gap : 0);
-      return sum <= W + tol;
+      return sum <= W + tol && loFit(bs, mins, l[0], l[1], W, gap);
     });
   }
   // Feste Reihen: hat der Benutzer eine Kachel breiter gezogen oder in eine Reihe geschoben,
   // bleiben die Reihen so, wie er sie gebaut hat. Die anderen Kacheln der Reihe werden dafuer
-  // schmaler (bis SQ ihres Bedarfs) - erst wenn selbst das nicht reicht, wird die Reihe geteilt.
+  // schmaler (bis SQ ihres Bedarfs, nie unter ihren Inhalt) - erst wenn selbst das nicht reicht, wird die Reihe geteilt.
   var SQ = 0.55;
   function rsMap() { return cfg.rs[room] || {}; }
   function uidOf(el) {
@@ -3731,12 +3933,12 @@ var tl = (function($){
   }
   // beginnt diese Kachel (bzw. ihr Stapel) eine Reihe? Nach dem Umbruch an der Oberkante gemessen
   function rowStartOf(tr) {
-    var u = unitOf(tr)[0] || tr, p = $(u).prevAll(":visible").first()[0];
+    var u = unitOf(tr)[0] || tr, p = $(u).prevAll(":visible").not(".tl-hidden").first()[0];
     if(!p) return true;
     return Math.abs(p.getBoundingClientRect().top - u.getBoundingClientRect().top) > 2;
   }
   function gridUnit(u) { return $(u).is("tr.tl-tile, .tl-tcol"); }
-  function rowsOfEls(els, bs, W, gap, fx) {
+  function rowsOfEls(els, bs, W, gap, fx, mins) {
     var m = rsMap();
     if(!els.length || !m[uidOf(els[0])]) return null;
     var ls = [], st = 0;
@@ -3744,9 +3946,7 @@ var tl = (function($){
       if(i == els.length || m[uidOf(els[i])]) { ls.push([st, i]); st = i; }
     var out = [];
     ls.forEach(function(l){
-      var need = 0;
-      for(var i = l[0]; i < l[1]; i++) need += bs[i]*SQ + (i > l[0] ? gap : 0);
-      if(need <= W + 0.5) out.push(l);
+      if(loFit(bs, mins, l[0], l[1], W, gap)) out.push(l);
       else breakLines(bs.slice(l[0], l[1]), W, gap, fx ? fx.slice(l[0], l[1]) : null)
              .forEach(function(x){ out.push([x[0]+l[0], x[1]+l[0]]); });
     });
@@ -3756,7 +3956,7 @@ var tl = (function($){
   function snapRows(tb) {
     if(!tb || isMobile()) return null;
     var m = cfg.rs[room] = cfg.rs[room] || {}, top = null, rows = {}, ri = -1;
-    $(tb).children(":visible").each(function(){
+    $(tb).children(":visible").not(".tl-hidden").each(function(){
       var u = uidOf(this); if(!u) return;
       var t = Math.round(this.getBoundingClientRect().top);
       if(top === null || Math.abs(t - top) > 2) { ri++; top = t; m[u] = 1; } else delete m[u];
@@ -3769,7 +3969,7 @@ var tl = (function($){
   function normRows(tb) {
     if(!tb) return;
     var m = rsMap(), rows = [], cur = null;
-    $(tb).children(":visible").each(function(){
+    $(tb).children(":visible").not(".tl-hidden").each(function(){
       var u = uidOf(this);
       if(!cur || m[u]) { cur = []; rows.push(cur); }
       cur.push(this);
@@ -3801,27 +4001,34 @@ var tl = (function($){
     if(txT) return;
     txT = setTimeout(function(){ txT = null; relayout(); }, 800);
   }
-  function justify(els, bs, W, gap, fx, useRows, gs, gref) {
+  // mins[i] = Breite, die der Inhalt mindestens braucht (0 = frei, z.B. "mit Kachel skalieren")
+  function justify(els, bs, W, gap, fx, useRows, gs, gref, mins) {
     if(gs) {                                   // Rasterbreite: exakt x/24 der tatsaechlichen Reihe
       bs = bs.slice();
-      gs.forEach(function(g, i){ if(g) { bs[i] = Math.max(0, g/GRID*((gref || W)+gap) - gap); els[i]._tlB = bs[i]; } });
+      gs.forEach(function(g, i){ if(g) { bs[i] = Math.max(0, g/GRID*((gref || W)+gap) - gap, Math.min(W, (mins && mins[i]) || 0)); els[i]._tlB = bs[i]; } });
     }
-    var key = lineKey(els, W), an = lineAnchor[key], ls = useRows ? rowsOfEls(els, bs, W, gap, fx) : null;
+    var key = lineKey(els, W), an = lineAnchor[key], ls = useRows ? rowsOfEls(els, bs, W, gap, fx, mins) : null;
     if(ls) {}
-    else if(an && an.n == els.length && linesFit(an.ls, bs, W, gap)) ls = an.ls;
+    else if(an && an.n == els.length && linesFit(an.ls, bs, W, gap, mins)) ls = an.ls;
     else { ls = breakLines(bs, W, gap, fx); if(!an || an.n != els.length) lineAnchor[key] = { n:els.length, ls:ls }; }
     ls.forEach(function(l){
-      var k = l[1]-l[0], sum = 0, flex = 0, fsum = 0, i;
-      for(i = l[0]; i < l[1]; i++) { sum += bs[i]; if(!(fx && fx[i])) flex += bs[i]; else fsum += bs[i]; }
+      var k = l[1]-l[0], sum = 0, flex = 0, i;
+      for(i = l[0]; i < l[1]; i++) { sum += bs[i]; if(!(fx && fx[i])) flex += bs[i]; }
       var avail = W - gap*(k-1), extra = avail - sum;
-      // zu eng: zuerst geben die Auto-Kacheln nach (bis SQ), danach auch die festen
-      var sq = (extra < 0 && flex > 0) ? (avail - fsum)/flex : 0;
-      var fq = (extra < 0 && fsum > 0) ? (avail - flex*SQ)/fsum : 0;
+      // zu eng: zuerst geben die Auto-Kacheln nach, danach auch die festen - jede nur bis zu ihrer Untergrenze
+      var ra = 0, rf = 0, qa = 0, qf = 0;
+      if(extra < 0) {
+        for(i = l[0]; i < l[1]; i++) { if(fx && fx[i]) rf += bs[i] - loOf(bs, mins, i); else ra += bs[i] - loOf(bs, mins, i); }
+        qa = ra ? Math.min(1, -extra/ra) : 0;
+        qf = rf ? Math.min(1, Math.max(0, -extra - ra)/rf) : 0;
+      }
+      var left = extra < 0 ? Math.max(0, -extra - ra - rf) : 0;   // Rest (Rundung bzw. einzelne, zu breite Kachel)
       for(i = l[0]; i < l[1]; i++) {
         var f = fx && fx[i], w;
-        if(extra < 0 && flex > 0 && sq >= SQ - 0.001) w = f ? bs[i] : bs[i]*sq;
-        else if(extra < 0 && fsum > 0 && fq >= SQ - 0.001) w = f ? bs[i]*fq : bs[i]*SQ;
-        else if(extra < 0)  w = bs[i]*avail/sum;                // zu breit (Einzelelement)
+        if(extra < 0) {
+          w = bs[i] - (bs[i] - loOf(bs, mins, i))*(f ? qf : qa);
+          if(left) w *= avail/(avail + left);
+        }
         else if(f)     w = bs[i];
         else           w = bs[i] + (flex ? extra*bs[i]/flex : 0);
         w = Math.max(0, Math.min(W, w) - (gs && gs[i] ? 0.15 : 0.6));   // etwas Luft gegen Rundung
@@ -4000,19 +4207,21 @@ var tl = (function($){
     return mx;
   }
   // Wunschbreite eines Tabellen-Rasters: bis zu 4 gleich breite Spalten nebeneinander
-  function gridNeed(t) {
+  function gridNeed(t, max) {
     var need = 0, wasN = t.classList.contains("tl-tbnarrow");
     if(wasN) t.classList.remove("tl-tbnarrow");         // Normalzustand messen (siehe gridCells)
     $(t).find("td:not(.tl-head) table > tbody").each(function(){
-      var n = gridItems(this).length, cols = Math.min(n, 4);
+      var n = gridItems(this).length, cols = Math.min(n, max || 4);
       if(n) need = Math.max(need, cols*gridRowMax(this) + (cols-1)*8);
     });
     if(wasN) t.classList.add("tl-tbnarrow");
     return need;
   }
   function gridCells(t) {
+    if(!t.classList.contains("tl-rg")) t._tlRg = null;
     if(!$(t).hasClass("tl-tblgrid")) return;
-    $(t).find("td:not(.tl-head) table > tbody").each(function(){
+    var all = $(t).find("td:not(.tl-head) table > tbody"), single = all.length == 1 && !t.classList.contains("tl-scale");
+    all.each(function(){
       var tb = this, rows = $(tb).children("tr").get();
       if(!rows.length) return;
       $(tb).closest("table").attr("lang", LANG);          // fuer Silbentrennung
@@ -4026,6 +4235,19 @@ var tl = (function($){
       t.classList.toggle("tl-tbnarrow", narrow);
       var cell = narrow ? Math.max(110, half) : Math.ceil(mx);
       if(tb.style.getPropertyValue("--tl-cell") != cell+"px") tb.style.setProperty("--tl-cell", cell+"px");
+      // spaltenweise und gleichmaessig verteilen: 9 Felder werden 5 + 4 statt 7 + 2, bei fester Hoehe entsprechend mehr Zeilen
+      var ni = gridItems(tb).filter(function(){ return this.style.display != "none"; }).length, cls = $(tb).hasClass("tl-tbcells");
+      var colsAt = function(px){ return mx > Math.floor((px - 8)/2) && px < 700 && !cls ? 2 : Math.max(1, Math.floor((px + 8)/(Math.min(mx, px) + 8))); };
+      var m = { n:ni, cols:colsAt, gy:8, rows:1, tb:tb, pad:t.offsetWidth - w }, setR = function(o){
+        m.rows = o.r;
+        if(tb.style.getPropertyValue("--tl-cols") != String(o.c)) tb.style.setProperty("--tl-cols", o.c);
+        if(tb.style.getPropertyValue("--tl-rows") != "repeat("+o.r+", 1fr)") tb.style.setProperty("--tl-rows", "repeat("+o.r+", 1fr)");
+      };
+      if(ni) {
+        var mc = Math.max(1, Math.floor((w + 8)/(Math.min(cell, w) + 8)));
+        setR(tblSpread(ni, mc));
+        if(single) { var fit = fitRows(t, m); if(fit > m.rows) setR(tblSpread(ni, mc, fit)); t._tlRg = m; }
+      }
       // Widget-Zellen schmaler als das Widget (Handy): Widget passend verkleinern statt abschneiden
       if($(tb).hasClass("tl-tbcells")) $(tb).children("tr").children("td").each(function(){
         var td = this, kids = $(td).children().get();
@@ -4038,6 +4260,59 @@ var tl = (function($){
         }
       });
     });
+  }
+
+  // Tabellen in Kacheln (DOIF-Raster, readingsGroup): n Felder spaltenweise verteilen. t._tlRg merkt sich die Masse:
+  // cols(px) = so viele Spalten passen in px Breite, gy = Zeilenabstand, rows = Zeilen jetzt, pad = Kachel minus Tabelle.
+  // Hoehe auto: so viele Spalten wie moeglich. Hoehe fest: so wenige, dass die Zeilen die Hoehe ausfuellen.
+  function tblSpread(n, mc, fit) {                            // mc = hoechstens so viele Spalten, fit = so viele Zeilen haben Platz
+    var R = Math.max(Math.ceil(n/Math.max(1, mc)), Math.min(n, fit || 0)), c = Math.ceil(n/R);
+    return { c:c, r:Math.ceil(n/c) };
+  }
+  function rowH(m) { return (m.tb.getBoundingClientRect().height - (m.rows - 1)*m.gy)/m.rows; }
+  // Zeilen, die in die feste Hoehe der Kachel passen (m = Masse mit der aktuellen Anordnung); 0 = Hoehe auto
+  function fitRows(t, m) {
+    var h = +t.getAttribute("data-h") || 0;
+    if(!h) return 0;
+    var rh = rowH(m), top = rawContentH(t) - m.tb.getBoundingClientRect().height;
+    return rh > 0 ? Math.floor((h - 2 - top + m.gy + 4)/(rh + m.gy)) : 0;
+  }
+
+  // readingsGroup: Zeilen wie in einer Zeitung auf so viele Spalten verteilen, wie in die Kachel passen.
+  // Nur CSS (Klasse tl-rgn an der Kachel, Masse als Variablen an der Zelle) - die Tabelle bleibt unangetastet, FHEM kann
+  // weiter sortieren, einklappen und Werte tauschen. Tabellen mit Kopf-/Fusszeile oder verbundenen Zellen bleiben eine Tabelle.
+  function rgCols(t) {
+    var td = $(t).children("td.tl-rgcell")[0];
+    if(!td) return;
+    t.classList.remove("tl-rgn");
+    if(!t.classList.contains("tl-tblgrid")) t._tlRg = null;
+    var tbl = $(td).children("table.readingsGroup")[0], c = cfg.t[t.getAttribute("data-dev")] || {};
+    if(!tbl || c.tbl || t.classList.contains("tl-scale") || !tbl.offsetParent || tbl.tHead || tbl.tFoot || tbl.tBodies.length != 1) return;
+    var rows = $(tbl.tBodies[0]).children("tr").filter(function(){ return this.style.display != "none"; }).get(), GAP = 28;
+    var ok = rows.length > 1 && !rows.some(function(x){ return $(x).children("td,th").get().some(function(z){ return z.colSpan > 1 && z.colSpan < 99 || z.rowSpan > 1; }); });
+    if(!ok) return;
+    setZ(td, 0);
+    var have = td.clientWidth, w = [];
+    t.classList.add("tl-rgm");                             // jede Spalte so breit wie ihr laengster Eintrag, ohne Umbruch
+    rows.forEach(function(x){
+      $(x).children("td,th").each(function(i){ if(this.colSpan < 2) w[i] = Math.max(w[i] || 0, Math.ceil(this.getBoundingClientRect().width)); });
+    });
+    t.classList.remove("tl-rgm");
+    for(var i = 0, sum = 0; i < w.length; i++) { w[i] = w[i] || 0; sum += w[i]; }
+    if(!sum) return;
+    var cols = function(px){ return Math.max(1, Math.min(rows.length, Math.floor((px + GAP)/(sum + GAP)))); }, n = cols(have);
+    var m = t._tlRg = { n:rows.length, cols:cols, gy:0, rows:rows.length, tb:tbl.tBodies[0], pad:t.offsetWidth - have };
+    if(n < 2) return;
+    var st = td.style, set = function(o){
+      m.rows = o.r;
+      st.setProperty("--tl-rgn", o.c); st.setProperty("--tl-rgr", o.r);
+      t.classList.toggle("tl-rgn", o.c > 1);
+    };
+    st.setProperty("--tl-rgg", GAP+"px");
+    st.setProperty("--tl-rgc", w.map(function(x, k){ return k ? x+"px" : "minmax("+x+"px, 1fr)"; }).join(" "));
+    set(tblSpread(rows.length, n));
+    var fit = fitRows(t, m);
+    if(fit > m.rows) set(tblSpread(rows.length, n, fit));
   }
 
   // Passt der Status nicht neben den Titel -> als Untertitel unter den Titel
@@ -4089,6 +4364,88 @@ var tl = (function($){
     });
   }
 
+  // Waehrend des Ladens sind Widgets (Diagramme ...) oft kurz breiter und hoeher als am Ende. Solange gelten die
+  // eingestellten Masse; vergroessert wird nur, was beim letzten Besuch dauerhaft groesser war (FITC, je Browser):
+  // FITC["d|Geraet"] = [Mindestbreite, war hoeher als eingestellt]. Am Ende der Ladezeit wird einmal echt gemessen.
+  var LOADMS = 2500, load0 = 0, FITC = null;
+  function fitKey(t) { return prof+"|"+t.getAttribute("data-dev"); }
+  function fitC(t) {
+    if(!FITC) try { FITC = JSON.parse(localStorage.getItem("tl_fit")) || {}; } catch(e) { FITC = {}; }
+    // noch nie gemessen: am breiten Bildschirm stimmen die eingestellten Masse; schmal (Handy quer) gilt gleich der Inhalt
+    return FITC[fitKey(t)] || (window.innerWidth < 1000 ? [1e5, 1] : [0, 0]);
+  }
+  function loadLeft() { return load0 ? Math.max(0, load0 + LOADMS - Date.now()) : 0; }
+  // Breite von Hand eingestellt = fest: Werte, die sich live aendern, bewegen sie nicht. Neu geprueft wird die
+  // Mindestbreite nur bei anderer Seitenbreite (Drehen, Fenster) oder wenn der Benutzer selbst etwas aendert.
+  function minW(t, W) {
+    if(loadLeft()) return Math.min(needPx(t, 1), fitC(t)[0]);
+    var fix = t.getAttribute("data-g") || t.getAttribute("data-w") != "auto";
+    if(fix && !lyForce && t._tlMinAt === W) return t._tlMinW;
+    t._tlMinAt = W;
+    return t._tlMinW = needPx(t, 1);
+  }
+  function loadStart() {
+    load0 = Date.now();
+    setTimeout(function(){ if(!$("body").hasClass("tl-dragging")) relayout(true, true); }, LOADMS + 20);
+    setTimeout(function(){
+      var ch = false;
+      $("tr.tl-tile").each(function(){
+        if(!this.offsetParent || this.classList.contains("tl-scale")) return;
+        var o = fitC(this), n;
+        try { n = [Math.round(needPx(this, 1)), this._tlGrew ? 1 : 0]; } catch(e) { return; }
+        if(o[0] != n[0] || o[1] != n[1]) { FITC[fitKey(this)] = n; ch = true; }
+      });
+      if(ch) try { localStorage.setItem("tl_fit", JSON.stringify(FITC)); } catch(e) {}
+    }, LOADMS + 1000);
+  }
+  // Inhalt wird nie abgeschnitten: manuelle Hoehe kann nicht unter den Inhalt. Ausnahme:
+  // "mit Kachel skalieren" (tl-scale) - dort darf die Kachel kleiner werden, der Inhalt skaliert.
+  // late: sofort vergroessern (sonst waehrend des Ladens erst an dessen Ende, siehe loadLeft)
+  function growTile(t, late) {
+    if(!$(t).hasClass("tl-tile") || $(t).hasClass("tl-scale")) return;
+    ecFit(t);
+    var need = scrollH(t);
+    if(need <= t.clientHeight + 2) return;
+    if(late !== true && !t._tlGrew && loadLeft() && !fitC(t)[1]) { growSoon(t); return; }
+    t.style.minHeight = need + "px"; t._tlGrew = true;
+    if(need > (t._tlHoldH || 0)) { t._tlHoldH = need; t.style.setProperty("--tl-holdh", need + "px"); }
+  }
+  function growSoon(t) {
+    if(t._tlGrowT) return;
+    t._tlGrowT = setTimeout(function(){
+      t._tlGrowT = 0;
+      if(t.isConnected && t.offsetParent && !t.classList.contains("tl-resizing")) growTile(t, true);
+    }, fitC(t)[1] ? 350 : Math.max(350, loadLeft()));
+  }
+  // Inhalt hat seine Groesse geaendert. War die Kachel seinetwegen vergroessert, neu messen: wird er wieder kleiner,
+  // geht sie sofort auf ihre eingestellte Hoehe zurueck (frueher erst beim naechsten Anordnen, z.B. "Bearbeiten")
+  function regrow(t) {
+    ecFit(t);
+    if(t._tlGrew && !t.classList.contains("tl-scale")) {
+      var old = t.style.minHeight;
+      keepScroll();
+      t.style.minHeight = t.getAttribute("data-h") ? "0px" : "";
+      var need = scrollH(t);
+      if(need > t.clientHeight + 2) {
+        if(need > parseFloat(old) + 2) { t.style.minHeight = old; growSoon(t); }   // noch hoeher: nur, wenn es dabei bleibt
+        else t.style.minHeight = need + "px";
+      }
+      else { t._tlGrew = false; t._tlHoldH = 0; }
+      return;
+    }
+    growSoon(t);
+  }
+  // Waechst der Inhalt erst nach dem Layout (Chart zeichnet neu, Icon laedt, Schalter brechen nach dem Drehen um),
+  // merkt das eine Kachel mit fester Hoehe an ihrer eigenen Groesse nicht -> die Zellen beobachten
+  var cellRO = window.ResizeObserver ? new ResizeObserver(function(es){
+    var ts = [];
+    es.forEach(function(e){
+      var t = e.target.parentNode;
+      if(t && ts.indexOf(t) < 0 && t.offsetParent && !t.classList.contains("tl-resizing")) ts.push(t);
+    });
+    ts.forEach(regrow);
+  }) : null;
+
   function relayout(force, keep) {
     needWatch();
     if(force && !keep) resetNeeds();
@@ -4139,12 +4496,14 @@ var tl = (function($){
       // g bezieht sich auf die Breite der Gruppe selbst, nicht der Seite (sonst sprengt eine
       // breit gezogene Kachel die Gruppe auf Seitenbreite und schiebt die Nachbargruppe nach unten)
       var basis = function(t, ng){
+        t._tlLo = 0;                                   // Untergrenze der Breite = Inhalt (siehe justify)
         if($(t).hasClass("tl-plot")) return W;
         if(mob) {
           var mw = mobileWidth(t);
           if(mw == "full") return W;
           if(t.classList.contains("tl-scale")) return mw == "half" || !mw ? half : W;
-          if(mw == "half") return half;
+          t._tlLo = Math.min(W, minW(t, W));
+          if(mw == "half") return t._tlLo > half + 2 ? W : half;   // passt der Inhalt nicht in die halbe Breite: ganze
           // halb, wenn nichts Grosses drin ist und Titel/Status/Schalter halbwegs passen
           // einmal "ganz" bleibt "ganz", bis der Benutzer etwas aendert (kein Hin-und-Her)
           if(t._tlMob === W) return W;
@@ -4170,7 +4529,7 @@ var tl = (function($){
           b = Math.max(min, n, t._tlNeed);
         }
         else { var w = +aw || 1; b = w >= MAXW ? W : w*min + (w-1)*gap; }   // Maximum = ganze Reihe
-        if(!mob && !t.classList.contains("tl-scale") && !$(t).hasClass("tl-plot")) { try { b = Math.max(b, needPx(t, 1)); } catch(e) {} }
+        if(!mob && !t.classList.contains("tl-scale") && !$(t).hasClass("tl-plot")) { try { t._tlLo = Math.min(W, minW(t, W)); b = Math.max(b, t._tlLo); } catch(e) {} }
         if(ng) return Math.min(W, b);
         t._tlB = Math.min(W, b);                     // Grundbreite vor dem Auffuellen (fuer Resize)
         return t._tlB;
@@ -4212,35 +4571,47 @@ var tl = (function($){
               if(!ms.length) return;
               ms.forEach(tileH);
               ms.forEach(classifyCmds);
-              var cb = 0, cfx = true;
+              var cb = 0, cfx = true, clo = 0;
               $(this).children().each(function(){           // Ebene: Kachel oder Reihe
                 var rt = $(this).hasClass("tl-trow") ? $(this).children("tr.tl-tile").get() : [this];
-                var rb = 0;
+                var rb = 0, rl = 0, tw = $(this).hasClass("tl-trow");
                 rt.forEach(function(t, i){
                   var b0 = basis(t), f0 = fixed(t);
                   if(!f0) cfx = false;
-                  t.style.flex = (f0 ? "0 0 " : "1 1 ")+Math.max(0, b0 - 0.6).toFixed(1)+"px";
-                  rb += b0 + (i ? gap : 0);
+                  t.style.flex = (f0 ? (tw ? "0 1 " : "0 0 ") : "1 1 ")+Math.max(0, b0 - 0.6).toFixed(1)+"px";
+                  t.style.minWidth = tw && t._tlLo ? Math.max(0, t._tlLo - 0.6).toFixed(1)+"px" : "";
+                  rb += b0 + (i ? gap : 0); rl += t._tlLo + (i ? gap : 0);
                 });
+                if(tw) this.style.flexWrap = rl > W ? "wrap" : "";   // passt nie nebeneinander: umbrechen
+                clo = Math.max(clo, Math.min(W, rl));
                 if($(this).hasClass("tl-trow") || !$(this).is("tr")) { cb = Math.max(cb, rb); }
                 else { this.style.flex = ""; cb = Math.max(cb, rb); }
               });
               var cgv = mob ? 0 : unitG(this);
-              if(cgv) cb = cgv/GRID*(W+gap) - gap;
-              us.push({ el:this, ts:ms, b:Math.min(W, cb), fx:cfx || !!cgv, g:cgv });
+              if(cgv) cb = Math.max(clo, cgv/GRID*(W+gap) - gap);
+              us.push({ el:this, ts:ms, b:Math.min(W, cb), lo:mob ? 0 : clo, fx:cfx || !!cgv, g:cgv });
             } else if(editing || !$(this).hasClass("tl-hidden")) {
               tileH(this);
               if($(this).hasClass("tl-tile")) classifyCmds(this);
-              us.push({ el:this, ts:[this], b:basis(this), fx:fixed(this),
+              us.push({ el:this, hid:$(this).hasClass("tl-hidden"), ts:[this], b:basis(this), lo:this._tlLo, fx:fixed(this),
                         g: mob ? 0 : (+this.getAttribute("data-g") || 0) });
             }
           });
         });
         return us;
       };
-      var place = function(us, w, rows){
+      // Beim Bearbeiten stehen ausgeblendete Kacheln in eigenen Reihen am Ende (CSS order) und zaehlen bei den anderen
+      // nicht mit - so sieht die Seite beim Bearbeiten genauso aus wie nach "Fertig"
+      var place = function(all, w, rows){
+        var hid = all.filter(function(u){ return u.hid; });
+        if(hid.length) { place1(all.filter(function(u){ return !u.hid; }), w, rows); place1(hid, w, false); }
+        else place1(all, w, rows);
+      };
+      var place1 = function(us, w, rows){
+        if(!us.length) return;
         justify(us.map(function(u){ return u.el; }), us.map(function(u){ return u.b; }), w, gap,
-                us.map(function(u){ return u.fx; }), rows && !mob, us.map(function(u){ return u.g || 0; }), pageW);
+                us.map(function(u){ return u.fx; }), rows && !mob, us.map(function(u){ return u.g || 0; }), pageW,
+                us.map(function(u){ return Math.min(w, u.lo || 0); }));
       };
       var finish = function(us){
         var ts = [].concat.apply([], us.map(function(u){ return u.ts; }));
@@ -4248,6 +4619,7 @@ var tl = (function($){
         ts.forEach(function(t){ t.classList.toggle("tl-sqz", !mob && !!t._tlB && t._tlW != null && t._tlW < t._tlB - 4); });
         stackStates(ts);
         ts.forEach(gridCells);
+        ts.forEach(rgCols);
         ts.forEach(variantByWidth);
         ts.forEach(themeCharts);
         ts.forEach(function(t){ if($(t).hasClass("tl-tile")) fitTile(t); });
@@ -4270,14 +4642,9 @@ var tl = (function($){
         // allgemein: Inhalt darf nie abgeschnitten werden (z.B. Schalter, die in eine zweite Zeile
         // umbrechen). Passt er nicht in die aktuelle Hoehe, wird der gemessene Bedarf als Mindesthoehe
         // gesetzt. --tl-holdh mitziehen, sonst drueckt die gehaltene Hoehe (!important) die Kachel klein.
-        ts.forEach(function(t){
-          // Inhalt wird nie abgeschnitten: manuelle Hoehe kann nicht unter den Inhalt. Ausnahme:
-          // "mit Kachel skalieren" (tl-scale) - dort darf die Kachel kleiner werden, der Inhalt skaliert.
-          if(!$(t).hasClass("tl-tile") || $(t).hasClass("tl-scale") || scrollH(t) <= t.clientHeight + 2) return;
-          var need = scrollH(t);
-          t.style.minHeight = need + "px";
-          if(need > (t._tlHoldH || 0)) { t._tlHoldH = need; t.style.setProperty("--tl-holdh", need + "px"); }
-        });
+        ts.forEach(function(t){ growTile(t); });
+        if(cellRO) ts.forEach(function(t){ $(t).children("td").not(".tl-tools,.tl-br").each(function(){
+          if(!this._tlCRO) { this._tlCRO = 1; cellRO.observe(this); } }); });
         // aktuelle Hoehe jeder Kachel mitschreiben (fuer holdH), ohne Layout zu erzwingen
         if(hRO) ts.forEach(function(t){ if(!t._tlHRO) { t._tlHRO = 1; hRO.observe(t); } });
         lyEnd = Date.now();
@@ -4299,9 +4666,11 @@ var tl = (function($){
         // g (Raster, 24 Teile) bezieht sich auf die Seitenbreite: Kachelbreite = g/24 der Seite, egal in
         // welcher Gruppe. Die Gruppe ist damit genau so breit wie ihre breiteste Reihe - sie waechst und
         // schrumpft mit den Kacheln (Hoehe ebenso), und zwei Gruppen nebeneinander bleiben stabil.
-        var nat = us.length ? us.reduce(function(a, u){ return a+u.b; }, 0) + gap*(us.length-1) : min;
-        return { g:g, us:us, nat: Math.min(W, Math.max(min, nat)),
-                 fixed: !dash && us.length > 0 && us.every(function(u){ return u.fx; }) };
+        var vs = us.filter(function(u){ return !u.hid; });
+        if(!vs.length) vs = us;
+        var nat = vs.length ? vs.reduce(function(a, u){ return a+u.b; }, 0) + gap*(vs.length-1) : min;
+        return { g:g, us:us, lo: Math.max.apply(null, vs.map(function(u){ return u.lo || 0; }).concat([0])), nat: Math.min(W, Math.max(min, nat)),
+                 fixed: !dash && vs.length > 0 && vs.every(function(u){ return u.fx; }) };
       };
       // Einheiten = einzelne Gruppen oder Spalten aus gestapelten Gruppen
       var units = $(box).children(".tl-grp, .tl-col").filter(function(){
@@ -4317,9 +4686,10 @@ var tl = (function($){
         var is = gs.map(ginfo);
         info = info.concat(is);
         var nat = Math.max.apply(null, is.map(function(o){ return o.nat; }).concat([min]));
-        return { nat: lay == "stack" ? W : nat, fixed: !dash && lay != "stack" && is.every(function(o){ return o.fixed; }) };
+        return { nat: lay == "stack" ? W : nat, lo: Math.max.apply(null, is.map(function(o){ return o.lo; }).concat([0])), fixed: !dash && lay != "stack" && is.every(function(o){ return o.fixed; }) };
       });
-      justify(units, uinfo.map(function(o){ return o.nat; }), W, gap, uinfo.map(function(o){ return o.fixed; }));
+      justify(units, uinfo.map(function(o){ return o.nat; }), W, gap, uinfo.map(function(o){ return o.fixed; }),
+              false, null, 0, uinfo.map(function(o){ return o.lo; }));
       // 3. Kacheln je Gruppe auf deren tatsaechliche Breite verteilen
       info.forEach(function(o){
         var gw = o.g.getBoundingClientRect().width || W;
@@ -4340,7 +4710,7 @@ var tl = (function($){
   function buildTileCols(tb, editing) {
     var su  = function(tr){ return getSu(tr.getAttribute("data-dev")); };
     var sb  = function(tr){ return getSb(tr.getAttribute("data-dev")); };
-    var vis = function(tr){ return editing || !$(tr).hasClass("tl-hidden"); };
+    var vis = function(tr){ return !$(tr).hasClass("tl-hidden"); };   // auch beim Bearbeiten: Anordnung wie nach "Fertig"
     var mobile = isMobile();
     var sig = (mobile ? "m" : "d")+$(tb).find("tr.tl-tile").map(function(){
       return this.getAttribute("data-dev")+(su(this) ? "^" : "")+(sb(this) ? ">" : "")+(vis(this) ? "" : "-");
@@ -4350,7 +4720,7 @@ var tl = (function($){
     $(tb).find(".tl-colunstack").remove();              // Knopf nicht mit auspacken
     $(tb).find(".tl-trow").each(function(){ $(this).before($(this).children()).remove(); });
     $(tb).children(".tl-tcol").each(function(){ $(this).before($(this).children()).remove(); });
-    $(tb).find("tr.tl-tile").each(function(){ this.style.flex = ""; });
+    $(tb).find("tr.tl-tile").each(function(){ this.style.flex = ""; this.style.minWidth = ""; });
     var unit = null, last = null;          // letzte Einheit (Kachel oder Spalte), letzte Kachel
     $(tb).children("tr").each(function(){
       if(!$(this).hasClass("tl-tile")) { if($(this).hasClass("tl-plot")) unit = last = null; return; }
@@ -4693,7 +5063,7 @@ var tl = (function($){
         snapRows(srcTb); if(dstTb !== srcTb) snapRows(dstTb);
         rsM = cfg.rs[room];
         if(srcIsUnit && rsM[dev]) {                      // war Reihenanfang: Nachbar rechts uebernimmt
-          var nx = $(srcU).nextAll(":visible").first()[0];
+          var nx = $(srcU).nextAll(":visible").not(".tl-hidden").first()[0];
           if(nx && Math.abs(nx.getBoundingClientRect().top - srcU.getBoundingClientRect().top) < 3) rsM[uidOf(nx)] = 1;
         }
         delete rsM[dev];
@@ -4733,9 +5103,9 @@ var tl = (function($){
       if(rsM) {
         var nu = unitOf(d.tr)[0], nuid = uidOf(nu);
         // vor den Reihenanfang gesetzt -> wird selbst Reihenanfang
-        var nxt = $(nu).nextAll(":visible").first()[0];
+        var nxt = $(nu).nextAll(":visible").not(".tl-hidden").first()[0];
         if(h.mode == "before" && nxt && rsM[uidOf(nxt)] && h.t && unitOf(h.t)[0] === nxt) { rsM[nuid] = 1; delete rsM[uidOf(nxt)]; }
-        if(!$(nu).prevAll(":visible").length) rsM[nuid] = 1;   // erste Kachel der Gruppe
+        if(!$(nu).prevAll(":visible").not(".tl-hidden").length) rsM[nuid] = 1;   // erste Kachel der Gruppe
         // Spalte/Reihe, deren erste Kachel sich geaendert hat: Markierung mitnehmen
         if(h.t && (h.mode == "above" || h.mode == "besideB") && rsM[uidOf(h.t)] && nuid !== uidOf(h.t)) {
           delete rsM[uidOf(h.t)]; rsM[nuid] = 1;
@@ -4868,7 +5238,9 @@ var tl = (function($){
       if(full != full0) c.mw = full ? "full" : "half";
       if(nh != h0) c.h = nh;
       cfg.t[dev] = c;
+      dropHold(tr[0]);
       smoothLayout(tr[0], function(){ applyTile(tr); save(); relayout(true); });
+      tr.trigger("tlsized");
     });
   }
   function startResize(e) {
@@ -4886,11 +5258,16 @@ var tl = (function($){
     // zeigt, und nicht erst beim Loslassen zurueckspringen
     var hMin = MINH;
     if(!tr.hasClass("tl-scale")) {
-      var el0 = tr[0], ph = el0.style.height, pm = el0.style.minHeight, pa = el0.style.alignSelf;
-      el0.style.minHeight = "0px"; el0.style.height = "1px"; el0.style.alignSelf = "flex-start";
-      hMin = Math.max(MINH, scrollH(el0));
-      el0.style.height = ph; el0.style.minHeight = pm; el0.style.alignSelf = pa;
+      hMin = minContentH(tr[0]);
     }
+    // Tabelle (readingsGroup, DOIF-Raster): je Breite und Hoehe andere Verteilung -> Rahmen zeigt sie schon beim Ziehen
+    var rg = unit === tr[0] ? tr[0]._tlRg : null, rgN = 0, rgRow = 0, rgTop = 0, rgMan = !!(cfg.t[dev] || {}).h;
+    if(rg) { rgRow = rowH(rg); rgTop = rawContentH(tr[0]) - rg.tb.getBoundingClientRect().height + 2; }
+    var rgH = function(g, hh){                             // hh = gezogene Hoehe (0 = auto: so flach wie moeglich)
+      var o = tblSpread(rg.n, rg.cols(g/GRID*(W+gap) - gap - rg.pad), hh ? Math.floor((hh - rgTop + rg.gy + 4)/(rgRow + rg.gy)) : 0);
+      rgN = o.c;
+      return Math.max(MINH, Math.ceil(rgTop + o.r*rgRow + (o.r - 1)*rg.gy));
+    };
     var hLo = Math.min(MINH, hMin);                  // frei ziehbare Untergrenze der Hoehe (Rahmen); beim Loslassen gilt hMin
     var ccs = getComputedStyle(cont), crc = cont.getBoundingClientRect();
     var cL = crc.left + parseFloat(ccs.paddingLeft), cR = crc.right - parseFloat(ccs.paddingRight);
@@ -4899,7 +5276,7 @@ var tl = (function($){
     var top0 = Math.round(ur.top);
     var row = $(cont).children(":visible").filter(function(){
       var b = this.getBoundingClientRect();
-      return b.width > 0 && Math.abs(Math.round(b.top) - top0) <= 2;
+      return b.width > 0 && Math.abs(Math.round(b.top) - top0) <= 2 && $(this).hasClass("tl-hidden") == $(unit).hasClass("tl-hidden");
     }).get();
     var idx = row.indexOf(unit);
     if(idx < 0 || row.some(function(u){ return !gridUnit(u); })) return startResizeOld.call(this, e);
@@ -4975,7 +5352,7 @@ var tl = (function($){
       var fw = gN/GRID*(W+gap) - gap;
       frame.css({ left: (left ? ur.right - fw : ur.left) + window.scrollX, top: r.top + window.scrollY,
                   width: fw, height: nh });
-      badge.text(Math.round(fw)+" \u00d7 "+nh+" px"+(G_NICE[gN] ? " ("+T(G_NICE[gN])+")" : "")+(gN < minG || nh < hMin ? T(" \u00b7 springt auf Inhalt zur\u00fcck") : gN == minG && minG > MING ? T(" \u00b7 Inhalt min.") : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+T(" in n\u00e4chste Reihe") : ""; })());
+      badge.text(Math.round(fw)+" \u00d7 "+nh+" px"+(rgN ? " \u00b7 "+rgN+" "+T(rgN == 1 ? "Spalte" : "Spalten") : "")+(G_NICE[gN] ? " ("+T(G_NICE[gN])+")" : "")+(gN < minG || nh < hMin ? T(" \u00b7 springt auf Inhalt zur\u00fcck") : gN == minG && minG > MING ? T(" \u00b7 Inhalt min.") : "")+(function(){ spread(gN); return wrapFrom < row.length ? " \u00b7 "+(row.length - wrapFrom)+T(" in n\u00e4chste Reihe") : ""; })());
       rsBubble(badge, evL);
     };
     // Rasterlinien der Reihe anzeigen (Mitte hervorgehoben)
@@ -5005,6 +5382,11 @@ var tl = (function($){
       moved = true;
       var g  = clamp(g0 + Math.round((left ? sx - ev.clientX : ev.clientX - sx)/step), loG, Math.max(minG, maxG));
       var hh = snapH(clamp(Math.round((r.height + ev.clientY - sy) / U) * U, hLo, MAXH));
+      if(rg) {                                            // rastet auf ganze Zeilen. Nur Breite gezogen: so viele Spalten, wie passen (Hoehe auto bleibt auto)
+        var dy = ev.clientY - sy;
+        if(Math.abs(dy) >= 15) rgMan = true;
+        hMin = hh = rgH(Math.max(g, minG), Math.abs(dy) >= 15 ? r.height + dy : 0);
+      }
       evL = ev;
       if(g == gN && hh == nh) { rsBubble(badge, ev); return; }
       gN = g; nh = hh; place();
@@ -5030,9 +5412,12 @@ var tl = (function($){
         normRows(cont);
       }
       var c = $.extend({}, cfg.t[dev]);
-      if(Math.abs(nh - r.height) > 2 || c.h) { c.h = nh; cfg.t[dev] = c; }
+      if(rg) { if(rgMan) c.h = nh; else delete c.h; cfg.t[dev] = c; }
+      else if(Math.abs(nh - r.height) > 2 || c.h) { c.h = nh; cfg.t[dev] = c; }
       lastDrag = Date.now();
+      dropHold(tr[0]);
       smoothLayout(tr[0], function(){ applyTile(tr); save(); relayout(true); });
+      tr.trigger("tlsized");
     });
   }
   function startResizeOld(e) {
@@ -5046,10 +5431,7 @@ var tl = (function($){
     var clamp = function(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); };
     var hMin = MINH;                                 // Untergrenze Hoehe = Inhalt (wie am Desktop)
     if(!tr.hasClass("tl-scale")) {
-      var el0 = tr[0], ph = el0.style.height, pm = el0.style.minHeight, pa = el0.style.alignSelf;
-      el0.style.minHeight = "0px"; el0.style.height = "1px"; el0.style.alignSelf = "flex-start";
-      hMin = Math.max(MINH, scrollH(el0));
-      el0.style.height = ph; el0.style.minHeight = pm; el0.style.alignSelf = pa;
+      hMin = minContentH(tr[0]);
     }
     // Beim Ziehen nur ein Rahmen in der neuen Groesse - die Seite ordnet sich erst beim Loslassen neu
     // Bezug ist die Reihe, in der die Kachel steht (Gruppe/Spalte), nicht die ganze Seite
@@ -5105,11 +5487,14 @@ var tl = (function($){
       tr.removeClass("tl-resizing"); frame.remove();
       tr.attr({ "data-w":nw, "data-h":nh });
       var c = $.extend({}, cfg.t[dev]);
-      c.w = nw; delete c.wa;
-      if(Math.abs(nh - r.height) > 2 || c.h) c.h = nh;
+      c.w = nw; delete c.wa; delete c.g;                   // sonst gewinnt die alte Rasterbreite und nichts aendert sich
+      if(tr[0]._tlRg && nw != w0) delete c.h;
+      else if(Math.abs(nh - r.height) > 2 || c.h) c.h = nh;
       if($.isEmptyObject(c)) delete cfg.t[dev]; else cfg.t[dev] = c;
       lastDrag = Date.now();
+      dropHold(tr[0]);
       smoothLayout(tr[0], function(){ applyTile(tr); save(); relayout(true); });
+      tr.trigger("tlsized");
     });
   }
 
@@ -5280,20 +5665,24 @@ var tl = (function($){
         '<label class="tl-chk"><input type="checkbox" name="su"'+(getSu(dev) ? " checked" : "")+
           T('> unter die vorige Kachel stapeln <small>(Desktop; oder beim Ziehen unteres Drittel einer Kachel)</small></label>')+
         (isMobile() ? '' : '<label class="tl-chk"><input type="checkbox" name="nr"'+(rowStartOf(tr[0]) ? " checked" : "")+
-          (tr.prevAll("tr.tl-tile:visible").length ? "" : " disabled")+
+          (tr.prevAll("tr.tl-tile:visible").not(".tl-hidden").length ? "" : " disabled")+
           T('> in neuer Reihe beginnen <small>(Kachel wandert in die n\u00e4chste Reihe, ohne Stapeln)</small></label>'))+
         T('<div class="tl-field"><span class="tl-lh">Breite<b data-o="w"></b></span>')+
           '<div class="tl-row tl-mid"><input type="range" name="w" min="'+MINW+'" max="'+MAXW+'" step="0.25" value="'+(c.w || 1)+T('" aria-label="Breite">')+
-          '<label class="tl-chk tl-auto"><input type="checkbox" name="wauto"'+((c.wa || !c.w) ? " checked" : "")+'> auto</label></div>'+
+          '<label class="tl-chk tl-auto"><input type="checkbox" name="wauto"'+(!c.g && (c.wa || !c.w) ? " checked" : "")+'> auto</label></div>'+
           T('<div class="tl-sub">auto: Kachel f\u00fcllt die Reihe mit auf. Ohne auto: genau diese Breite, wird nicht gestreckt; ganz rechts = ganze Reihe (Handy: halb/ganz).</div></div>')+
         T('<div class="tl-field"><span class="tl-lh">H\u00f6he<b data-o="h"></b></span>')+
-          '<div class="tl-row tl-mid"><input type="range" name="h" min="'+minContentH(tr[0])+'" max="'+MAXH+'" step="5" value="'+
+          '<div class="tl-row tl-mid"><input type="range" name="h" min="'+minContentH(tr[0])+'" max="'+MAXH+'" step="1" value="'+
             (c.h || Math.round(tr[0].offsetHeight) || cfg.s.rowh)+T('" aria-label="H\u00f6he">')+
           '<label class="tl-chk tl-auto"><input type="checkbox" name="hauto"'+(c.h ? "" : " checked")+'> auto</label></div></div>'+
         (tr.find("td:not(.tl-head) table").length ?
-          T('<label>Tabelle in der Kachel (z.B. DOIF uiTable)<select name="tbl">')+
-            T('<option value="">untereinander (Liste)</option>')+
-            T('<option value="grid">nebeneinander (Raster)</option></select></label>') : '')+
+          (tr.hasClass("tl-rg") ?
+            T('<label>Tabelle in der Kachel (readingsGroup)<select name="tbl">')+
+              T('<option value="">automatisch (Spalten nach Breite)</option><option value="list">immer untereinander</option>')+
+              T('<option value="grid">nebeneinander (Felder)</option></select></label>') :
+            T('<label>Tabelle in der Kachel (z.B. DOIF uiTable)<select name="tbl">')+
+              T('<option value="">untereinander (Liste)</option>')+
+              T('<option value="grid">nebeneinander (Raster)</option></select></label>')) : '')+
         T('<label>Auf dem Handy<select name="mw">')+
           T('<option value="">Standard (')+T(MWTXT[cfg.s.mw || ""])+')</option>'+
           '<option value="half">'+T(MWTXT.half)+'</option><option value="full">'+T(MWTXT.full)+'</option></select></label>'+
@@ -5305,6 +5694,9 @@ var tl = (function($){
         T('<label>Befehle/Schalter<select name="cmds">')+
           T('<option value="">Standard (')+(cfg.s.cmds ? T("anzeigen") : T("ausblenden"))+')</option>'+
           T('<option value="1">anzeigen</option><option value="0">ausblenden</option></select></label>')+
+        T('<div class="tl-field"><span class="tl-lh">Weitere Werte<small>Ger\u00e4t leer = dieses Ger\u00e4t</small></span>')+
+          '<div class="tl-hrows">'+rdList(dev).map(function(h){ return hdrRow(h, dev); }).join("")+'</div>'+hdrLists()+
+          T('<button type="button" class="tl-btn" data-hadd>+ Wert hinzuf\u00fcgen</button></div>')+
         actFields(tr, c)+
         T('<label>Eingeschaltet hervorheben (blau)<select name="hl">')+
           T('<option value="">Standard (')+(cfg.s.onhl !== false ? T("ja") : T("nein"))+')</option>'+
@@ -5325,7 +5717,11 @@ var tl = (function($){
       '</form>',
       function(rv){
         tr.removeClass("tl-cur");
-        if(rv == "ok" || rv == "reset") { save(); return; }
+        if(rv == "ok" || rv == "reset") {
+          save();
+          if(rdList(dev).some(function(h){ return h.d; })) { clearTimeout(hdrT); hdrT = setTimeout(hdrLoad, 100); }   // andere Geraete anmelden
+          return;
+        }
         if(old) cfg.t[dev] = old; else delete cfg.t[dev];      // Abbrechen
         setHid(dev, oldHid);
         applyTile(tr); relayout();
@@ -5373,6 +5769,36 @@ var tl = (function($){
     });
     if(f.tbl) f.tbl.value = c.tbl || "";
 
+    // Breite als Text, wie an der Kachel beim Ziehen: "415 px (1/4)", am Handy halbe/ganze Breite
+    var wTxt = function(){
+      if(f.wauto.checked) return "auto";
+      var W = ($(".tl-groups")[0] || document.body).clientWidth, gap = +cfg.s.gap, g = !wTouched && (cfg.t[dev] || {}).g, w = +f.w.value;
+      if(isMobile()) return T(tr[0].offsetWidth > W*.75 ? "ganze Breite" : "halbe Breite");
+      if(!g && w >= MAXW) g = GRID;
+      return Math.round(g ? g/GRID*(W + gap) - gap : Math.min(W, w*cfg.s.min + (w - 1)*gap))+" px"+(G_NICE[g] ? " ("+T(G_NICE[g])+")" : "");
+    };
+    // Hoehe: braucht der Inhalt mehr als eingestellt, steht das dabei (nach dem Anordnen gemessen)
+    var hT = null, hTxt = function(late){
+      if(f.hauto.checked) return "auto";
+      if(late !== true) { clearTimeout(hT); hT = setTimeout(function(){ if(d.isConnected) $(f).find("b[data-o=h]").text(hTxt(true)); }, 700); }
+      var real = tr[0].offsetHeight;
+      return f.h.value+" px"+(late === true && real > +f.h.value + 4 && !tr.hasClass("tl-hold") ? " ("+T("Inhalt braucht")+" "+real+" px)" : "");
+    };
+    // Kachel am Griff gezogen, waehrend der Editor offen ist: "auto" aus, Regler auf die neuen Werte
+    var fromDrag = function(){
+      var n = cfg.t[dev] || {};
+      wTouched = false;
+      f.wauto.checked = !n.g && (n.wa || !n.w);
+      if(n.w || n.g) f.w.value = n.w || (tr[0].offsetWidth + +cfg.s.gap)/(+cfg.s.min + +cfg.s.gap);
+      f.hauto.checked = !n.h;
+      f.h.value = n.h || Math.round(tr[0].offsetHeight);
+      f.mw.value = n.mw || "";
+      $(f).find("b[data-o=w]").text(wTxt());
+      $(f).find("b[data-o=h]").text(hTxt());
+    };
+    tr.on("tlsized.tled", function(){ setTimeout(fromDrag, 60); });
+    d.addEventListener("close", function(){ tr.off("tlsized.tled"); });
+    if(c.g) f.w.value = (tr[0].offsetWidth + +cfg.s.gap)/(+cfg.s.min + +cfg.s.gap);
     var wTouched = false;
     $(f.w).add(f.wauto).on("input change", function(){ wTouched = true; });
     var read = function(){
@@ -5384,9 +5810,10 @@ var tl = (function($){
       if(!f.wauto.checked) n.w = v;
       var cg = (cfg.t[dev] || {}).g;                          // aktueller Stand (Ziehen bei offenem Editor)
       if(cg && !wTouched) { n.g = cg; delete n.w; }           // Rasterbreite bleibt, bis Breite geaendert
+      if((cfg.t[dev] || {}).cg) n.cg = cfg.t[dev].cg;         // Breite des Stapels gehoert zur ersten Kachel
       if(!f.hauto.checked) n.h = +f.h.value;
-      $(f).find("b[data-o=w]").text(f.wauto.checked ? "auto" : fmtW(+f.w.value));
-      $(f).find("b[data-o=h]").text(f.hauto.checked ? "auto" : f.h.value+" px");
+      $(f).find("b[data-o=w]").text(wTxt());
+      $(f).find("b[data-o=h]").text(hTxt());
       if(f.cmds.value !== "") n.cmds = f.cmds.value == "1";
       if(f.fit.value) n.fit = f.fit.value;
       if(f.mw.value)  n.mw  = f.mw.value;
@@ -5396,6 +5823,13 @@ var tl = (function($){
       if(f.actmode.value == "rule" && $.trim(f.actr.value))
         n.act = { r:$.trim(f.actr.value), op:f.actop.value, v:$.trim(f.actv.value) };
       else if(f.actmode.value == "status") n.act = { off:true };
+      var rd = hdrRead(f, dev).filter(function(h){ return h.r; });
+      rd.forEach(function(h){
+        var x = (rdVals[h.d] || {})[h.r];
+        if(x !== undefined && rv(h.d, h.r) === undefined) setRv(h.d, h.r, x);
+        if(h.d == dev) delete h.d;                             // eigenes Geraet: nicht mitspeichern
+      });
+      if(rd.length) n.rd = rd;
       $(f).find(".tl-actrule").toggle(f.actmode.value == "rule");
       showActNow();
       setHid(dev, f.hidden.checked);
@@ -5413,6 +5847,7 @@ var tl = (function($){
       resetTileCols();
       if($.isEmptyObject(n)) delete cfg.t[dev]; else cfg.t[dev] = n;
       keepInView(tr[0], function(){ applyTile(tr); relayout(true); });   // Live-Vorschau, Kachel bleibt im Blick
+      setTimeout(function(){ dropHold(tr[0]); }, 0);            // Aenderung von Hand: Hoehe sofort, nicht erst nach der Zappel-Bremse
     };
     var chkIcon = function(){
       var v = $.trim(f.icon.value), hint = $(f).find("[data-ichint]");
@@ -5426,9 +5861,11 @@ var tl = (function($){
     if(c.icon) chkIcon();
     $(f.h).on("input", function(){ f.hauto.checked = false; });
     $(f.w).on("input", function(){ f.wauto.checked = false; });
+    var rdVals = {};                                          // aktuelle Werte je Geraet (fuer die Vorschau)
+    bindHdrSettings(f, function(){ read(); }, dev, function(R, d){ rdVals[d] = R; read(); });
     $(f).on("input change", read);
-    $(f).find("b[data-o=w]").text(f.wauto.checked ? "auto" : fmtW(+f.w.value));
-    $(f).find("b[data-o=h]").text(f.hauto.checked ? "auto" : f.h.value+" px");
+    $(f).find("b[data-o=w]").text(wTxt());
+    $(f).find("b[data-o=h]").text(hTxt());
     $(f.color).on("input", function(){ f.usecolor.checked = true; });
     $(f).on("click", ".tl-sw", function(){
       f.color.value = $(this).attr("data-col"); f.usecolor.checked = true; read();
@@ -5458,14 +5895,16 @@ var tl = (function($){
     [/wind/i, "h-wind", "km/h"], [/press|luftdruck/i, "m-gauge", "hPa"], [/rain|regen/i, "w-rain", "mm"],
     [/co2/i, "w-cloud", "ppm"], [/lumi|illum|bright|lux/i, "w-sun", "lx"], [/volt|spannung/i, "m-bolt", "V"]
   ];
-  function hdrRow(h) {
+  // dev gesetzt = Zeile im Kachel-Editor (Geraet leer = dieses, keine Meldung)
+  function hdrRow(h, dev) {
     var inp = function(k, ph, lbl, list){
       return '<input type="text" data-h="'+k+'" value="'+esc(h[k])+'" placeholder="'+ph+'" aria-label="'+lbl+'"'+
              (list ? ' list="'+list+'"' : '')+' autocomplete="off" autocapitalize="off" spellcheck="false">';
     };
-    return '<div class="tl-hrow" data-i="'+esc(h.i)+'">'+
+    return '<div class="tl-hrow'+'" data-i="'+esc(h.i)+'">'+
       T('<button type="button" class="tl-hib" data-hpick title="Icon w\u00e4hlen" aria-label="Icon w\u00e4hlen" aria-expanded="false">')+(hdrIcon(h.i) || ic("m-plus"))+'</button>'+
-      inp("d", T("Ger\u00e4t"), T("Ger\u00e4t"), "tl-hdevs")+inp("r", "Reading (state)", "Reading", "tl-hrds")+
+      (dev ? inp("d", esc(dev), T("Ger\u00e4t"), "tl-hdevs")+inp("r", T("z.B. temperature"), "Reading", "tl-hrds") :
+             inp("d", T("Ger\u00e4t"), T("Ger\u00e4t"), "tl-hdevs")+inp("r", "Reading (state)", "Reading", "tl-hrds"))+
       '<div class="tl-hrow2">'+inp("l", "Name", T("Beschriftung"))+inp("u", T("Einheit"), T("Einheit"), "tl-hunits")+
         T('<select data-h="n" aria-label="Nachkommastellen" title="Nachkommastellen (auto = wie im Reading)">')+
           [["", "auto"], ["0", "0"], ["1", T("0,0")], ["2", T("0,00")]].map(function(o){
@@ -5473,7 +5912,7 @@ var tl = (function($){
         T('<button type="button" class="tl-x tl-hup" data-hmv="-1" title="nach vorne" aria-label="nach vorne">')+ic("h-up")+'</button>'+
         T('<button type="button" class="tl-x" data-hmv="1" title="nach hinten" aria-label="nach hinten">')+ic("h-down")+'</button>'+
         T('<button type="button" class="tl-x tl-hdel" data-hdel title="Entfernen" aria-label="Entfernen">')+ic("h-del")+'</button></div>'+
-      '<button type="button" class="tl-hrb" data-hrule aria-expanded="false">'+ic("m-bell")+'<span></span></button>'+
+      (dev ? '' : '<button type="button" class="tl-hrb" data-hrule aria-expanded="false">'+ic("m-bell")+'<span></span></button>'+
       '<div class="tl-hal" hidden>'+
         T('<select data-h="al" aria-label="Stufe">')+[["", T("keine Meldung")], ["info", "Info"], ["warn", T("Warnung")], ["alarm", T("Alarm (quittieren)")]].map(function(o){
           return '<option value="'+o[0]+'"'+((h.al || "") == o[0] ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+'</select>'+
@@ -5486,32 +5925,37 @@ var tl = (function($){
           '<label class="tl-chk"><input type="checkbox" data-h="ah"'+(h.ah ? " checked" : "")+T('> nur bei Meldung anzeigen</label>')+
           '<label class="tl-chk tl-hala"><input type="checkbox" data-h="as"'+(h.as ? " checked" : "")+T('> mit Ton')+
             T('<button type="button" class="tl-btn tl-mini" data-altest>Testen</button></label>')+
-        '</div></div>'+
+        '</div></div>')+
       T('<div class="tl-hpick" hidden><div class="tl-hgrid"><button type="button" data-hi="" title="kein Icon">\u2013</button>')+
         HICONS.map(function(g){ return '<span class="tl-hgh">'+esc(T(g[0]))+'</span>'+Object.keys(g[1]).map(function(k){
           return '<button type="button" data-hi="'+k+'" title="'+esc(T(g[1][k]))+'" aria-label="'+esc(T(g[1][k]))+'">'+ic(k)+'</button>'; }).join(""); }).join("")+'</div>'+
         '<input type="text" class="tl-ls" data-hown value="'+(h.i && !P.hasOwnProperty(h.i) ? esc(h.i) : '')+T('" placeholder="oder FHEM-Icon / Emoji, z.B. temp_outside" aria-label="FHEM-Icon oder Emoji">')+
         '<div class="tl-hint" data-hhint></div></div></div>';
   }
+  function hdrLists() {
+    return '<datalist id="tl-hdevs"></datalist><datalist id="tl-hrds"></datalist><datalist id="tl-hunits">'+
+        ["\u00b0C","%","W","kW","kWh","V","A","km/h","m/s","hPa","mm","lx","ppm","\u20ac","l","m\u00b3","min"].map(function(u){ return '<option value="'+u+'">'; }).join("")+'</datalist>';
+  }
   function hdrSettings(s) {
     return T('<div class="tl-field"><span class="tl-lh">Eigene Werte<small>beliebige Readings, live</small></span>')+
       '<div class="tl-hrows">'+($.isArray(s.hdr) ? s.hdr : []).map(hdrRow).join("")+'</div>'+
-      '<datalist id="tl-hdevs"></datalist><datalist id="tl-hrds"></datalist><datalist id="tl-hunits">'+
-        ["\u00b0C","%","W","kW","kWh","V","A","km/h","m/s","hPa","mm","lx","ppm","\u20ac","l","m\u00b3","min"].map(function(u){ return '<option value="'+u+'">'; }).join("")+'</datalist>'+
+      hdrLists()+
       T('<button type="button" class="tl-btn" data-hadd>+ Wert hinzuf\u00fcgen</button>')+
       ($("body").attr("longpoll") == "0" ? T('<div class="tl-hint" style="margin-top:0">An diesem FHEMWEB ist longpoll abgeschaltet \u2013 die Werte aktualisieren sich nur beim Laden der Seite.</div>') : '')+
       '</div>';
   }
-  function hdrRead(f) {
+  function hdrRead(f, dev) {                              // dev: gilt fuer Zeilen ohne Geraet (Kachel-Editor)
     return $(f).find(".tl-hrow").map(function(){
       var o = {}, i = this.getAttribute("data-i");
       $(this).find("[data-h]").each(function(){ var v = this.type == "checkbox" ? (this.checked ? "1" : "") : $.trim(this.value); if(v !== "") o[this.getAttribute("data-h")] = v; });
       if(i) o.i = i;
+      if(!o.d && dev) o.d = dev;
       if(!o.al) ["ao","av","at","am","ah","as"].forEach(function(k){ delete o[k]; });
       return o.d ? o : null;                               // ohne Geraet: Zeile (noch) nicht speichern
     }).get();
   }
-  function bindHdrSettings(f, read) {
+  // dev, onVals: nur im Kachel-Editor (siehe hdrRow); onVals bekommt { Reading:Wert } des Geraets
+  function bindHdrSettings(f, read, dev, onVals) {
     var devsDone = false, rdDev = null;
     var setIcon = function(row, i){
       row.attr("data-i", i).find("[data-hpick]").html(hdrIcon(i) || ic("m-plus"));
@@ -5537,8 +5981,8 @@ var tl = (function($){
       alReady = true; alSince = alSince || {}; hdrDraw();
     });
     $(f).on("click", "[data-hadd]", function(){
-      var nr = $(hdrRow({})); ruleSum(nr);
-      nr.appendTo($(f).find(".tl-hrows")).find("[data-h=d]").trigger("focus");
+      var nr = $(hdrRow({}, dev)); ruleSum(nr);
+      nr.appendTo($(f).find(".tl-hrows")).find(dev ? "[data-h=r]" : "[data-h=d]").trigger("focus");
     });
     $(f).on("click", "[data-hdel]", function(){ $(this).closest(".tl-hrow").remove(); read(); });
     $(f).on("click", "[data-hmv]", function(){
@@ -5576,8 +6020,10 @@ var tl = (function($){
         $(f).find("#tl-hdevs").html(txt.split(" ").map(function(n){ return '<option value="'+n+'">'; }).join(""));
       });
     });
-    $(f).on("focusin", ".tl-hrow [data-h=r]", function(){
-      var dev = $.trim($(this).closest(".tl-hrow").find("[data-h=d]").val());
+    var rowDev = function(el){ return $.trim($(el).closest(".tl-hrow").find("[data-h=d]").val()) || dev || ""; };
+    $(f).on("focusin", ".tl-hrow [data-h=r]", function(){ loadRds(rowDev(this)); });
+    if(dev) $(f).on("change", ".tl-hrow [data-h=d]", function(){ loadRds(rowDev(this)); });
+    var loadRds = function(dev){
       if(dev == rdDev) return;
       rdDev = dev;
       var dl = $(f).find("#tl-hrds").empty();
@@ -5588,9 +6034,10 @@ var tl = (function($){
           var R = JSON.parse(data);
           dl.html(Object.keys(R).sort().map(function(r){
             return '<option value="'+esc(r)+'" label="'+esc(r+" = "+R[r].slice(0, 40))+'">'; }).join(""));
+          if(onVals) onVals(R, dev);
         } catch(e) { rdDev = null; }
       });
-    });
+    };
     $(f).on("change", ".tl-hrow [data-h=r]", function(){
       var row = $(this).closest(".tl-hrow"), v = this.value, u = row.find("[data-h=u]");
       if(row.attr("data-i") || u.val()) return;
@@ -5663,7 +6110,6 @@ var tl = (function($){
           '<div class="tl-row">'+
             T('<label>Reading Temperatur<input name="wxtemp" value="')+esc(s.wxtemp)+'" placeholder="temperature"></label>'+
             T('<label>Reading Wetter<input name="wxcond" value="')+esc(s.wxcond)+'" placeholder="icon"></label></div></div>'+
-        swi("cmdline", T("Befehlszeile"), T("Eingabefeld f\u00fcr FHEM-Befehle. Antippen macht es breit, auf dem Handy \u00fcber die ganze Kopfzeile."))+
 
         sec(T("Farben"))+
         T('<label>Farbschema<select name="theme">')+
@@ -5739,13 +6185,15 @@ var tl = (function($){
         '<hr>'+dashSettings()+
         '<hr>'+
         sec(T("Funktionen <small>gilt sofort, nur in diesem Browser</small>"))+
+        // Reihenfolge wie oben in der Kopfzeile von links nach rechts, danach was dort keinen Knopf hat
+        chk("tl_cmdline", T("Befehlszeile oben anzeigen"), cfg.s.cmdline !== false)+
         chk("showMicro",     T("Mikrofon / Spracheingabe (STT)"))+
         chk("showSpeaker",   T("Lautsprecher (Audio-Ausgabe)"))+
+        chk("tl_fs", T("Vollbild-Knopf oben anzeigen"))+
         chk("tl_rawEdit",    T("Rohdefinitions-Editor"), true)+
         chk("tl_ai",         T("Claude-Assistent <small>(Knopf neben \u201eSave config\u201c, mit Debug-Panel)</small>"))+
         '<div class="tl-row tl-mid">'+chk("tl_motion", T("Standby / Bewegungserkennung"))+
           T('<button type="button" class="tl-btn" data-motion>Einstellungen \u2026</button></div>')+
-        chk("tl_fs", T("Vollbild-Knopf oben anzeigen"))+
         '<hr>'+Voice.card()+
         T('<label>Stimme<select class="tl-ls" name="voice"><option value="">Standard</option></select></label>')+
         '<div class="tl-row">'+
@@ -5760,11 +6208,22 @@ var tl = (function($){
           ("onpagereveal" in window ? "" : T("; kann dieser Browser nicht"))+")</small>")+
         chk("tl_pre", T("Seiten vorausladen <small>(schon beim Dr\u00fccken auf den Link")+
           (preCan() ? "" : window.isSecureContext ? T("; kann dieser Browser nicht") : T("; geht nur \u00fcber https"))+")</small>")+
-        '<hr>'+sec(T("Sichern"))+
-        T('<label>Export / Import <small>(Konfiguration als JSON)</small>')+
-          '<textarea name="json" rows="4" spellcheck="false">'+esc(JSON.stringify(persistObj()))+'</textarea></label>'+
+        '<hr>'+sec(T("Umzug & Sicherung"))+
+        T('<div class="tl-sub">Alle Einstellungen in einer Datei, z.B. f\u00fcr ein anderes FHEMWEB oder FHEM. ')+
+          T('Nicht enthalten: API-Key, Chat und Dateizugriff des Claude-Assistenten.</div>')+
         '<div class="tl-row">'+
-          T('<button type="button" class="tl-btn" data-import>Importieren</button>')+
+          T('<button type="button" class="tl-btn" data-mvexp><span>Exportieren</span></button>')+
+          T('<button type="button" class="tl-btn" data-mvcopy><span>Kopieren</span></button></div>')+
+        '<div class="tl-row"><button type="button" class="tl-btn" data-mvfile>'+T("Importieren aus Datei")+' \u2026</button></div>'+
+        '<input type="file" class="tl-ls" name="mvf" accept=".json,.txt,application/json,text/plain" hidden>'+
+        '<textarea name="json" rows="3" spellcheck="false" placeholder="'+T("oder den kopierten Text hier einf\u00fcgen")+'" aria-label="'+T("Importieren")+'"></textarea>'+
+        '<div class="tl-mvbox" hidden><b data-mvinfo></b>'+
+          T('<label class="tl-chk"><input type="checkbox" class="tl-ls" name="mvb" checked> <span>auch die Einstellungen dieses Browsers <small>(Standby, Sprachsteuerung, Kn\u00f6pfe, Men\u00fc)</small></span></label>')+
+          '<div class="tl-sub">'+T("Ersetzt alle Einstellungen von")+' '+esc(webName)+'.</div>'+
+          T('<button type="button" class="tl-btn tl-primary" data-import>Importieren</button></div>')+
+        '<div class="tl-hint" data-mverr style="margin-top:0"></div>'+
+        (lsg(UNDOKEY) ? '<div class="tl-row"><button type="button" class="tl-btn" data-mvundo>'+T("Letzten Import r\u00fcckg\u00e4ngig machen")+'</button></div>' : '')+
+        '<div class="tl-row">'+
           T('<button type="button" class="tl-btn tl-danger" data-resetall>Alles zur\u00fccksetzen</button></div>')+
         '<footer>'+
           '<span class="tl-sp"></span>'+
@@ -5792,7 +6251,6 @@ var tl = (function($){
       if(card) card.append(this);
     });
     if(inl) $(f).children(".tl-card").wrapAll('<div class="tl-cards"></div>');   // Seite: Karten in Spalten
-    if(inl) cardCols($(f).children(".tl-cards")[0]);
     bindDashSettings(f, d);
     bindHdrSettings(f, function(){ read(); });
     Voice.bindCard(f);
@@ -5812,7 +6270,8 @@ var tl = (function($){
         theme: f.theme.value, lang: f.lang.value, pal: f.pal.value, pall: f.pall.value, pald: f.pald.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
         onhl: f.onhl.checked,
         layout: f.layout.value, fit: f.fit.value, mw: f.mw.value, mwrap: f.mwrap.value, glock: f.glock.checked, hinv: f.hinv.checked,
-        clock: f.clock.checked, hdr: hdrRead(f), wx: f.wx.checked, cmdline: f.cmdline.checked,
+        clock: f.clock.checked, hdr: hdrRead(f), wx: f.wx.checked, cmdline: cfg.s.cmdline !== false,   // nur noch Vorgabe, geschaltet wird je Browser (tl_cmdline)
+       
         wxdev: $.trim(f.wxdev.value), wxtemp: $.trim(f.wxtemp.value) || "temperature", wxcond: $.trim(f.wxcond.value) || "icon",
         min: +f.min.value, rowh: +f.rowh.value, gap: +f.gap.value, radius: +f.radius.value,
         lh: +f.lh.value, ll: +f.ll.value, dh: +f.dh.value, dl: +f.dl.value, charts: f.charts.checked, micons: f.micons.checked,
@@ -5854,6 +6313,7 @@ var tl = (function($){
       if(k == "tl_vt") window.tlVt(this.checked);
       if(k == "tl_pre") preload();
       if(k == "tl_ai") { if(this.checked) aiButton(); else $("#tl-ai").remove(); }
+      if(k == "tl_cmdline") hdrInfo();
       if(k == "tl_fs") { updateActions(); if(!this.checked && FullScr.isFs()) FullScr.leave(); }
       updateActions();
     });
@@ -5898,13 +6358,42 @@ var tl = (function($){
     $(f).on("click", "[data-motion]", function(){ Motion.dialog(); });
     $(f).on("click", "[data-speaktest]", function(){ Voice.test(T("Hallo, hier spricht FHEM.")); });
     $(f).on("click", ".tl-sw:not([data-tx])", function(){ f.accent.value = $(this).attr("data-col"); read(); });
+    // Umzug: Export als Datei oder Text, Import mit Vorschau
+    var mvP = null, mvArm = false, mvErr = function(t){ $(f).find("[data-mverr]").text(t || ""); };
+    var mvShow = function(){
+      mvP = null; mvArm = false; mvErr();
+      if($.trim(f.json.value)) try { mvP = moveParse(f.json.value); } catch(e) { mvErr(typeof e == "string" ? e : String(e)); }
+      $(f).find(".tl-mvbox").prop("hidden", !mvP).find("[data-import]").text(T("Importieren")).prop("disabled", false);
+      if(mvP) $(f).find("[data-mvinfo]").text(moveInfo(mvP));
+      $(f.mvb).prop("disabled", !(mvP && mvP.browser)).closest("label").toggle(!!(mvP && mvP.browser));
+    };
+    $(f).on("click", "[data-mvexp]", function(){
+      var n = new Date(), pad = function(x){ return ("0"+x).slice(-2); }, a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(movePack(), null, 1)], { type:"application/json" }));
+      a.download = "tiles-settings-"+webName.replace(/[^\w.-]+/g, "_")+"-"+n.getFullYear()+"-"+pad(n.getMonth()+1)+"-"+pad(n.getDate())+".json";
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    });
+    $(f).on("click", "[data-mvcopy]", function(){ dbgCopy(JSON.stringify(movePack()), webName, $(this).children("span")); });
+    $(f).on("click", "[data-mvfile]", function(){ f.mvf.value = ""; f.mvf.click(); });
+    $(f.mvf).on("change", function(){
+      var fl = this.files && this.files[0], rd = new FileReader();
+      if(!fl) return;
+      rd.onload = function(){ f.json.value = String(rd.result); mvShow(); };
+      rd.onerror = function(){ mvErr(String(rd.error)); };
+      rd.readAsText(fl);
+    });
+    $(f.json).on("input", mvShow);
     $(f).on("click", "[data-import]", function(){
-      try {
-        var n = JSON.parse(f.json.value);
-        if(!n || typeof n != "object") throw T("kein Objekt");
-        sd.tiles = n; initCfg(); applyProfile(); save(true);
-        d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
-      } catch(e) { alertMsg(T("Import fehlgeschlagen: ")+e); }
+      if(!mvP) return;
+      if(!mvArm) { mvArm = true; $(this).text(T("Wirklich ersetzen?")); return; }
+      var b = $(this).prop("disabled", true);
+      moveApply(mvP, f.mvb.checked, false, function(t){ mvArm = false; b.prop("disabled", false).text(T("Importieren")); mvErr(t); });
+    });
+    $(f).on("click", "[data-mvundo]", function(){
+      var b = $(this);
+      if(!b.data("arm")) { b.data("arm", 1).text(T("Wirklich?")); return; }
+      try { moveApply(moveParse(lsg(UNDOKEY)), true, true, mvErr); } catch(e) { mvErr(String(e)); }
     });
     $(f).on("click", "[data-rowsauto]", function(){
       delete cfg.rs[room]; save(); relayout(true);
@@ -5913,42 +6402,166 @@ var tl = (function($){
     var armed = false;
     $(f).on("click", "[data-resetall]", function(){
       if(!armed) { armed = true; $(this).text(T("Wirklich?")); return; }
-      delete sd.tiles; initCfg(); applyProfile(); save(true);
+      delete sd.tiles; dashBase = null; initCfg(); applyProfile(); save(true);
       d.close("reload"); setTimeout(function(){ location.reload(); }, 600);
     });
+    if(inl) cardCols($(f).children(".tl-cards")[0]);      // zuletzt: erst jetzt stehen die Hoehen der Karten fest
   }
 
-  // Einstellungsseite: so viele gleich breite Spalten, wie nebeneinander passen (volle Breite). Jede Karte kommt
-  // in Lesereihenfolge in die gerade kuerzeste Spalte. Neu verteilt wird nur, wenn sich die Spaltenzahl aendert -
-  // beim Auf- und Zuklappen in einer Karte bleibt alles an seinem Platz.
+  // Einstellungsseite: so viele gleich breite Spalten, wie nebeneinander passen (volle Breite). Die Karten laufen wie
+  // in einer Zeitung: Spalte 1 von oben nach unten, dann Spalte 2 ... Die Reihenfolge ist damit immer dieselbe, egal wie
+  // breit das Fenster ist oder wie hoch eine Karte gerade ist; nur die Umbruchstellen wandern. Neu verteilt wird nur,
+  // wenn sich die Spaltenzahl aendert - beim Auf- und Zuklappen in einer Karte bleibt alles an seinem Platz.
   function cardCols(box) {
     var cards = $(box).children(".tl-card").get(), cur = 0, MIN = 340, GAP = 16;
     var lay = function(){
       var W = box.clientWidth, n = Math.max(1, Math.min(cards.length, Math.floor((W + GAP)/(MIN + GAP))));
       if(!W || n == cur) return;
       cur = n;
-      var foc = document.activeElement, cols = [], i, old = $(box).children(".tl-ccol,.tl-cwide"), sum = [];
-      // viele eigene Werte: die Karte "Kopfzeile" wird zwei Spalten breit (Werte nebeneinander), statt endlos lang
-      var wide = n > 3 && $(box).find(".tl-hrow").length > 3 ? $(box).find(".tl-hrows").closest(".tl-card")[0] : null;
-      for(i = 0; i < n; i++) { cols.push($('<div class="tl-ccol"></div>')[0]); sum.push(0); }
+      var foc = document.activeElement, cols = [], i, old = $(box).children(".tl-ccol");
+      for(i = 0; i < n; i++) { cols.push($('<div class="tl-ccol"></div>')[0]); }
       $(box).append(cols);
-      if(wide) {
-        var wd = $('<div class="tl-cwide"><div class="tl-csub"></div></div>').insertAfter(cols[0]).prepend(wide);
-        wd.children(".tl-csub").append(cols[1], cols[2]);
-        sum[1] = sum[2] = wide.offsetHeight + GAP;
+      $(cols[0]).append(cards); old.remove();
+      var hs = cards.map(function(c){ return c.offsetHeight + GAP; });
+      // Umbruchstellen: moeglichst gleich hohe Spalten (kleinste Summe der Hoehenquadrate), keine Spalte leer
+      var memo = {}, best = function(from, k){             // Karten ab from auf die Spalten ab k -> [Kosten, Ende der Spalte k]
+        var id = from+"/"+k, h = 0, b = [Infinity, from], e, q;
+        if(memo[id]) return memo[id];
+        if(k == n - 1) {
+          for(e = from; e < hs.length; e++) h += hs[e];
+          return memo[id] = [h*h, hs.length];
+        }
+        for(e = from; e < hs.length; e++) {
+          h += hs[e];
+          if(hs.length - e - 1 < n - k - 1) break;
+          q = h*h + best(e + 1, k + 1)[0];
+          if(q < b[0]) b = [q, e + 1];
+        }
+        return memo[id] = b;
+      };
+      for(var from = 0, k = 0; k < n; k++) {
+        var to = best(from, k)[1];
+        $(cols[k]).append(cards.slice(from, to)); from = to;
       }
-      var rest = cards.filter(function(c){ return c !== wide; });
-      $(cols[0]).append(rest); old.remove();
-      var hs = rest.map(function(c){ return c.offsetHeight + GAP; });
-      rest.forEach(function(c, j){
-        var k = sum.indexOf(Math.min.apply(null, sum));
-        cols[k].appendChild(c); sum[k] += hs[j];
-      });
       if(foc && box.contains(foc)) foc.focus({ preventScroll:true });
     };
     lay();
     if(window.ResizeObserver) new ResizeObserver(soon(lay)).observe(box); else $(window).on("resize", lay);
   }
+
+  // ---------------------------------------------------------------- Auswahllisten auf Kacheln
+  // Das <select> von FHEM bleibt, wo es ist, und zeigt weiter den Wert (Aussehen: CSS, body.tl-dd). Nur die offene Liste
+  // ist unsere: pointer-events:none am <select> verhindert die Liste des Browsers (auch am Handy), der Tipp landet auf der
+  // Zelle dahinter und wird hier zugeordnet. Auswahl = value setzen + "change", wie beim Bedienen von Hand.
+  var DD = (function(){
+    var box = null, sel = null, kb = false, typed = "", typT = null, SELQ = "select:not([multiple]):not([size])";
+    function hit(tr, x, y) {
+      return $(tr).find(SELQ).filter(function(){
+        var q = this.getBoundingClientRect();
+        return q.width > 4 && !this.disabled && x >= q.left - 2 && x <= q.right + 2 && y >= q.top - 4 && y <= q.bottom + 4;
+      })[0];
+    }
+    function items() { return box ? box.find("[role=option]:not([hidden]):not([aria-disabled=true])") : $(); }
+    function mark(el, quiet) {
+      if(!box || !el) return;
+      box.find(".tl-ddact").removeClass("tl-ddact");
+      $(el).addClass("tl-ddact");
+      box.find("[aria-activedescendant]").attr("aria-activedescendant", el.id);
+      if(!quiet) el.scrollIntoView({ block:"nearest" });
+    }
+    function close() {
+      if(!box) return;
+      var s0 = sel;
+      box.remove(); $("#tl-ddbg").remove(); box = null; sel = null;
+      $(s0).removeClass("tl-ddopen");
+      if(kb && s0.isConnected) s0.focus({ preventScroll:true });
+    }
+    function pick(el) {
+      var s0 = sel, i = +el.getAttribute("data-i");
+      close();
+      if(!s0.isConnected || s0.selectedIndex == i) return;   // wie beim Browser: gleicher Wert schaltet nicht
+      s0.selectedIndex = i;
+      s0.dispatchEvent(new Event("input", { bubbles:true }));
+      s0.dispatchEvent(new Event("change", { bubbles:true }));
+    }
+    function filter(q) {
+      q = q.toLowerCase();
+      box.find("[role=option]").each(function(){ this.hidden = q !== "" && this.textContent.toLowerCase().indexOf(q) < 0; });
+      box.find(".tl-ddg").prop("hidden", q !== "");
+      mark(items()[0]);
+    }
+    function open(s, byKey) {
+      if(sel === s) { close(); return; }
+      close();
+      if(!s.options.length) return;
+      sel = s; kb = !!byKey;
+      var sheet = window.innerWidth <= 600, name = $(s).closest("tr.tl-tile").find(".tl-title").first().text(), h = "", grp = null;
+      $.each(s.options, function(i, o){
+        if(o.hidden) return;
+        var g = o.parentNode.tagName == "OPTGROUP" ? o.parentNode.label : null, on = i == s.selectedIndex;
+        if(g !== grp && g) h += '<div class="tl-ddg">'+esc(g)+'</div>';
+        grp = g;
+        h += '<div role="option" id="tl-ddo'+i+'" data-i="'+i+'" aria-selected="'+on+'"'+(o.disabled ? ' aria-disabled="true"' : '')+'><span>'+
+             esc($.trim(o.text) || "\u2013")+'</span>'+(on ? ic("check") : '')+'</div>';
+      });
+      var find = s.options.length > 12;
+      box = $('<div id="tl-dd"'+(sheet ? ' class="tl-ddsheet"' : '')+'>'+(sheet ? '<div class="tl-ddh">'+esc(name)+'</div>' : '')+
+        (find ? '<input type="search" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="tl-ddl" aria-activedescendant="" placeholder="'+T("Suchen \u2026")+'" aria-label="'+T("Suchen \u2026")+'">' : '')+
+        '<div id="tl-ddl" class="tl-ddl" role="listbox" tabindex="-1"'+(find ? '' : ' aria-activedescendant=""')+' aria-label="'+esc(name)+'">'+h+'</div></div>');
+      if(sheet) $('<div id="tl-ddbg"></div>').appendTo("body").on("click", close);
+      box.appendTo("body");
+      $(s).addClass("tl-ddopen");
+      if(!sheet) {                                          // unter die Linie, bei wenig Platz darueber
+        var q = s.getBoundingClientRect(), W = document.documentElement.clientWidth, H = window.innerHeight;
+        var w = Math.min(W - 16, Math.max(q.width, 180, Math.min(360, box[0].offsetWidth))), dn = H - q.bottom - 14, up = q.top - 14;
+        var top = dn >= Math.min(box[0].offsetHeight, 220) || dn >= up;
+        box.css({ width:w, left:Math.max(8, Math.min(W - w - 8, q.left)), maxHeight:Math.min(420, top ? dn : up) });
+        box.css(top ? { top:q.bottom + 6 } : { bottom:H - q.top + 6 });
+      }
+      // Fokus in die Liste (Tastatur). Suchfeld am Touch-Geraet nicht: sonst springt die Bildschirmtastatur auf
+      (find && !isTouch ? box.children("input")[0] : box.find(".tl-ddl")[0]).focus({ preventScroll:true });
+      mark(box.find("[aria-selected=true]")[0] || items()[0]);
+      box.on("click", "[role=option]:not([aria-disabled=true])", function(){ pick(this); })
+         .on("mousemove", "[role=option]:not([aria-disabled=true])", function(){ mark(this, true); })
+         .on("input", "input", function(){ filter($.trim(this.value)); })
+         .on("keydown", key);
+    }
+    function key(e) {
+      var L = items(), i = L.index(box.find(".tl-ddact")), k = e.key, inp = e.target.tagName == "INPUT";
+      e.stopPropagation();
+      if(k == "Escape" || k == "Tab") { e.preventDefault(); kb = true; close(); }
+      else if(k == "Enter" || (k == " " && !inp)) { e.preventDefault(); kb = true; if(L[i]) pick(L[i]); }
+      else if(k == "ArrowDown" || k == "ArrowUp") { e.preventDefault(); mark(L[Math.max(0, Math.min(L.length - 1, i + (k == "ArrowDown" ? 1 : -1)))]); }
+      else if((k == "Home" || k == "End") && !inp) { e.preventDefault(); mark(L[k == "Home" ? 0 : L.length - 1]); }
+      else if(k.length == 1 && !inp && !e.ctrlKey && !e.metaKey && !e.altKey) {   // Anfangsbuchstaben tippen
+        clearTimeout(typT); typed += k.toLowerCase(); typT = setTimeout(function(){ typed = ""; }, 700);
+        mark(L.filter(function(){ return $.trim(this.textContent).toLowerCase().indexOf(typed) == 0; })[0]);
+      }
+    }
+    function init() {
+      if(!$(".tl-groups").length) return;
+      $("body").addClass("tl-dd");
+      document.addEventListener("click", function(e){
+        if($("body").hasClass("tl-editing") || !e.target.closest) return;
+        var tr = e.target.closest("tr.tl-tile");
+        if(!tr || e.target.closest("a,button,input,textarea,label")) return;
+        var s = hit(tr, e.clientX, e.clientY);
+        if(s) { e.preventDefault(); e.stopPropagation(); open(s); }
+      }, true);
+      document.addEventListener("keydown", function(e){     // Tastatur: das <select> selbst hat den Fokus
+        var t = e.target;
+        if(box || !t.matches || !t.matches("tr.tl-tile "+SELQ) || $("body").hasClass("tl-editing")) return;
+        if(e.key == "Enter" || e.key == " " || e.key == "F4" || (e.altKey && /^Arrow(Down|Up)$/.test(e.key))) {
+          e.preventDefault(); e.stopPropagation(); open(t, true);
+        }
+      }, true);
+      document.addEventListener("pointerdown", function(e){ if(box && !$(e.target).closest("#tl-dd,#tl-ddbg").length && !(sel && e.target.closest && e.target.closest("tr.tl-tile") && hit(e.target.closest("tr.tl-tile"), e.clientX, e.clientY) === sel)) { kb = false; close(); } }, true);
+      window.addEventListener("scroll", function(e){ if(box && !box.hasClass("tl-ddsheet") && !(e.target.nodeType == 1 && box[0].contains(e.target))) { kb = false; close(); } }, true);
+      var w0 = window.innerWidth;
+      $(window).on("resize", function(){ if(window.innerWidth != w0) { w0 = window.innerWidth; kb = false; close(); } });
+    }
+    return { init:init, close:close };
+  })();
 
   function alertMsg(t) {
     if(typeof FW_okDialog == "function") FW_okDialog(esc(t)); else window.alert(t);
@@ -6007,11 +6620,14 @@ var tl = (function($){
     });
     // Nur bei Breiten-Aenderung neu layouten. Auf dem Handy aendert sich beim Scrollen
     // staendig die Hoehe (Adressleiste ein/aus) - ein Relayout dabei stoert das Scrollen.
-    var lastW = window.innerWidth;
+    var lastW = window.innerWidth, turnT = null;
     $(window).on("resize", function(){
       if(window.innerWidth == lastW) return;
       lastW = window.innerWidth;
       updateMenu(); relayout(true);
+      // Handy gedreht: Breiten und Widgets stimmen waehrend des Drehens noch nicht -> danach einmal frisch messen
+      clearTimeout(turnT);
+      turnT = setTimeout(function(){ relayout(true); }, 350);
       // ueber die Handy-Grenze gezogen (Fenster, Tablet gedreht): passendes Profil laden
       clearTimeout(profT);
       if(isMobile() != (prof == "m")) profT = setTimeout(function(){
@@ -7227,7 +7843,9 @@ var tl = (function($){
     loadTouch();                       // vor sortable(), patcht $.ui.mouse
     if(room !== undefined && !params().detail) {
       plotRows();                                 // lose Plots -> Kacheln
+      rgRows();                                   // readingsGroup -> je eine Kachel
       buildTiles();
+      loadStart();
       if(dash) mergeDashGroups();                 // Dashboard: eine Gruppe
     }
     plotCards();                                         // Plots ohne Kachel als Karten
@@ -7242,6 +7860,7 @@ var tl = (function($){
     menuPos();
     preload();
     bindEvents();
+    DD.init();
     Motion.apply();
     Voice.init();
     FullScr.apply();
@@ -8479,5 +9098,5 @@ var tl = (function($){
     b.toggleClass("tl-rec", DBG.on());
   }
 
-  return { ver: "2026-12-23", edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
+  return { ver: (typeof FW_version == "object" && FW_version["tiles.js"] || "").replace(/^\$Id: tiles\.js | \$$/g, ""), edit: editTile, settings: editSettings, cfg: function(){ return cfg; }, relayout: function(soft){ relayout(!soft); } };
 })(jQuery);
