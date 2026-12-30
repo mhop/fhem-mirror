@@ -1,5 +1,5 @@
 #########################################################################################################################
-# $Id: 98_Installer.pm 31792 2026-10-15 22:03:55Z DS_Starter $
+# $Id: 98_Installer.pm 31879 2026-11-07 23:32:23Z DS_Starter $
 #########################################################################################################################
 #       98_Installer.pm
 #
@@ -49,6 +49,7 @@ sub Installer_Initialize {
   $modHash->{NotifyFn} = 'FHEM::Installer::Notify';
   $modHash->{UndefFn}  = 'FHEM::Installer::Undef';
   $modHash->{AttrFn}   = 'FHEM::Installer::Attr';
+  $modHash->{ShutdownFn} = 'FHEM::Installer::Shutdown';
 
   my @attrs = (
       'disable:1,0',
@@ -60,6 +61,7 @@ sub Installer_Initialize {
       'installPerlReinstall:0,1',
       'installPerlNoTest:0,1',
       'installPerlEnforced:0,1',
+      'installPerlMetaCPAN:0,1',
   );
 
   $modHash->{AttrList} = join(' ', @attrs).' '.$readingFnAttributes;
@@ -82,6 +84,7 @@ use Data::Dumper;
 use Config;
 use ExtUtils::Installed;
 use B qw(svref_2object);
+use File::Spec;
 
 # Imports aus main:: (vor der Modul-Kompilierung)
 BEGIN {
@@ -161,6 +164,11 @@ use constant {
   POLLINTERVAL              => 1,                                                               # Sekunden zwischen Abfragen des Subprozesses
   UPDATEINTERVAL            => 14400,                                                           # Sekunden zwischen zwei Update-Checks (4 Stunden)
   BUILDLOGMAXBYTES          => 65536,                                                           # maximale Größe des angezeigten build.log (Ende der Datei)
+  EXTTIMEOUT                => 600,                                                             # externe Programme: Standard-Timeout in Sekunden
+  EXTTIMEOUTMAX             => 3600,                                                            # externe Programme: maximaler Timeout in Sekunden
+  EXTMAXOUTPUT              => 262144,                                                          # externe Programme: max. Bytes je Ausgabekanal (das Ende bleibt erhalten)
+  EXTKILLGRACE              => 5,                                                               # Sekunden zwischen SIGTERM und SIGKILL nach Timeout
+  CONTAINSINLINEMAX         => 3,                                                               # bis zu dieser Anzahl werden enthaltene Module ohne Aufklappen angezeigt (0 = immer einklappen)
 };
 
 ###############################################################
@@ -231,24 +239,28 @@ sub Define {
   return $@ unless (FHEM::Meta::SetInternals ($hash));
   use version 0.77; our $VERSION = FHEM::Meta::Get($hash, 'version');
 
-  my $name = $a[0];
-  my $host = $a[2] ? $a[2] : 'localhost';                  # aktuell ungenutzt
+  my $name    = $a[0];
+  my $defattr = (($a[2] // '') eq 'defaultAttr') ? 'defaultAttr' : 'no definition'; 
 
-  Undef($hash, undef) if($hash->{OLDDEF});                 # modify
+  Undef ($hash, undef) if(defined $hash->{OLDDEF});         # modify bzw. defmod auf ein bestehendes Device
 
   $hash->{NOTIFYDEV} = "global,$name";
-
-  # nur eine Instanz erlaubt
-  if (defined $modules{$hash->{TYPE}}{defptr}{localhost}) {
-      return "Existing instance: ".$modules{$hash->{TYPE}}{defptr}{localhost}{NAME};
+  $hash->{DEF}       = $defattr;                            # DEF immer setzen
+  
+  # nur eine Instanz erlaubt (das Device selbst bei modify ist keine zweite Instanz)
+  my $other = $modules{$hash->{TYPE}}{defptr}{localhost};
+  
+  if (defined $other && $other != $hash) {
+      return "Existing instance: ".$other->{NAME};
   }
 
   $modules{$hash->{TYPE}}{defptr}{localhost} = $hash;
 
   # Voreinstellungen für FHEMWEB
-  if (!defined $hash->{OLDDEF}) {
+  if ($defattr eq 'defaultAttr' && !defined $hash->{OLDDEF}) {
       my @icons = (
           '.*updates.available:security@orange:outdatedPerl',
+          'ready:security@grey:outdatedPerl',
           'up.to.date:security@green:outdatedPerl',
           '.*outdated.*in.progress:system_fhem_reboot@orange',
           '.*in.progress:system_fhem_update@orange',
@@ -278,15 +290,29 @@ sub Undef {
 
   my $name = $hash->{NAME};
 
+  AbortExternal ($hash);                                    # externen Auftrag abbrechen, Callback erhält aborted=1
+
+  # Ein laufendes CPAN Kommando nicht abbrechen und nicht darauf warten (würde FHEM blockieren).
+  # Der Kindprozess arbeitet zu Ende, sein Ergebnis wird verworfen.
   if (exists $hash->{".fhem"}{subprocess}) {
-      my $subprocess = $hash->{".fhem"}{subprocess};
-      $subprocess->terminate();
-      $subprocess->wait();
+      Log3 ($name, 2, "Installer ($name) - running command is finished in background, its result is discarded");
+      CleanSubprocess ($hash);                              # schließt das Socket und gibt das Device bei modify wieder frei
   }
 
   RemoveInternalTimer ($hash);
 
   delete $modules{$hash->{TYPE}}{defptr}{localhost};
+
+return;
+}
+
+###############################################################
+#                       Shutdown
+###############################################################
+sub Shutdown {
+  my $hash = shift;
+
+  AbortExternal ($hash);                                    # sonst läuft das externe Programm nach FHEM Ende weiter
 
 return;
 }
@@ -301,7 +327,7 @@ sub Attr {
 
   if ($attrName eq 'disable') {
       if ($cmd eq 'set' && $attrVal eq '1') {
-          RemoveInternalTimer  ($hash);
+          RemoveInternalTimer  ($hash, 'FHEM::Installer::ProcessUpdateTimer');   # PollChild läuft weiter
           readingsSingleUpdate ($hash, 'state', 'disabled', 1);
           Log3 ($name, 3, "Installer ($name) - disabled");
       }
@@ -382,14 +408,14 @@ sub Notify {
       }
       else {
           $inst->{cmd} = 'getCpanVersion';
-          AsynchronousExecuteFhemCommand ($hash);
+          SP_asynchronousExecuteFhemCommand ($hash);
       }
   }
 
   # nach erfolgreicher Aktion die Liste veralteter Pakete neu holen
   if ($devname eq $name && grep { /^(?:installedPerl|uninstalledPerl|updatedPerl):.successful$/ } @{$events}) {
       $inst->{cmd} = 'outdatedPerl';
-      AsynchronousExecuteFhemCommand ($hash);
+      SP_asynchronousExecuteFhemCommand ($hash);
   }
 
 return;
@@ -431,8 +457,12 @@ sub Set {
   my $ret;
   
   # nur ein Hintergrundkommando gleichzeitig
-  if (exists $hash->{".fhem"}{subprocess} && $opt =~ /^(?:outdatedperl|statusrequest|updateperl|installperl|uninstallperl|zzimportperllist)$/) {
-      return "Another command ('".($inst->{cmd} // '?')."') is still in progress, please wait until it has finished.";
+  if ($opt =~ /^(?:outdatedperl|statusrequest|updateperl|installperl|uninstallperl|zzimportperllist)$/) {
+      return "Another command ('".($inst->{cmd} // '?')."') is still in progress, please wait until it has finished."
+        if(exists $hash->{".fhem"}{subprocess});
+
+      return "An external program is still running, please wait until it has finished."
+        if(exists $hash->{".fhem"}{external});
   }
 
   if ($opt eq 'outdatedperl') {
@@ -521,7 +551,7 @@ sub Set {
       return "Unknown argument $cmd, choose one of $list";
   }
 
-  AsynchronousExecuteFhemCommand ($hash);
+  SP_asynchronousExecuteFhemCommand ($hash);
 
 return $ret;
 }
@@ -581,7 +611,7 @@ sub ImportPerlList {
 
   Log3 ($name, 3, "Installer ($name) - import from $filename: installing ".scalar(@toInstall)." Perl packages");
 
-  AsynchronousExecuteFhemCommand ($hash);
+  SP_asynchronousExecuteFhemCommand ($hash);
 
 return 'Installation started in background for '.scalar(@{$diff->{missing}}).' missing and '.scalar(@{$diff->{outdated}}).' outdated package(s)';
 }
@@ -710,6 +740,11 @@ sub __CpanLink {
   my ($t, $pkg) = @_;
 
   return $pkg unless($t->{html});
+  
+  # Distributionsname aus einer Packlist (z.B. HTML-TableExtract): Link auf die Distributionsseite
+  if ($pkg =~ /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+$/) {
+      return '<a href="https://metacpan.org/dist/'.$pkg.'" target="_blank" rel="noopener noreferrer">'.$pkg.'</a>';
+  }
 
   if ($pkg eq 'Perl' || !__IsPerlPackageName($pkg)) {
       (my $text = $pkg) =~ s/&/&amp;/g;
@@ -1035,14 +1070,14 @@ sub ProcessUpdateTimer {
 
   my $name = $hash->{NAME};
 
-  RemoveInternalTimer ($hash);
+  RemoveInternalTimer ($hash, 'FHEM::Installer::ProcessUpdateTimer');         # PollChild Timer nicht löschen
   InternalTimer(gettimeofday() + UPDATEINTERVAL, 'FHEM::Installer::ProcessUpdateTimer', $hash, 0);
 
   Log3 ($name, 4, "Installer ($name) - stateRequestTimer: Call Request Timer");
 
   return if(IsDisabled($name));
 
-  if (exists $hash->{".fhem"}{subprocess}) {
+  if (exists $hash->{".fhem"}{subprocess} || exists $hash->{".fhem"}{external}) {
       Log3 ($name, 2, "Installer ($name) - update in progress, process aborted.");
       return 0;
   }
@@ -1058,7 +1093,7 @@ sub ProcessUpdateTimer {
 
   if (__ToDay() ne $lastCheck || $state eq 'disabled') {
       $hash->{".fhem"}{installer}{cmd} = 'outdatedPerl';
-      AsynchronousExecuteFhemCommand ($hash);
+      SP_asynchronousExecuteFhemCommand ($hash);
   }
 
 return;
@@ -1073,6 +1108,7 @@ sub CleanSubprocess {
   my $name = $hash->{NAME};
 
   delete $hash->{".fhem"}{subprocess};
+  delete $hash->{".fhem"}{subprocessPid};
 
   Log3 ($name, 4, "Installer ($name) - clean Subprocess");
 
@@ -1080,9 +1116,345 @@ return;
 }
 
 ###############################################################
+#   Fehlerergebnis (JSON) für einen fehlgeschlagenen Subprozess
+#   Format wie die Fehlerliste der Handler: Array von Fehler-Hashes
+###############################################################
+sub __ChildErrorJson {
+  my ($code, $summary, $detail) = @_;
+
+  my @args = ($code, $summary);
+  push @args, $detail if(defined $detail && $detail ne '');
+
+return encode_json ({ error => [ __NewError (@args) ] });
+}
+
+###############################################################
+#           Subprozess auf Ergebnis abfragen
+###############################################################
+sub PollChild {
+  my $hash = shift;
+
+  my $name       = $hash->{NAME};
+  my $subprocess = $hash->{".fhem"}{subprocess};
+
+  # Subprocess-Objekt fehlt oder ist ungültig
+  if (!ref $subprocess || ref $subprocess ne 'SubProcess') {
+      my $error = (defined $subprocess && ref $subprocess) ? ($subprocess->{lasterror} // '') : '';
+      my $emsg  = __ChildErrorJson ('E503', 'Child process suddenly ended', $error);
+
+      Log3 ($name, 5, "Installer ($name) - $emsg");
+
+      CleanSubprocess ($hash);
+      PreProcessing   ($hash, $emsg);
+
+      return;
+  }
+
+  my $json = $subprocess->readFromChild();
+
+  # Kindprozess beendet, ohne ein Ergebnis zu liefern (z.B. abgestürzt oder abgebrochen)
+  if (!defined $json) {
+      my $pid = $hash->{".fhem"}{subprocessPid};
+
+      if (defined $pid && waitpid ($pid, WNOHANG) != 0) {
+          $json = $subprocess->readFromChild();                                 # Ergebnis kann noch in der Pipe liegen
+
+          if (!defined $json) {
+              my $emsg = __ChildErrorJson ('E503', 'Child process ended without result', ($subprocess->{lasterror} // ''));
+
+              Log3 ($name, 1, "Installer ($name) - child process (PID= $pid) ended without result");
+
+              CleanSubprocess ($hash);
+              PreProcessing   ($hash, $emsg);
+
+              return;
+          }
+      }
+  }
+
+  # noch kein Ergebnis -> erneut abfragen
+  if (!defined $json) {
+      Log3 ($name, 5, "Installer ($name) - still waiting (".($subprocess->{lasterror} // '').").");
+      InternalTimer(gettimeofday() + POLLINTERVAL, 'FHEM::Installer::PollChild', $hash, 0);
+
+      return;
+  }
+
+  Log3 ($name, 4, "Installer ($name) - got result from asynchronous parsing.");
+
+  $subprocess->wait();
+
+  Log3 ($name, 4, "Installer ($name) - asynchronous finished.");
+
+  CleanSubprocess ($hash);
+  PreProcessing   ($hash, $json);
+
+return;
+}
+
+####################################################################################################
+#                     Externe Programme (Schnittstelle für andere Module)
+#
+#   FHEM::Installer::ExecuteExternal ($hash, \%spec, $callback)
+#
+#   %spec: executable (absoluter Pfad), arguments (ARRAY), directory, privileged, timeout
+#   Der Callback läuft im Hauptprozess und wird genau einmal mit ($name, \%result) aufgerufen.
+#   Rückgabe: undef = Auftrag gestartet, sonst Fehlertext (der Callback erhält ihn zusätzlich).
+#   Argumente und Ausgaben werden weder geloggt noch in Readings gespeichert.
+####################################################################################################
+sub ExecuteExternal {
+  my ($hash, $spec, $callback) = @_;
+
+  return 'ExecuteExternal: callback must be a CODE reference' if(ref $callback ne 'CODE');
+  return 'ExecuteExternal: invalid Installer device hash'
+    if(ref $hash ne 'HASH' || ($hash->{TYPE} // '') ne 'Installer');
+
+  my $name  = $hash->{NAME};
+  my $error = _CheckExternalSpec ($spec);
+
+  if (!$error) {
+      if    (!$init_done)                           { $error = 'FHEM is not yet initialized' }
+      elsif (IsDisabled ($name))                    { $error = "device $name is disabled" }
+      elsif ($hash->{".fhem"}{externalBlocked})     { $error = "device $name is being removed" }
+      elsif (exists $hash->{".fhem"}{external}
+            || exists $hash->{".fhem"}{subprocess}) { $error = 'another job is still in progress' }
+  }
+
+  my ($subprocess, $pid);
+
+  if (!$error) {
+      require "SubProcess.pm";
+
+      $subprocess = SubProcess->new({ onRun => \&SP_executeExternal });
+
+      if ($subprocess) {
+          my @args = @{$spec->{arguments} // []};
+          for my $arg (@args) { utf8::encode($arg) if(utf8::is_utf8($arg)) }
+
+          $subprocess->{external} = {
+              executable => $spec->{executable},
+              arguments  => \@args,
+              directory  => $spec->{directory},
+              timeout    => $spec->{timeout} // EXTTIMEOUT,
+          };
+
+          # SIGTERM blockieren, bis der Kindprozess seinen eigenen Handler gesetzt hat
+          my $block = POSIX::SigSet->new(POSIX::SIGTERM());
+          my $old   = POSIX::SigSet->new();
+
+          POSIX::sigprocmask(POSIX::SIG_BLOCK(), $block, $old);
+          $pid = $subprocess->run();
+          POSIX::sigprocmask(POSIX::SIG_SETMASK(), $old);
+      }
+
+      $error = 'cannot fork background process' unless(defined $pid);
+  }
+
+  if ($error) {                                                                         # Callback asynchron, damit er nie aus ExecuteExternal heraus läuft
+      Log3 ($name, 2, "Installer ($name) - external job rejected: $error");
+
+      my $job = { name => $name, callback => $callback, result => _ExternalResult (startError => $error) };
+      InternalTimer (scalar(gettimeofday()), 'FHEM::Installer::_DeliverExternal', $job, 0);
+
+      return $error;
+  }
+
+  my $start = gettimeofday();
+  my $job   = {
+      name       => $name,
+      hash       => $hash,
+      callback   => $callback,
+      subprocess => $subprocess,
+      pid        => $pid,
+      start      => $start,
+      deadline   => $start + ($spec->{timeout} // EXTTIMEOUT) + EXTKILLGRACE + 30,       # Notbremse falls der Kindprozess hängt
+  };
+
+  require Scalar::Util;
+  Scalar::Util::weaken ($job->{hash});
+
+  $hash->{".fhem"}{external} = $job;
+
+  InternalTimer ($start + POLLINTERVAL, 'FHEM::Installer::PollExternal', $job, 0);      # Timer mit $job als Argument: RemoveInternalTimer($hash) an anderen Stellen trifft ihn nicht
+
+  Log3 ($name, 4, "Installer ($name) - external program $spec->{executable} started (PID= $pid)");
+
+return;
+}
+
+###############################################################
+#   Auftragsdaten prüfen, liefert Fehlertext oder undef
+###############################################################
+sub _CheckExternalSpec {
+  my $spec = shift;
+
+  return 'job specification must be a HASH reference' if(ref $spec ne 'HASH');
+
+  my %known = map { $_ => 1 } qw(executable arguments directory privileged timeout);
+  my @wrong = grep { !$known{$_} } sort keys %{$spec};
+
+  return 'unknown parameter: '.join(', ', @wrong) if(@wrong);
+
+  my ($exe, $args, $dir, $timeout) = @{$spec}{qw(executable arguments directory timeout)};
+
+  return 'privileged execution is not supported yet' if($spec->{privileged});
+
+  return 'executable must be an absolute path to an executable file'
+    if(!defined $exe || ref $exe || $exe !~ m{^/} || $exe =~ /\0/ || !-f $exe || !-x _);
+
+  return 'arguments must be an ARRAY reference'
+    if(defined $args && ref $args ne 'ARRAY');
+
+  return 'arguments must be defined strings without NUL bytes'
+    if(grep { !defined $_ || ref $_ || /\0/ } @{$args // []});
+
+  return 'directory must be an absolute path to an existing directory'
+    if(defined $dir && (ref $dir || $dir !~ m{^/} || $dir =~ /\0/ || !-d $dir));
+
+  return 'timeout must be an integer between 1 and '.EXTTIMEOUTMAX
+    if(defined $timeout && ($timeout !~ /^[0-9]+$/ || $timeout < 1 || $timeout > EXTTIMEOUTMAX));
+
+return;
+}
+
+###############################################################
+#   Einheitliche Ergebnisstruktur
+###############################################################
+sub _ExternalResult {
+  my %set = @_;
+
+return { exitCode => undef, stdout => '', stderr => '', duration => 0, timeout => 0,
+         aborted => 0, signal => undef, startError => undef,
+         stdoutTruncated => 0, stderrTruncated => 0, %set };
+}
+
+###############################################################
+#   Callback genau einmal aufrufen
+###############################################################
+sub _DeliverExternal {
+  my $job = shift;
+
+  my $callback = delete $job->{callback} // return;
+  my $name     = $job->{hash} ? $job->{hash}{NAME} : $job->{name};
+
+  if (!eval { $callback->($name, delete $job->{result}); 1 }) {
+      Log3 ($name, 1, "Installer ($name) - callback of external job died: $@");
+  }
+
+return;
+}
+
+###############################################################
+#   Auftrag abschließen und Ressourcen freigeben
+###############################################################
+sub _FinishExternal {
+  my ($job, $result) = @_;
+
+  RemoveInternalTimer ($job);
+
+  delete $job->{hash}{".fhem"}{external} if($job->{hash});
+  delete $job->{subprocess};                                # schließt auch den Socket
+
+  $job->{result} = $result;
+  _DeliverExternal ($job);
+
+return;
+}
+
+###############################################################
+#   Ergebnis vom Kindprozess lesen, undef = noch keines da
+###############################################################
+sub _ReadExternalResult {
+  my $job = shift;
+
+  my $json = $job->{subprocess}->readFromChild() // return;
+  waitpid ($job->{pid}, 0);
+
+  my $result = eval { decode_json($json) };
+
+return ref $result eq 'HASH' ? $result : _ExternalResult (startError => 'invalid result from child process');
+}
+
+###############################################################
+#   Externen Auftrag auf Ergebnis abfragen
+###############################################################
+sub PollExternal {
+  my $job = shift;
+
+  my $result = _ReadExternalResult ($job);
+
+  if (!$result && waitpid ($job->{pid}, WNOHANG) != 0) {                                # Kindprozess beendet
+      $result = _ReadExternalResult ($job)                                              # Ergebnis kann noch in der Pipe liegen
+             // _ExternalResult (startError => 'child process ended without result',
+                                 duration   => gettimeofday() - $job->{start});
+  }
+
+  if (!$result && gettimeofday() > $job->{deadline}) {
+      _KillExternal ($job);
+      $result = _ExternalResult (timeout => 1, duration => gettimeofday() - $job->{start});
+  }
+
+  if (!$result) {
+      InternalTimer(gettimeofday() + POLLINTERVAL, 'FHEM::Installer::PollExternal', $job, 0);
+      return;
+  }
+
+  _FinishExternal ($job, $result);
+
+return;
+}
+
+###############################################################
+#   Kindprozess beenden. Er beendet bei SIGTERM selbst die
+#   Prozessgruppe des externen Programms.
+#   (SubProcess->terminate sendet HUP, das FHEM nur vormerkt)
+###############################################################
+sub _KillExternal {
+  my $job = shift;
+
+  my $pid = $job->{pid};
+  kill 'TERM', $pid;
+
+  for (1..40) {                                             # max. ca. 2 Sekunden
+      return if(waitpid ($pid, WNOHANG) != 0);
+      select (undef, undef, undef, 0.05);
+  }
+
+  kill 'KILL', $pid;
+  waitpid ($pid, 0);
+
+return;
+}
+
+###############################################################
+#   Laufenden externen Auftrag abbrechen (Undef / Shutdown)
+###############################################################
+sub AbortExternal {
+  my $hash = shift;
+
+  my $job = $hash->{".fhem"}{external} // return;
+
+  local $hash->{".fhem"}{externalBlocked} = 1;              # Callback darf keinen neuen Auftrag starten
+
+  my $result = _ReadExternalResult ($job);                  # evtl. schon fertig
+
+  if (!$result) {
+      _KillExternal ($job);
+      $result = _ExternalResult (aborted => 1, duration => gettimeofday() - $job->{start});
+  }
+
+  _FinishExternal ($job, $result);
+
+return;
+}
+
+####################################################################################################
+#                                       Begin Childprocess
+####################################################################################################
+###############################################################
 #     Kommando asynchron in einem Subprozess ausführen
 ###############################################################
-sub AsynchronousExecuteFhemCommand {
+sub SP_asynchronousExecuteFhemCommand {
   my $hash = shift;
 
   require "SubProcess.pm";
@@ -1090,7 +1462,7 @@ sub AsynchronousExecuteFhemCommand {
   my $name = $hash->{NAME};
   my $inst = ($hash->{".fhem"}{installer} //= {});
 
-  my $subprocess           = SubProcess->new({ onRun => \&OnRun });
+  my $subprocess           = SubProcess->new({ onRun => \&SP_onRun });
   $subprocess->{installer} = $inst;                                             # gleiche Referenz wie in $hash
 
   $inst->{debug} = AttrVal($name, 'verbose', 0) > 3 ? 1 : 0;
@@ -1100,6 +1472,7 @@ sub AsynchronousExecuteFhemCommand {
       installPerlReinstall => '--reinstall ',
       installPerlNoTest    => '--notest ',
       installPerlEnforced  => '--force ',
+      installPerlMetaCPAN  => '--metacpan ',
   );
 
   for my $attrName (sort keys %cpanmOpts) {
@@ -1122,7 +1495,8 @@ sub AsynchronousExecuteFhemCommand {
   Event ($hash, 'BEGIN');
   Log3  ($name, 4, "Installer ($name) - execute command asynchronously (PID= $pid)");
 
-  $hash->{".fhem"}{subprocess} = $subprocess;
+  $hash->{".fhem"}{subprocess}    = $subprocess;
+  $hash->{".fhem"}{subprocessPid} = $pid;                                       # zur Erkennung eines beendeten Kindprozesses
 
   InternalTimer(gettimeofday() + POLLINTERVAL, 'FHEM::Installer::PollChild', $hash, 0);
 
@@ -1132,64 +1506,30 @@ return;
 }
 
 ###############################################################
-#           Subprozess auf Ergebnis abfragen
-###############################################################
-sub PollChild {
-  my $hash = shift;
-
-  my $name       = $hash->{NAME};
-  my $subprocess = $hash->{".fhem"}{subprocess};
-
-  # Subprocess-Objekt fehlt oder ist ungültig
-  if (!ref $subprocess || ref $subprocess ne 'SubProcess') {
-      my $error = (defined $subprocess && ref $subprocess) ? ($subprocess->{lasterror} // '') : '';
-      my $emsg  = $error ne '' ? '{"error":"'.$error.'"}' : '{"error":"Child process suddenly ended"}';
-
-      Log3 ($name, 5, "Installer ($name) - $emsg");
-
-      CleanSubprocess ($hash);
-      PreProcessing   ($hash, $emsg);
-
-      return;
-  }
-
-  my $json = $subprocess->readFromChild();
-
-  # noch kein Ergebnis -> erneut abfragen
-  if (!defined $json) {
-      Log3 ($name, 5, "Installer ($name) - still waiting (".$subprocess->{lasterror}.").");
-      InternalTimer(gettimeofday() + POLLINTERVAL, 'FHEM::Installer::PollChild', $hash, 0);
-
-      return;
-  }
-
-  Log3 ($name, 4, "Installer ($name) - got result from asynchronous parsing.");
-
-  $subprocess->wait();
-
-  Log3 ($name, 4, "Installer ($name) - asynchronous finished.");
-
-  CleanSubprocess ($hash);
-  PreProcessing   ($hash, $json);
-
-return;
-}
-
-####################################################################################################
-#                                       Begin Childprocess
-####################################################################################################
-###############################################################
 #                  Subprozess: Einstieg
 ###############################################################
-sub OnRun {
+sub SP_onRun {
   my $subprocess = shift;
 
-  my $response = ExecuteFhemCommand ($subprocess->{installer});
+  # geerbtes Gegenstück des Sockets schließen: verwirft der Parent den Auftrag, schlägt
+  # das Schreiben des Ergebnisses fehl anstatt den Kindprozess zu blockieren
+  close $subprocess->child();
+
+  my $response = eval { SP_executeFhemCommand ($subprocess->{installer}) };
+
+  # Exception im Kindprozess als Fehlerergebnis an den Parent melden,
+  # sonst wartet der Parent endlos und der Status wird nie zurückgesetzt
+  if (my $err = $@) {
+      chomp $err;
+      Log3 ('Installer SP_onRun', 1, "Installer - error in child process: $err");
+
+      $response = { error => [ __NewError ('E502', 'Error in child process', $err) ] };
+  }
 
   my $json = eval { encode_json ($response) };
 
   if ($@) {
-      Log3 ('Installer OnRun', 3, "Installer - JSON error: $@");
+      Log3 ('Installer SP_onRun', 3, "Installer - JSON error: $@");
       $json = "{\"jsonerror\":\"$@\"}";
   }
 
@@ -1201,7 +1541,7 @@ return;
 ###############################################################
 #     Kommando aufbauen und den passenden Handler starten
 ###############################################################
-sub ExecuteFhemCommand {
+sub SP_executeFhemCommand {
   my $cmd = shift;
 
   my $installer = { debug => $cmd->{debug} };
@@ -1217,6 +1557,7 @@ sub ExecuteFhemCommand {
                               . $cmd->{installPerlReinstall}
                               . $cmd->{installPerlNoTest}
                               . $cmd->{installPerlEnforced}
+                              . $cmd->{installPerlMetaCPAN}
                               . '%PACKAGES%" 2>&1';
 
   $installer->{uninstallperl} = 'echo n | sh -c "'.$sudoH.' $(which cpanm) -U --quiet --force %PACKAGES%" 2>&1';
@@ -1249,7 +1590,7 @@ sub ExecuteFhemCommand {
       }
 
       __Debug ($installer, $installer->{installperl});
-      $response = CpanInstall ($installer);
+      $response = SP_cpanInstall ($installer);
   }
   elsif ($cmd->{cmd} =~ /^uninstallperl (.+)/i) {
       my $pkglist = join(' ', __ParsePackages($1, 0));
@@ -1258,113 +1599,166 @@ sub ExecuteFhemCommand {
       $installer->{uninstallperl} =~ s/%PACKAGES%/$pkglist/gi;
 
       __Debug ($installer, $installer->{uninstallperl});
-      $response = CpanUninstall ($installer);
+      $response = SP_cpanUninstall ($installer);
   }
   elsif (lc($cmd->{cmd}) eq 'outdatedperl') {
       __Debug ($installer, $installer->{outdatedperl});
-      $response = CpanOutdated ($installer);
+      $response = SP_cpanOutdated ($installer);
   }
   elsif (lc($cmd->{cmd}) eq 'getcpanversion') {
       __Debug ($installer, $installer->{cpanversions});
-      $response = GetCpanVersion ($installer);
+      $response = SP_getCpanVersion ($installer);
   }
 
 return $response;
 }
 
 ###############################################################
-#                  Hilfsfunktionen
+#   Subprozess: externes Programm ausführen und überwachen
+#   Argumentliste ohne Shell, STDIN geschlossen, eigene
+#   Prozessgruppe, getrennte Erfassung von STDOUT / STDERR
 ###############################################################
+sub SP_executeExternal {
+  my $subprocess = shift;
 
-# Debug-Ausgabe (landet im Log des Hauptprozesses)
-sub __Debug {
-  my ($cmd, $text) = @_;
+  my ($pid, $stop);
+  local $SIG{TERM} = sub { $stop = 1 };                                            # Abbruch durch den Parent
+  local $SIG{CHLD} = 'DEFAULT';                                                    # FHEM setzt IGNORE -> Exitcode ginge verloren
+  POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), POSIX::SigSet->new(POSIX::SIGTERM()));
 
-  print "$text\n" if($cmd->{debug});
+  my $result = eval { _RunExternal ($subprocess->{external}, \$pid, \$stop) };
+
+  if (!$result) {
+      kill 'KILL', -$pid if($pid);
+      $result = _ExternalResult (startError => 'error in child process');
+  }
+
+  $subprocess->writeToParent(encode_json ($result));
 
 return;
 }
 
-# Paketliste "[@scope/]Name[@Version|latest] ..." -> Paketnamen
-# $withVersion: Versionsangabe (außer 'latest') mit übernehmen
-sub __ParsePackages {
-  my ($list, $withVersion) = @_;
+sub _RunExternal {
+  my ($job, $pidref, $stopref) = @_;
 
-  my @packages;
+  local $ENV{PATH} = __GetExtendedEnvPath();
 
-  for my $package (split / /, $list) {
-      next unless($package =~ $pkgRe);
-      push @packages, $2.(($withVersion && $3 && $3 ne 'latest') ? '@'.$3 : '');
+  pipe (my $outR, my $outW) or return _ExternalResult (startError => "pipe: $!");
+  pipe (my $errR, my $errW) or return _ExternalResult (startError => "pipe: $!");
+  pipe (my $exR,  my $exW)  or return _ExternalResult (startError => "pipe: $!");   # Startfehler, schließt sich bei exec
+
+  POSIX::_exit(0) if($$stopref);                                                   # Abbruch noch vor dem Programmstart
+
+  my $start = gettimeofday();
+  my $pid   = fork() // return _ExternalResult (startError => "fork: $!");
+
+  if (!$pid) {
+      setpgrp (0, 0);
+      $SIG{$_} = 'DEFAULT' for qw(TERM HUP INT PIPE CHLD USR1 ALRM);               # ignorierte Signale würden vererbt
+
+      my $null = POSIX::open('/dev/null', POSIX::O_RDONLY());
+
+      if (defined $null
+          && defined POSIX::dup2($null, 0)
+          && defined POSIX::dup2(fileno($outW), 1)
+          && defined POSIX::dup2(fileno($errW), 2)
+          && (!defined $job->{directory} || chdir $job->{directory})) {
+          POSIX::close($null) if($null > 2);
+          no warnings 'exec';
+          exec { $job->{executable} } $job->{executable}, @{$job->{arguments}};
+      }
+
+      syswrite ($exW, "$!");
+      POSIX::_exit(127);
   }
 
-return @packages;
-}
+  $$pidref = $pid;
+  setpgrp ($pid, $pid);                                                            # auch im Parent (Race vermeiden)
+  close $_ for ($outW, $errW, $exW);
 
-# Fehler-Hash; 'detail' nur wenn als 3. Argument übergeben
-sub __NewError {
-  my ($code, $summary) = @_;
+  my %open = (stdout => $outR, stderr => $errR);
+  my %out  = (stdout => '',    stderr => '');
+  my %cut  = (stdout => 0,     stderr => 0);
+  my ($status, $exited, $killAt);
+  my $timeout = 0;
 
-  my $error = { code => $code, summary => $summary };
-  $error->{detail} = $_[2] if(@_ > 2);
+  while (1) {
+      if ($$stopref) {
+          kill 'KILL', -$pid;
+          POSIX::_exit(0);                                                         # der Parent bildet das Ergebnis selbst
+      }
 
-return $error;
-}
+      my $rin = '';
+      vec ($rin, fileno($_), 1) = 1 for (values %open);
 
-sub __NoOutputError {
-  my $p = shift;
+      if (select (my $rout = $rin, undef, undef, 0.2) > 0) {
+          for my $ch (keys %open) {
+              next unless(vec ($rout, fileno($open{$ch}), 1));
 
-return __NewError ('E500', 'Unknown error - Missing command output', $p);
-}
+              my $buf;
 
-# "not found" in einer Zeile erkennen -> E404 oder undef
-sub __MatchNotFound {
-  my $line = shift;
+              if (!sysread ($open{$ch}, $buf, 65536)) {
+                  close delete $open{$ch};
+                  next;
+              }
 
-  for my $re (@notFoundRe) {
-      return __NewError ('E404', "Not Found - $3 is not installed", $line) if($line =~ $re);
+              $out{$ch} .= $buf;
+
+              if (length $out{$ch} > EXTMAXOUTPUT) {
+                  substr ($out{$ch}, 0, length($out{$ch}) - EXTMAXOUTPUT, '');
+                  $cut{$ch} = 1;
+              }
+          }
+      }
+
+      my $now = gettimeofday();
+
+      if (!$exited && waitpid ($pid, WNOHANG) == $pid) {
+          ($status, $exited) = ($?, $now);
+      }
+
+      # nach Programmende höchstens 1 s nachlesen (Hintergrundprozesse halten die Pipes ggf. offen)
+      last if($exited && (!%open || $now - $exited > 1));
+
+      next if($exited);
+
+      if (!$timeout && $now - $start >= $job->{timeout}) {
+          ($timeout, $killAt) = (1, $now + EXTKILLGRACE);
+          kill 'TERM', -$pid;
+      }
+      elsif ($timeout && $now >= $killAt) {
+          kill 'KILL', -$pid;
+      }
   }
 
-return;
-}
+  kill 'KILL', -$pid if($timeout);                                                 # übrig gebliebene Nachfolgeprozesse
+  $$pidref = undef;
 
-# Fehler "passwordless sudo erforderlich" mit Hinweis auf die sudoers-Zeilen
-# @bins: 'cpanm' und/oder 'perl' (Reihenfolge = Reihenfolge der Zeilen)
-sub __SudoError {
-  my ($line, @bins) = @_;
+  my $startError;
+  $startError = "cannot execute: $startError" if(sysread ($exR, $startError, 1024));
 
-  my $user   = scalar getpwuid($<);
-  my $prefix = "  $user ALL=(ALL) NOPASSWD:SETENV: ";
-  my @rules;
+  my $signo  = $status & 127;
+  my @signam = split (' ', $Config{sig_name});
 
-  for my $bin (@bins) {
-      my $path = `which $bin`;
-      $path    =~ s/\n//g;
+  require Encode;
 
-      push @rules, $bin eq 'cpanm' ? $prefix.$path.' *' : $prefix.$path.' - App\:\:cpanminus';
-  }
-
-  my $detail = $line
-             . '<br /><br />'
-             . "You may add the following lines to /etc/sudoers.d/$user:\n"
-             . '<pre>'.join("\n", @rules).'</pre>';
-
-return __NewError ('E403', 'Forbidden - passwordless sudo permissions required', $detail);
-}
-
-# cpan-outdated vorhanden?
-sub __CheckCpanOutdated {
-  my $h = shift;
-
-  my $cpanoutdated             = `which cpan-outdated`;
-  $h->{versions}{cpanoutdated} = 0 if($cpanoutdated =~ /^\/.+/);
-
-return;
+return _ExternalResult (
+      exitCode        => ($signo || $timeout || $startError) ? undef : $status >> 8,
+      signal          => $signo ? $signam[$signo] : undef,
+      startError      => $startError,
+      timeout         => $timeout,
+      duration        => sprintf ('%.1f', gettimeofday() - $start) + 0,
+      stdout          => Encode::decode('UTF-8', $out{stdout}),
+      stderr          => Encode::decode('UTF-8', $out{stderr}),
+      stdoutTruncated => $cut{stdout},
+      stderrTruncated => $cut{stderr},
+  );
 }
 
 ###############################################################
 #                  cpanm-Version ermitteln
 ###############################################################
-sub GetCpanVersion {
+sub SP_getCpanVersion {
   my $cmd = shift;
 
   my $h            = {};
@@ -1432,7 +1826,7 @@ return $h;
 ###############################################################
 #                  Perl-Pakete installieren
 ###############################################################
-sub CpanInstall {
+sub SP_cpanInstall {
   my $cmd = shift;
 
   my $h = {};
@@ -1501,7 +1895,7 @@ return $h;
 ###############################################################
 #                  Perl-Pakete deinstallieren
 ###############################################################
-sub CpanUninstall {
+sub SP_cpanUninstall {
   my $cmd = shift;
 
   my $h = {};
@@ -1554,7 +1948,7 @@ return $h;
 ###############################################################
 #     Veraltete Perl-Pakete und installierte Module ermitteln
 ###############################################################
-sub CpanOutdated {
+sub SP_cpanOutdated {
   my $cmd = shift;
 
   my $h = {};
@@ -1593,6 +1987,7 @@ sub CpanOutdated {
           }
           elsif ($section eq 'Outdated') {
               next if($line =~ /^\s*$/);                    # Leere Zeilen ignorieren
+              
               if ($line =~ /^([\w\-\:]+)\s+([\d\w\.\-_]+)\s+([\d\w\.\-_]+)\s+(\S+)$/) {
                   my ($pkg, $current, $latest) = ($1, $2, $3);
                   $pkg =~ s/-/::/g;
@@ -1628,6 +2023,21 @@ sub CpanOutdated {
 
   # installierte Perl-Module auflisten
   my $ExtUtilsInstalled = ExtUtils::Installed->new();
+  
+  # Verzeichnisse aus @INC (längste zuerst), um Modulnamen aus Dateipfaden abzuleiten
+  my @inc = sort { length($b) <=> length($a) }
+            grep { File::Spec->file_name_is_absolute ($_) }
+            map  { File::Spec->canonpath ($_) }
+            grep { !ref } @INC;
+            
+  # Suchreihenfolge von Perl: Verzeichnisse aus @INC ohne Doppelte, in dieser Reihenfolge
+  my %seenDir;
+  my @incOrder = grep { !$seenDir{$_}++ }
+                 grep { File::Spec->file_name_is_absolute ($_) }
+                 map  { File::Spec->canonpath ($_) }
+                 grep { !ref } @INC;
+
+  my $hasDpkg  = -x '/usr/bin/dpkg' ? 1 : 0;
 
   for my $module ($ExtUtilsInstalled->modules()) {
       next if($module eq 'CPAN::outdated');
@@ -1635,14 +2045,74 @@ sub CpanOutdated {
       my ($missing) = $ExtUtilsInstalled->validate($module);
       my $version   = $ExtUtilsInstalled->version($module);
 
+      # $VERSION kann ein version-Objekt sein (qv / version->declare): Vergleiche wie "eq ''" würden
+      # sonst "Invalid version format (version required)" auslösen -> vorher in einen String wandeln
+      $version = "$version" if(defined $version);
+
+      # Packlist-Name ohne Version: Version aus der Moduldatei lesen. Gibt es keine passende Moduldatei,
+      # ist der Name kein CPAN-Modul (z.B. Net, Pod, cpan::outdated) und wird nicht aufgelistet.
+      # Distributionsnamen mit '-' (HTML-TableExtract) bleiben erhalten, ihr Link zeigt auf die Distribution.
+      if (!defined $version || $version eq '') {
+          (my $suffix = $module) =~ s{(?:::|-)}{/}g;
+          $suffix    .= '.pm';
+
+          my ($file) = grep { m{/\Q$suffix\E$} } $ExtUtilsInstalled->files($module);
+          
+          if (defined $file) {
+              $version = MM->parse_version($file);
+              $version = '' if(!defined $version || $version eq 'undef');          # Modul ohne $VERSION
+          }
+          elsif ($module !~ /-/) {
+              next;
+          }
+      }
+
       $h->{listedPerl}{$module}{missing} = $missing if($missing);
 
       my $numified = eval { version->parse($version)->numify };
       $h->{listedPerl}{$module}{version} = $numified // 0;
+      
+      # in der Distribution enthaltene Module (z.B. DBD::Mem in DBI), ohne den Eintrag selbst
+      my @contained = $module eq 'Perl' ? () : grep { $_ ne $module } __PackListModules ($ExtUtilsInstalled, $module, \@inc);
+
+      $h->{listedPerl}{$module}{modules} = \@contained if(@contained);
+      
+      # weitere Kopien in anderen @INC-Verzeichnissen (z.B. apt-Paket und cpanm), verdeckt durch die erste
+      my @shadowed = $module eq 'Perl' ? () : __ShadowedCopies ($module, \@incOrder, $hasDpkg);
+
+      $h->{listedPerl}{$module}{shadowed} = \@shadowed if(@shadowed);
   }
 
 return $h;
 }
+
+###############################################################
+# In einer Distribution enthaltene Module (z.B. DBD::Mem in DBI)
+# Die Namen werden aus den .pm-Dateien der .packlist abgeleitet,
+# relativ zu den Verzeichnissen aus @INC.
+###############################################################
+sub __PackListModules {
+  my ($installed, $module, $inc) = @_;
+
+  my (%seen, @modules);
+
+  for my $file ($installed->files($module)) {
+      next unless($file =~ /\.pm$/);
+
+      for my $dir (@{$inc}) {
+          next unless(index($file, "$dir/") == 0);
+
+          (my $name = substr($file, length($dir) + 1)) =~ s/\.pm$//;
+          $name =~ s{/}{::}g;
+
+          push @modules, $name if(__IsPerlPackageName ($name) && !$seen{$name}++);
+          last;
+      }
+  }
+
+return sort { lc($a) cmp lc($b) } @modules;
+}
+
 ####################################################################################################
 #                                       End Childprocess
 ####################################################################################################
@@ -1659,6 +2129,10 @@ sub PreProcessing {
 
   if ($@) {
       Log3 ($name, 2, "Installer ($name) - JSON error: $@");
+
+      my $failed = $hash->{".fhem"}{installer}{cmd} // '?';
+      readingsSingleUpdate ($hash, 'state', "error '$failed'", 1);
+
       return;
   }
 
@@ -1766,6 +2240,9 @@ sub WriteReadings {
   else {
       readingsBulkUpdate ($hash, 'state', UpdatablePerlPackages($hash, $name) ? 'updates available' : 'up to date');
   }
+
+  # während des Kommandos deaktiviert: der state bleibt 'disabled'
+  readingsBulkUpdate ($hash, 'state', 'disabled') if(IsDisabled($name));
 
   Event             ($hash, 'FINISH');
   readingsEndUpdate ($hash, 1);
@@ -2054,17 +2531,28 @@ sub CreateInstalledPerlList {
   my @ret;
 
   if (ref $packages eq 'HASH' && scalar keys %{$packages} > 0) {
-      push @ret, __TableHeader ($t, 'Installed Perl Packages', 'Name', 'Version');
+      # Spalte "Note" nur, wenn mindestens ein Eintrag eine verdeckte Kopie hat
+      my $hasShadow = grep { ref $packages->{$_} eq 'HASH' && ref $packages->{$_}{shadowed} eq 'ARRAY' && @{$packages->{$_}{shadowed}} } keys %{$packages};
 
+      my @cols = ('Name', 'Version', 'Contains'.($t->{html} ? __ContainsToggle ($t) : ''));
+      push @cols, 'Note' if($hasShadow);
+      push @ret, __TableHeader ($t, 'Installed Perl Packages', @cols);
+      
       my $linecount = 1;
 
       for my $package (sort { lc($a) cmp lc($b) } keys %{$packages}) {
           next if($package eq 'undefined');
-
-          my $version  = $packages->{$package}{version};
+          
+          my $entry    = ref $packages->{$package} eq 'HASH' ? $packages->{$package} : {};
+          my $version  = $entry->{version};
           my $linkitem = __CpanLink ($t, $package);
+          my $contains = __ContainsCell ($t, $entry->{modules});
 
-          push @ret, __TableRow ($t, $linecount, $linkitem, $version ? $version : '?');
+          my @cells = ($linkitem, $version ? $version : '?', $contains);
+          push @cells, __ShadowNote ($t, $hash->{NAME}, $package, $entry->{shadowed}) if($hasShadow);
+
+          push @ret, __TableRow ($t, $linecount, @cells);
+          
           $linecount++;
       }
 
@@ -2334,7 +2822,6 @@ sub CreateSearchList {
   my $hash   = shift;
   my $getCmd = shift;
   my $search = join('\s*', @_);
-  $search    = '.+' unless($search);
 
   my $t    = __GetLayout ($hash);
   my $html = $t->{html};
@@ -2345,18 +2832,38 @@ sub CreateSearchList {
 
   # Suchfeld
   if ($html) {
-      my $token     = $defs{$hash->{CL}{SNAME}}{CSRFTOKEN};
-      my $csrfInput = defined $token ? '<input type="hidden" name="fwcsrf" value="'.$token.'">' : '';
+      my $token      = $defs{$hash->{CL}{SNAME}}{CSRFTOKEN};
+      my $csrfInput  = defined $token ? '<input type="hidden" name="fwcsrf" value="'.$token.'">' : '';
+      my $searchAttr = __HtmlText ($search);
 
       $t->{header} .= '<div class="wide">'
                     . '<form id="fhemsearch" method="get" action="?" onsubmit="cmd.value = \'get '.$name.' search \'+ q.value" style="float: left; margin-right: 2em;">'
                     . $csrfInput
                     . '<input type="hidden" name="cmd" value="">'
                     . '<label for="q" style="margin-right: 0.5em;">Search:</label>'
-                    . '<input type="text" name="q" id="q" value="'.$search.'" autocorrect="off" autocapitalize="off">'
+                    . '<input type="text" name="q" id="q" value="'.$searchAttr.'" autocorrect="off" autocapitalize="off">'
                     . '</form>'
                     . '<div class="detLink installerBack" style="float: right"><a href="?detail='.$name.'">&larr; back to FHEM Installer</a></div>'
                     . '</div>';
+  }
+  
+  # ohne Suchbegriff keine Suche (die Ergebnismenge wäre viel zu groß)
+  if ($search eq '') {
+      my $msg = $t->{lang} eq 'de' ? 'Bitte mindestens einen Suchbegriff angeben.' : 'Please enter at least one search term.';
+
+      return $html ? $t->{header}.'<div style="clear: both; padding-top: 1em;">'.$msg.'</div>'.$t->{footer} : "usage: get $name search <search term>";
+  }
+  
+  # ungültigen regulären Ausdruck abfangen (statt eines Perl-Fehlers), Warnungen dabei unterdrücken
+  my $re = do { local $SIG{__WARN__} = sub { }; eval { qr/$search/i } };
+
+  if (!$re) {
+      (my $err = $@) =~ s/ at \S+ line \d+.*//s;
+      $err           =~ s/\n.*//s;
+
+      return $html
+           ? $t->{header}.'<div style="clear: both; padding-top: 1em;">'.($t->{lang} eq 'de' ? 'Ungültiger regulärer Ausdruck: ' : 'Invalid regular expression: ').__HtmlText ($err).'</div>'.$t->{footer}
+           : "Invalid regular expression: $err";
   }
 
   # passende Devices
@@ -2366,7 +2873,7 @@ sub CreateSearchList {
       my $type = $defs{$device}{TYPE};
 
       next unless(defined $type && !defined $defs{$device}{TEMPORARY} && defined $modules{$type});
-      next unless($device =~ /$search/i);
+      next unless($device =~ $re);
 
       FHEM::Meta::Load($type);
 
@@ -2383,7 +2890,7 @@ sub CreateSearchList {
   @rows = ();
 
   for my $module (sort { lc($a) cmp lc($b) } keys %modules) {
-      next unless($module =~ /$search/i);
+      next unless($module =~ $re);
 
       FHEM::Meta::Load ($module);
 
@@ -2397,7 +2904,7 @@ sub CreateSearchList {
   @rows = ();
 
   for my $package (sort { lc($a) cmp lc($b) } keys %packages) {
-      next unless($package =~ /$search/i);
+      next unless($package =~ $re);
 
       FHEM::Meta::Load ($package);
 
@@ -2412,7 +2919,7 @@ sub CreateSearchList {
   $found{keywords} = 0;
 
   for my $keyword (sort { lc($a) cmp lc($b) } keys %FHEM::Meta::keywords) {
-      next unless($keyword =~ /$search/i);
+      next unless($keyword =~ $re);
 
       push @ret, '<a name="searchResultKeywords"></a>' if($html && !$found{keywords});
       $found{keywords}++;
@@ -2450,7 +2957,7 @@ sub CreateSearchList {
   @rows = ();
 
   for my $maintainer (sort { lc($a) cmp lc($b) } keys %FHEM::Meta::maintainers) {
-      next unless($maintainer =~ /$search/i);
+      next unless($maintainer =~ $re);
 
       my $info = $FHEM::Meta::maintainers{$maintainer};
       my @cells = ($maintainer);
@@ -2475,7 +2982,7 @@ sub CreateSearchList {
   for my $dependent (sort { lc($a) cmp lc($b) } keys %{$FHEM::Meta::dependents{pkgs}}) {
       next if(FHEM::Meta::ModuleIsPerlCore($dependent));
       next if(FHEM::Meta::ModuleIsInternal($dependent));
-      next unless($dependent =~ /$search/i);
+      next unless($dependent =~ $re);
 
       my @references;
 
@@ -2488,9 +2995,32 @@ sub CreateSearchList {
 
       push @rows, [$dependent, join($lb, map { __InfoLink($hash, $t, __ItemType($_), $_) } @references)];
   }
-
+  
   $found{perl} = scalar @rows;
   push @ret, __SearchTable ($t, 'searchResultPerl', 'Perl Packages', ['Name', 'Referenced from'], \@rows) if(@rows);
+  
+  # passende installierte Perl-Pakete (aus dem letzten outdatedPerl) und die in ihnen enthaltenen Module
+  @rows = ();
+
+  my $listed = $hash->{".fhem"}{installer}{listedPerlPackages};
+
+  if (ref $listed eq 'HASH') {
+      for my $package (sort { lc($a) cmp lc($b) } keys %{$listed}) {
+          next if($package eq 'undefined');
+
+          my $info    = ref $listed->{$package} eq 'HASH' ? $listed->{$package} : {};
+          my $modules = ref $info->{modules} eq 'ARRAY' ? $info->{modules} : [];
+          my @matches = grep { $_ =~ $re } @{$modules};
+
+          next unless($package =~ $re || @matches);
+
+          push @rows, [__CpanLink ($t, $package), $info->{version} ? $info->{version} : '?', __ContainsCell ($t, \@matches)];
+      }
+  }
+
+  $found{installed} = scalar @rows;
+  push @ret, __SearchTable ($t, 'searchResultInstalled', 'Installed Perl Packages', ['Name', 'Version', 'Matching modules'], \@rows) if(@rows);
+
 
   my $found = 0;
   $found   += $_ for (values %found);
@@ -2518,12 +3048,13 @@ sub CreateSearchList {
       my @summary = ($found.' total search '.($found > 1 ? 'results:' : 'result:'));
 
       my @sections = (                                     # Schlüssel, Anker, Singular, Plural
-          ['devices',     'searchResultDevices',     'device',       'devices'      ],
-          ['modules',     'searchResultModules',     'module',       'modules'      ],
-          ['packages',    'searchResultPackages',    'package',      'packages'     ],
-          ['keywords',    'searchResultKeywords',    'keyword',      'keywords'     ],
-          ['maintainers', 'searchResultMaintainers', 'author',       'authors'      ],
-          ['perl',        'searchResultPerl',        'Perl package', 'Perl packages'],
+          ['devices',     'searchResultDevices',     'device',                 'devices'      ],
+          ['modules',     'searchResultModules',     'module',                 'modules'      ],
+          ['packages',    'searchResultPackages',    'package',                'packages'     ],
+          ['keywords',    'searchResultKeywords',    'keyword',                'keywords'     ],
+          ['maintainers', 'searchResultMaintainers', 'author',                 'authors'      ],
+          ['perl',        'searchResultPerl',        'Perl package',           'Perl packages'],
+          ['installed',   'searchResultInstalled',   'installed Perl package', 'installed Perl packages'],
       );
 
       for my $section (@sections) {
@@ -2563,6 +3094,18 @@ return $t->{header}.join("\n", @ret).$t->{footer};
 ###############################################################
 #                  Hilfsfunktionen für die Ausgabe
 ###############################################################
+# Text für die Ausgabe in HTML maskieren
+sub __HtmlText {
+  my $text = shift;
+
+  $text =~ s/&/&amp;/g;
+  $text =~ s/</&lt;/g;
+  $text =~ s/>/&gt;/g;
+  $text =~ s/"/&quot;/g;
+
+return $text;
+}
+
 # Link auf showModuleInfo / showPackageInfo ($type: module | package)
 sub __InfoLink {
   my ($hash, $t, $type, $item, $label) = @_;
@@ -2620,7 +3163,6 @@ return @ret;
 # - show master/slave dependencies
 # - show parent/child dependencies
 # - show other dependant/related modules
-# - fill empty keywords
 # - Get Community Support URL from MAINTAINERS.txt
 
 ###############################################################
@@ -3031,6 +3573,40 @@ sub __CsrfParam {
   my $token = $defs{$wname}{CSRFTOKEN};
  
 return defined $token ? '&fwcsrf='.$token : '';
+}
+
+# Zelle "Contains": enthaltene Module, bei vielen Modulen aufklappbar (nur im HTML)
+sub __ContainsCell {
+  my ($t, $modules) = @_;
+
+  return '' unless(ref $modules eq 'ARRAY' && @{$modules});
+
+  #my $list = join(', ', map { __CpanLink ($t, $_) } @{$modules});
+  my $list = join(', ', @{$modules});                                                                           # Modulnamen ohne Links: nicht jedes enthaltene Modul ist bei MetaCPAN eingetragen (z.B. DP in Data::Peek)
+  $list    =~ s/&/&amp;/g;  $list =~ s/</&lt;/g;  $list =~ s/>/&gt;/g;  $list =~ s/"/&quot;/g if($t->{html});
+
+  return $list if(!$t->{html} || @{$modules} <= CONTAINSINLINEMAX);
+
+  my $label = scalar(@{$modules}).' '.($t->{lang} eq 'de' ? 'Module' : 'modules');
+
+return '<details><summary style="cursor:pointer;">'.$label.'</summary>'.$list.'</details>';
+}
+
+#  Schalter in der Spaltenüberschrift: alle auf- bzw. zuklappen
+sub __ContainsToggle {
+  my $t = shift;
+
+  my $de   = $t->{lang} eq 'de';
+  my $link = sub {
+      my ($open, $symbol, $title) = @_;
+
+      my $js = "Array.prototype.forEach.call(this.closest('table').querySelectorAll('details'),function(d){d.open=".($open ? 'true' : 'false').";});return false;";
+
+      return '<a href="#" onclick="'.$js.'" title="'.$title.'">'.$symbol.'</a>';
+  };
+
+return ' '.$link->(1, '[+]', $de ? 'Alle aufklappen' : 'Expand all')
+      .' '.$link->(0, '[-]', $de ? 'Alle zuklappen'  : 'Collapse all');
 }
 
 ###############################################################
@@ -3953,6 +4529,206 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
               keys %{"${module}::"};
 }
 
+# Debug-Ausgabe (landet im Log des Hauptprozesses)
+sub __Debug {
+  my ($cmd, $text) = @_;
+
+  print "$text\n" if($cmd->{debug});
+
+return;
+}
+
+# Paketliste "[@scope/]Name[@Version|latest] ..." -> Paketnamen
+# $withVersion: Versionsangabe (außer 'latest') mit übernehmen
+sub __ParsePackages {
+  my ($list, $withVersion) = @_;
+
+  my @packages;
+
+  for my $package (split / /, $list) {
+      next unless($package =~ $pkgRe);
+      push @packages, $2.(($withVersion && $3 && $3 ne 'latest') ? '@'.$3 : '');
+  }
+
+return @packages;
+}
+
+# Fehler-Hash; 'detail' nur wenn als 3. Argument übergeben
+sub __NewError {
+  my ($code, $summary) = @_;
+
+  my $error = { code => $code, summary => $summary };
+  $error->{detail} = $_[2] if(@_ > 2);
+
+return $error;
+}
+
+sub __NoOutputError {
+  my $p = shift;
+
+return __NewError ('E500', 'Unknown error - Missing command output', $p);
+}
+
+# "not found" in einer Zeile erkennen -> E404 oder undef
+sub __MatchNotFound {
+  my $line = shift;
+
+  for my $re (@notFoundRe) {
+      return __NewError ('E404', "Not Found - $3 is not installed", $line) if($line =~ $re);
+  }
+
+return;
+}
+
+# Fehler "passwordless sudo erforderlich" mit Hinweis auf die sudoers-Zeilen
+# @bins: 'cpanm' und/oder 'perl' (Reihenfolge = Reihenfolge der Zeilen)
+sub __SudoError {
+  my ($line, @bins) = @_;
+
+  my $user   = scalar getpwuid($<);
+  my $prefix = "  $user ALL=(ALL) NOPASSWD:SETENV: ";
+  my @rules;
+
+  for my $bin (@bins) {
+      my $path = `which $bin`;
+      $path    =~ s/\n//g;
+
+      push @rules, $bin eq 'cpanm' ? $prefix.$path.' *' : $prefix.$path.' - App\:\:cpanminus';
+  }
+
+  my $detail = $line
+             . '<br /><br />'
+             . "You may add the following lines to /etc/sudoers.d/$user:\n"
+             . '<pre>'.join("\n", @rules).'</pre>';
+
+return __NewError ('E403', 'Forbidden - passwordless sudo permissions required', $detail);
+}
+
+# cpan-outdated vorhanden?
+sub __CheckCpanOutdated {
+  my $h = shift;
+
+  my $cpanoutdated             = `which cpan-outdated`;
+  $h->{versions}{cpanoutdated} = 0 if($cpanoutdated =~ /^\/.+/);
+
+return;
+}
+
+###############################################################
+#   Besitzer einer Datei laut dpkg (Name des apt-Pakets) 
+#   oder undef
+###############################################################
+sub __DpkgOwner {
+  my $file = shift;
+
+  # Fehlermeldungen von dpkg ("no path found") nicht in das Log schreiben
+  open(my $oldErr, '>&', \*STDERR) or return;
+  open(STDERR, '>', File::Spec->devnull);
+
+  my $line;
+
+  if (open(my $fh, '-|', 'dpkg', '-S', $file)) {
+      $line = <$fh>;
+      close($fh);
+  }
+
+  open(STDERR, '>&', $oldErr);
+
+return (defined $line && $line =~ /^(.+): \Q$file\E$/) ? $1 : undef;
+}
+
+###############################################################
+#   Weitere Kopien eines Moduls in @INC (verdeckt durch die 
+#   erste Fundstelle)
+#   Liefert je verdeckter Kopie: Pfad, Version, apt-Paket 
+#   (falls ermittelbar) und die Beziehung zur aktiven Kopie 
+#   (older | newer | same)
+###############################################################
+sub __ShadowedCopies {
+  my ($module, $inc, $hasDpkg) = @_;
+
+  return () unless(__IsPerlPackageName ($module));
+
+  (my $rel = $module) =~ s{::}{/}g;
+  $rel .= '.pm';
+
+  my @found = grep { -f "$_/$rel" } @{$inc};
+
+  return () unless(@found > 1);
+
+  my $active  = shift @found;                                   # die erste Fundstelle wird von Perl verwendet
+  my $actVer  = eval { version->parse (MM->parse_version ("$active/$rel"))->numify };
+  my @copies;
+
+  for my $dir (@found) {
+      my $file = "$dir/$rel";
+    
+      my $ver = do {
+          local $SIG{__WARN__} = sub {
+              my ($msg) = @_;
+              CORE::warn($msg) unless $msg =~ /alpha->numify\(\) is lossy/;
+          };
+          eval { version->parse(MM->parse_version($file))->numify };
+      };
+      
+      my %copy = (path => $file, version => ($ver // 0));
+
+      $copy{package} = __DpkgOwner ($file) if($hasDpkg);
+
+      if ($ver && $actVer) {
+          $copy{relation} = $ver < $actVer ? 'older' : $ver > $actVer ? 'newer' : 'same';
+      }
+
+      push @copies, \%copy;
+  }
+
+return @copies;
+}
+
+###############################################################
+#   Spalte "Note" in showInstalledPerlList
+#   (Text im HTML maskiert; Hinweis zum Vorgehen als Tooltip)
+###############################################################
+sub __ShadowNote {
+  my ($t, $name, $package, $shadowed) = @_;
+
+  return '' unless(ref $shadowed eq 'ARRAY' && @{$shadowed});
+
+  my $de       = $t->{lang} eq 'de';
+  my %relation = $de ? (older => 'älter', newer => 'neuer', same => 'gleiche Version')
+                     : (older => 'older', newer => 'newer', same => 'same version');
+  my @notes;
+
+  for my $copy (@{$shadowed}) {
+      next unless(ref $copy eq 'HASH');
+
+      my $pkg    = $copy->{package};
+      my $origin = defined $pkg ? "apt: $pkg" : ($de ? 'in ' : 'in ').$copy->{path};
+      my $rel    = $relation{$copy->{relation} // ''};
+      my $text   = ($de ? 'Verdeckte Kopie ' : 'Hidden copy ').($copy->{version} ? $copy->{version} : '?')." ($origin)".(defined $rel ? ", $rel" : '');
+
+      # Hinweis zum Vorgehen, nur wenn das apt-Paket bekannt ist
+      my $tip = '';
+
+      if (defined $pkg && ($copy->{relation} // '') ne 'newer') {
+          $tip = $de
+               ? "Die Kopie aus dem apt-Paket wird nicht verwendet. Entfernen: zuerst mit 'apt-get -s remove $pkg' prüfen, was mit entfernt würde, dann 'sudo apt-get remove $pkg'. Alternativ die Kopie von cpanm mit 'set $name uninstallPerl $package' entfernen."
+               : "The copy from the apt package is not used. To remove it: first check with 'apt-get -s remove $pkg' what would be removed as well, then 'sudo apt-get remove $pkg'. Alternatively remove the cpanm copy with 'set $name uninstallPerl $package'.";
+      }
+      elsif (defined $pkg) {
+          $tip = $de
+               ? "Die neuere apt-Kopie wird von der älteren Kopie verdeckt. Die aktive Kopie mit 'set $name updatePerl $package' aktualisieren oder mit 'set $name uninstallPerl $package' entfernen."
+               : "The newer apt copy is hidden by the older copy. Update the active copy with 'set $name updatePerl $package' or remove it with 'set $name uninstallPerl $package'.";
+      }
+
+      push @notes, $t->{html}
+                 ? '<span'.($tip ne '' ? ' title="'.__HtmlText ($tip).'"' : '').'>'.__HtmlText ($text).'</span>'
+                 : $text;
+  }
+
+return join($t->{lb}, @notes);
+}
+
 1;
 
 =pod
@@ -3989,11 +4765,13 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
   <a id="Installer-define"></a>
   <b>Define</b>
   <ul>
-    <code>define &lt;name&gt; Installer</code><br><br>
-    The module has no parameters. Only one instance can be defined.<br>
-    Example: <code>define fhemInstaller Installer</code><br><br>
-    When the device is created for the first time, the module sets presets for FHEMWEB (<code>alias</code>, <code>devStateIcon</code>, <code>group</code>, <code>icon</code> and <code>room</code>).
-    After FHEM has started, it loads the metadata of the modules in use and requests the versions of Perl and <code>cpanm</code>.
+    <code>define &lt;name&gt; Installer [defaultAttr]</code><br><br>
+    <code>defaultAttr</code> - optional. With this addition the module sets presets for FHEMWEB when the device is created
+    (<code>alias</code>, <code>devStateIcon</code>, <code>group</code>, <code>icon</code> and <code>room</code>). This also applies when the configuration is read at FHEM startup,
+    as long as the addition is part of the definition. On <code>modify</code> the presets are not set. Without the addition no attributes are set.<br>
+    Only one instance can be defined.<br>
+    Examples: <code>define fhemInstaller Installer</code> or <code>define fhemInstaller Installer defaultAttr</code><br><br>
+    After FHEM has started, the module loads the metadata of the modules in use and requests the versions of Perl and <code>cpanm</code>.
     The list of outdated Perl packages is then updated automatically once a day (every 4 hours it is checked whether the date has changed since the last update).
   </ul>
   <br>
@@ -4018,8 +4796,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
     <a id="Installer-set-installPerl"></a>
     <li><b>installPerl &lt;package&gt; [package ...]</b><br>
         Installs one or more Perl packages using <code>cpanm</code>. Optionally a version can be given (<code>package@version</code>).
-        The behavior can be controlled with the attributes <a href="#Installer-attr-installPerlReinstall">installPerlReinstall</a>, <a href="#Installer-attr-installPerlNoTest">installPerlNoTest</a>
-        and <a href="#Installer-attr-installPerlEnforced">installPerlEnforced</a>.<br>
+        The behavior can be controlled with the attributes <a href="#Installer-attr-installPerlReinstall">installPerlReinstall</a>, <a href="#Installer-attr-installPerlNoTest">installPerlNoTest</a>,
+        <a href="#Installer-attr-installPerlEnforced">installPerlEnforced</a> and <a href="#Installer-attr-installPerlMetaCPAN">installPerlMetaCPAN</a>.<br>
         Example: <code>set fhemInstaller installPerl JSON::XS Net::MQTT::Simple@1.29</code>
     </li>
     <br>
@@ -4058,7 +4836,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
     <li><b>zzExportPerlList &lt;filename&gt;</b><br>
         Exports the list of installed Perl packages (name and version) into a JSON file. An existing file is overwritten.
         The list is taken from the last execution of <b>outdatedPerl</b> and is kept after a restart of FHEM.
-        If <b>outdatedPerl</b> has never been executed, the export is rejected. The file is written with the permissions of the FHEM user.<br>
+        If <b>outdatedPerl</b> has never been executed, the export is rejected. The file is written with the permissions of the FHEM user.
+        The same packages are exported as shown by <b>showInstalledPerlList</b>, that is only packages that were installed with <code>cpanm</code>, <code>CPAN.pm</code> or <code>make install</code>.<br>
         Example: <code>set fhemInstaller zzExportPerlList /opt/fhem/perl_packages.json</code>
     </li>
     <br>
@@ -4069,6 +4848,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         of all missing packages and of all packages whose local version is older than the one in the file. In each case the version given in the file is installed.
         Packages with a newer local version are left unchanged, the entry <code>Perl</code> is ignored.
         This requires that <b>outdatedPerl</b> has been executed beforehand. The differences can be reviewed in advance with <b>showDiffPerlList</b>.<br>
+        The comparison uses the list of <b>showInstalledPerlList</b>. A package installed locally through the package manager of the operating system (e.g. <code>apt</code>) is not part of it and is therefore treated as not installed.
+        It is then installed additionally with <code>cpanm</code>.<br>
         Example: <code>set fhemInstaller zzImportPerlList /opt/fhem/perl_packages.json</code>
     </li>
     
@@ -4093,7 +4874,7 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
           <li>the file name of a FHEM configuration file: the modules used there with <code>define</code>. In <code>installerMode</code> <b>install</b> the <code>*.cfg</code> files from the directory of the global attribute <code>modpath</code> are offered for selection.</li>
           <li>a list of module names, separated by spaces: exactly these modules</li>
         </ul>
-        Example: <code>get fhemInstaller checkPrereqs 76_SolarForecast</code>
+        Example: <code>get fhemInstaller checkPrereqs SolarForecast</code>
     </li>
     <br>
 
@@ -4101,7 +4882,10 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
     <li><b>search [search term]</b><br>
         Searches FHEM for device names, module names, package names, keywords, authors and Perl packages.
         The search is not case sensitive. The search term is evaluated as a regular expression, several words are searched in the given order
-        with any amount of whitespace between them. Without a search term all hits are shown.<br>
+        with any amount of whitespace between them. At least one search term is required. <br>
+        The section <i>Perl Packages</i> contains the Perl packages that FHEM modules name as a prerequisite in their metadata, whether or not they are installed. <br>
+        The section <i>Installed Perl Packages</i> searches the installed Perl packages (from the last execution of <b>outdatedPerl</b>) and the modules they contain. <br>
+        This shows which distribution contains a module, for example <code>DBD::Mem</code> in <code>DBI</code>. <br>
         Example: <code>get fhemInstaller search MQTT</code>
     </li>
     <br>
@@ -4116,7 +4900,7 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         Example: <code>get fhemInstaller showBuildLog 1</code>
     </li>
     <br>
-
+    
     <a id="Installer-get-showDiffPerlList"></a>
     <li><b>showDiffPerlList &lt;filename&gt;</b><br>
         Reads an exported JSON package list and compares it with the most recently determined list of locally installed Perl packages.
@@ -4129,6 +4913,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         </ul>
         The entry <code>Perl</code> is ignored, <code>App::cpanminus</code> and <code>App::cpanoutdated</code> are never offered for removal.
         This requires that <b>outdatedPerl</b> has been executed beforehand.<br>
+        The local list is the one from <b>showInstalledPerlList</b>: packages installed through the package manager of the operating system (e.g. <code>apt</code>) are missing there.
+        They therefore never appear as <i>Extra</i>, whereas such a package from the file appears as <i>Missing</i>.<br>
         <b>Caution:</b> "Deinstall" can also remove packages that are required by other modules.<br>
         Example: <code>get fhemInstaller showDiffPerlList /opt/fhem/perl_packages.json</code>
     </li>
@@ -4155,11 +4941,29 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         Only offered if there are updatable packages.
     </li>
     <br>
-
+    
     <a id="Installer-get-showInstalledPerlList"></a>
     <li><b>showInstalledPerlList</b><br>
-        Shows all installed Perl packages with their version, as determined by the last execution of <b>outdatedPerl</b>.<br>
-        Only offered if this list is available.
+        Displays the installed Perl packages along with their versions, as determined the last time <b>outdatedPerl</b> was run.<br>
+        The list includes only packages installed using <code>cpanm</code>, <code>CPAN.pm</code>, or <code>make install</code> - that is, packages that left behind a <code>.packlist</code>.
+        Packages installed via the operating system’s package manager (e.g., <code>apt</code>) generally do not have a <code>.packlist</code> and therefore do not appear.
+        Perl core modules are not listed individually; the entry <code>Perl</code> represents them.
+        For each installed distribution, there is one entry with the main name derived from the <code>.packlist</code>; there is not a separate entry for every module it contains.
+        Modules that are part of a larger distribution appear under that distribution’s name; for example, <code>DBD::Mem</code> appears under <code>DBI</code>. <br>
+        The "Contains" column displays the modules included in a distribution; if there are more than 3 modules, they appear as a collapsible list. Use [+] and [-] in the column header to expand or collapse all rows.
+        <br><br>
+        The column <b>Note</b> only appears if at least one entry has a hidden copy. It points to it: if the same module exists in several directories of <code>@INC</code>
+        (typically one version installed via <code>apt</code> and one via <code>cpanm</code>), Perl uses the first one found and the other copies are hidden.
+        It shows the version of the hidden copy, its origin (on Debian-based systems the name of the <code>apt</code> package, otherwise the path)
+        and whether it is older or newer than the copy in use. The tooltip names the possible course of action.<br>
+        A hidden copy does not do direct harm. The drawback: updates of the <code>apt</code> package do not take effect as long as an older copy comes first;
+        the copy from <code>cpanm</code> in use is only updated by <b>updatePerl</b>. There are two ways to clean up:
+        <ul>
+          <li>remove the <code>apt</code> copy. First check with <code>apt-get -s remove &lt;package&gt;</code> (simulation) which packages would be removed as well,
+              for a package-based FHEM installation this can include FHEM itself. Only if that is harmless: <code>sudo apt-get remove &lt;package&gt;</code></li>
+          <li>remove the copy from <code>cpanm</code> with <b>uninstallPerl</b>, the <code>apt</code> version is then active again and managed by <code>apt</code></li>
+        </ul>
+        The installer does not remove anything via <code>apt</code> itself.
     </li>
     <br>
 
@@ -4256,6 +5060,18 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
     With <b>1</b> packages are installed even if their tests fail (<code>cpanm --force</code>). <br>
     (default: 0)
     </li>
+    <br>
+
+    <a id="Installer-attr-installPerlMetaCPAN"></a>
+    <li><b>installPerlMetaCPAN 0 | 1</b> <br>
+    With <b>1</b> <code>cpanm</code> is called with <code>--metacpan</code> and queries modules and dependencies through the MetaCPAN API instead of the CPAN MetaDB (cpanmetadb) as usual.
+    This can help if both sources return different versions or the CPAN MetaDB is not reachable.
+    The list of outdated packages still comes from <code>cpan-outdated</code> (index of the CPAN mirrors) and is not affected by this attribute.
+    A package can therefore keep showing up as outdated if MetaCPAN considers a different version as current.
+    Requests with a version (<code>package@version</code>, also by <b>updatePerl</b>) are resolved by <code>cpanm</code> through MetaCPAN anyway.
+    This requires a <code>cpanm</code> version that knows <code>--metacpan</code> (listed in the documentation of 1.7043 and 1.7049). <br>
+    (default: 0)
+    </li>
   </ul>
   <br>
 
@@ -4284,6 +5100,25 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
       <tr><td>                              </td><td><ul><b>Cannot execute command asynchronously</b> - the background process could not be started </ul>                                               </td></tr>
     </table>
   </ul>
+  <br>
+  
+  <a id="Installer-external"></a>
+  <b>Interface for external programs</b>
+  <ul>
+    Other modules can run an external program in the background. No shell is involved and STDIN is closed.<br><br>
+    <code>my $err = FHEM::Installer::ExecuteExternal ($installerHash,<br>
+    &nbsp;&nbsp;{ executable =&gt; '/usr/bin/bash', arguments =&gt; \@args, directory =&gt; $dir, privileged =&gt; 0, timeout =&gt; 600 },<br>
+    &nbsp;&nbsp;sub { my ($name, $result) = @_; ... });</code><br><br>
+    <ul>
+      <li><b>executable</b> is required (absolute path). <b>timeout</b> 1..3600 seconds, default 600.</li>
+      <li>Return value: undef if the job was started, otherwise an error text. The callback is called exactly once in both cases.</li>
+      <li><b>\%result</b>: exitCode, signal, startError, timeout, aborted, duration, stdout, stderr, stdoutTruncated, stderrTruncated.</li>
+      <li>stdout / stderr are decoded as UTF-8; only the last 256 KiB of each are kept.</li>
+      <li>Only one job per device (including CPAN commands). <b>privileged =&gt; 1</b> is not supported yet.</li>
+      <li>Arguments and output are neither logged nor stored in readings. Note that arguments are visible in the process list.</li>
+    </ul>
+  </ul>
+  <br>
 
 </ul>
 
@@ -4317,11 +5152,13 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
   <a id="Installer-define"></a>
   <b>Define</b>
   <ul>
-    <code>define &lt;name&gt; Installer</code><br><br>
-    Das Modul hat keine Parameter. Es kann nur eine Instanz definiert werden.<br>
-    Beispiel: <code>define fhemInstaller Installer</code><br><br>
-    Beim erstmaligen Anlegen setzt das Modul Voreinstellungen für FHEMWEB (<code>alias</code>, <code>devStateIcon</code>, <code>group</code>, <code>icon</code> und <code>room</code>).
-    Nach dem Start von FHEM lädt es die Metadaten der verwendeten Module und fragt die Versionen von Perl und <code>cpanm</code> ab.
+    <code>define &lt;name&gt; Installer [defaultAttr]</code><br><br>
+    <code>defaultAttr</code> - optional. Mit diesem Zusatz setzt das Modul beim Anlegen des Devices Voreinstellungen für FHEMWEB
+    (<code>alias</code>, <code>devStateIcon</code>, <code>group</code>, <code>icon</code> und <code>room</code>). Das gilt auch beim Einlesen der Konfiguration beim Start von FHEM,
+    solange der Zusatz in der Definition steht. Bei <code>modify</code> werden die Voreinstellungen nicht gesetzt. Ohne den Zusatz werden keine Attribute gesetzt.<br>
+    Es kann nur eine Instanz definiert werden.<br>
+    Beispiele: <code>define fhemInstaller Installer</code> oder <code>define fhemInstaller Installer defaultAttr</code><br><br>
+    Nach dem Start von FHEM lädt das Modul die Metadaten der verwendeten Module und fragt die Versionen von Perl und <code>cpanm</code> ab.
     Danach wird die Liste der veralteten Perl-Pakete einmal täglich automatisch aktualisiert (Prüfung alle 4 Stunden, ob sich das Datum seit der letzten Aktualisierung geändert hat).
   </ul>
   <br>
@@ -4346,8 +5183,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
     <a id="Installer-set-installPerl"></a>
     <li><b>installPerl &lt;Paket&gt; [Paket ...]</b><br>
         Installiert ein oder mehrere Perl-Pakete mit <code>cpanm</code>. Optional kann eine Version angegeben werden (<code>Paket@Version</code>).
-        Das Verhalten lässt sich mit den Attributen <a href="#Installer-attr-installPerlReinstall">installPerlReinstall</a>, <a href="#Installer-attr-installPerlNoTest">installPerlNoTest</a>
-        und <a href="#Installer-attr-installPerlEnforced">installPerlEnforced</a> steuern.<br>
+        Das Verhalten lässt sich mit den Attributen <a href="#Installer-attr-installPerlReinstall">installPerlReinstall</a>, <a href="#Installer-attr-installPerlNoTest">installPerlNoTest</a>,
+        <a href="#Installer-attr-installPerlEnforced">installPerlEnforced</a> und <a href="#Installer-attr-installPerlMetaCPAN">installPerlMetaCPAN</a> steuern.<br>
         Beispiel: <code>set fhemInstaller installPerl JSON::XS Net::MQTT::Simple@1.29</code>
     </li>
     <br>
@@ -4381,12 +5218,13 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         Beispiel: <code>set fhemInstaller uninstallPerl JSON::XS</code>
     </li>
     <br>
-    
+        
     <a id="Installer-set-zzExportPerlList"></a>
     <li><b>zzExportPerlList &lt;Dateiname&gt;</b><br>
         Exportiert die Liste der installierten Perl-Pakete (Name und Version) in eine JSON-Datei. Eine bereits vorhandene Datei wird überschrieben.
         Die Liste stammt aus der letzten Ausführung von <b>outdatedPerl</b> und bleibt auch nach einem Neustart von FHEM erhalten.
-        Wurde <b>outdatedPerl</b> noch nie ausgeführt, wird der Export abgelehnt. Die Datei wird mit den Rechten des FHEM-Benutzers geschrieben.<br>
+        Wurde <b>outdatedPerl</b> noch nie ausgeführt, wird der Export abgelehnt. Die Datei wird mit den Rechten des FHEM-Benutzers geschrieben.
+        Exportiert werden dieselben Pakete wie bei <b>showInstalledPerlList</b>, also nur Pakete, die mit <code>cpanm</code>, <code>CPAN.pm</code> oder <code>make install</code> installiert wurden.<br>
         Beispiel: <code>set fhemInstaller zzExportPerlList /opt/fhem/perl_packages.json</code>
     </li>
     <br>
@@ -4397,6 +5235,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         aller fehlenden Pakete sowie aller Pakete, deren lokale Version älter ist als in der Datei. Installiert wird jeweils die in der Datei angegebene Version.
         Pakete mit neuerer lokaler Version bleiben unverändert, der Eintrag <code>Perl</code> wird ignoriert.
         Voraussetzung ist, dass vorher <b>outdatedPerl</b> ausgeführt wurde. Die Unterschiede können vorab mit <b>showDiffPerlList</b> angesehen werden.<br>
+        Verglichen wird mit der Liste von <b>showInstalledPerlList</b>. Ein lokal über die Paketverwaltung des Betriebssystems (z. B. <code>apt</code>) installiertes Paket steht dort nicht und gilt deshalb als nicht installiert.
+        Es wird dann zusätzlich mit <code>cpanm</code> installiert.<br>
         Beispiel: <code>set fhemInstaller zzImportPerlList /opt/fhem/perl_packages.json</code>
     </li>
     
@@ -4421,15 +5261,18 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
           <li>ein Dateiname einer FHEM-Konfigurationsdatei: die darin mit <code>define</code> verwendeten Module. Im <code>installerMode</code> <b>install</b> werden die <code>*.cfg</code>-Dateien aus dem Verzeichnis des globalen Attributs <code>modpath</code> zur Auswahl angeboten.</li>
           <li>eine Liste von Modulnamen, durch Leerzeichen getrennt: genau diese Module</li>
         </ul>
-        Beispiel: <code>get fhemInstaller checkPrereqs 76_SolarForecast</code>
+        Beispiel: <code>get fhemInstaller checkPrereqs SolarForecast</code>
     </li>
     <br>
-
+    
     <a id="Installer-get-search"></a>
     <li><b>search [Suchbegriff]</b><br>
         Durchsucht FHEM nach Device-Namen, Modulnamen, Package-Namen, Keywords, Autoren und Perl-Paketen.
         Die Suche unterscheidet nicht zwischen Groß- und Kleinschreibung. Der Suchbegriff wird als regulärer Ausdruck ausgewertet, mehrere Wörter werden in dieser Reihenfolge
-        mit beliebigem Leerraum dazwischen gesucht. Ohne Suchbegriff werden alle Treffer angezeigt.<br>
+        mit beliebigem Leerraum dazwischen gesucht. Es muss mindestens ein Suchbegriff angegeben werden. <br>
+        Der Abschnitt <i>Perl Packages</i> enthält die Perl-Pakete, die FHEM-Module in ihren Metadaten als Voraussetzung nennen, unabhängig davon, ob sie installiert sind. <br>
+        Der Abschnitt <i>Installed Perl Packages</i> durchsucht die installierten Perl-Pakete (aus der letzten Ausführung von <b>outdatedPerl</b>) und die in ihnen enthaltenen Module. <br>
+        So lässt sich herausfinden, in welcher Distribution ein Modul steckt, zum Beispiel <code>DBD::Mem</code> in <code>DBI</code>. <br>
         Beispiel: <code>get fhemInstaller search MQTT</code>
     </li>
     <br>
@@ -4444,7 +5287,7 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         Beispiel: <code>get fhemInstaller showBuildLog 1</code> 
     </li> 
     <br>
-
+    
     <a id="Installer-get-showDiffPerlList"></a>
     <li><b>showDiffPerlList &lt;Dateiname&gt;</b><br>
         Liest eine exportierte JSON-Paketliste ein und vergleicht sie mit der zuletzt ermittelten Liste der lokal installierten Perl-Pakete.
@@ -4457,6 +5300,8 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         </ul>
         Der Eintrag <code>Perl</code> wird ignoriert, <code>App::cpanminus</code> und <code>App::cpanoutdated</code> werden nie zur Deinstallation angeboten.
         Voraussetzung ist, dass vorher <b>outdatedPerl</b> ausgeführt wurde.<br>
+        Die lokale Liste ist die von <b>showInstalledPerlList</b>: Über die Paketverwaltung des Betriebssystems (z. B. <code>apt</code>) installierte Pakete fehlen dort.
+        Sie erscheinen deshalb nie als <i>Extra</i>, ein solches Paket aus der Datei erscheint dagegen als <i>Missing</i>.<br>
         <b>Achtung:</b> Mit "Deinstall" können auch Pakete entfernt werden, die von anderen Modulen benötigt werden.<br>
         Beispiel: <code>get fhemInstaller showDiffPerlList /opt/fhem/perl_packages.json</code>
     </li>
@@ -4483,11 +5328,29 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
         Wird nur angeboten, wenn es aktualisierbare Pakete gibt.
     </li>
     <br>
- 
+    
     <a id="Installer-get-showInstalledPerlList"></a>
     <li><b>showInstalledPerlList</b><br>
-        Zeigt alle installierten Perl-Pakete mit Version an, wie bei der letzten Ausführung von <b>outdatedPerl</b> ermittelt.<br>
-        Wird nur angeboten, wenn diese Liste vorhanden ist.
+        Zeigt die installierten Perl-Pakete mit Version an, wie bei der letzten Ausführung von <b>outdatedPerl</b> ermittelt.<br>
+        Die Liste enthält nur Pakete, die mit <code>cpanm</code>, <code>CPAN.pm</code> oder <code>make install</code> installiert wurden, also Pakete, die eine <code>.packlist</code> hinterlassen haben.
+        Pakete, die über die Paketverwaltung des Betriebssystems (z. B. <code>apt</code>) installiert wurden, haben in der Regel keine <code>.packlist</code> und erscheinen deshalb nicht.
+        Perl-Core-Module werden nicht einzeln aufgeführt, der Eintrag <code>Perl</code> steht für sie.
+        Pro installierter Distribution gibt es einen Eintrag mit dem aus der <code>.packlist</code> ableiteten Hauptnamen, nicht für jedes enthaltene Modul.
+        Module, die zu einer größeren Distribution gehören, erscheinen unter deren Namen, z.B. <code>DBD::Mem</code> unter <code>DBI</code>. <br>
+        In der Spalte Contains werden die enthaltenen Module einer Distribution angezeigt; bei mehr als 3 Modulen als aufklappbare Liste. Mit [+] und [-] in der Spaltenüberschrift lassen sich alle Zeilen auf- bzw. zuklappen. 
+        <br><br>
+        Die Spalte <b>Note</b> erscheint nur, wenn mindestens ein Eintrag eine verdeckte Kopie hat. Sie weist darauf hin: Liegt dasselbe Modul in mehreren Verzeichnissen von <code>@INC</code>
+        (typisch: eine Version über <code>apt</code> und eine über <code>cpanm</code> installiert), verwendet Perl die erste Fundstelle, die weiteren Kopien sind verdeckt.
+        Angezeigt werden die Version der verdeckten Kopie, ihre Herkunft (auf Debian-basierten Systemen mit dem Namen des <code>apt</code>-Pakets, sonst der Pfad)
+        und ob sie älter oder neuer als die verwendete Kopie ist. Der Tooltip nennt das mögliche Vorgehen.<br>
+        Eine verdeckte Kopie schadet nicht direkt. Der Nachteil: Updates des <code>apt</code>-Pakets werden nicht wirksam, solange eine ältere Kopie davorliegt;
+        die verwendete Kopie von <code>cpanm</code> wird nur über <b>updatePerl</b> aktualisiert. Zum Aufräumen gibt es zwei Wege:
+        <ul>
+          <li>die <code>apt</code>-Kopie entfernen. Vorher mit <code>apt-get -s remove &lt;Paket&gt;</code> (Simulation) prüfen, welche Pakete dabei ebenfalls entfernt würden,
+              bei einer FHEM-Installation per Paket kann das auch FHEM selbst betreffen. Nur wenn das unproblematisch ist: <code>sudo apt-get remove &lt;Paket&gt;</code></li>
+          <li>die Kopie von <code>cpanm</code> mit <b>uninstallPerl</b> entfernen, dann ist wieder die <code>apt</code>-Version aktiv und wird von <code>apt</code> verwaltet</li>
+        </ul>
+        Der Installer entfernt selbst nichts über <code>apt</code>.
     </li>
     <br>
 
@@ -4584,6 +5447,18 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
     Mit <b>1</b> werden Pakete auch dann installiert, wenn ihre Tests fehlschlagen (<code>cpanm --force</code>). <br>
     (default: 0)
     </li>
+    <br>
+
+    <a id="Installer-attr-installPerlMetaCPAN"></a>
+    <li><b>installPerlMetaCPAN 0 | 1</b> <br>
+    Mit <b>1</b> wird <code>cpanm</code> mit <code>--metacpan</code> aufgerufen und fragt Module und Abhängigkeiten über die MetaCPAN-API ab, statt wie üblich über die CPAN MetaDB (cpanmetadb).
+    Das kann helfen, wenn beide Quellen unterschiedliche Versionen liefern oder die CPAN MetaDB nicht erreichbar ist.
+    Die Liste der veralteten Pakete stammt weiterhin aus <code>cpan-outdated</code> (Index der CPAN-Spiegel) und wird vom Attribut nicht beeinflusst.
+    Ein Paket kann deshalb weiter als veraltet erscheinen, wenn MetaCPAN eine andere Version als aktuell ansieht.
+    Angaben mit Version (<code>Paket@Version</code>, auch bei <b>updatePerl</b>) löst <code>cpanm</code> ohnehin über MetaCPAN auf.
+    Voraussetzung ist eine <code>cpanm</code>-Version, die <code>--metacpan</code> kennt (in der Dokumentation von 1.7043 und 1.7049 enthalten). <br>
+    (default: 0)
+    </li>
   </ul>
   <br>
 
@@ -4612,6 +5487,25 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
       <tr><td>                              </td><td><ul><b>Cannot execute command asynchronously</b> - der Hintergrundprozess konnte nicht gestartet werden </ul>                                          </td></tr>
     </table>
   </ul>
+  <br>
+  
+  <a id="Installer-external"></a>
+  <b>Schnittstelle für externe Programme</b>
+  <ul>
+    Andere Module können ein externes Programm im Hintergrund ausführen. Es ist keine Shell beteiligt, STDIN ist geschlossen.<br><br>
+    <code>my $err = FHEM::Installer::ExecuteExternal ($installerHash,<br>
+    &nbsp;&nbsp;{ executable =&gt; '/usr/bin/bash', arguments =&gt; \@args, directory =&gt; $dir, privileged =&gt; 0, timeout =&gt; 600 },<br>
+    &nbsp;&nbsp;sub { my ($name, $result) = @_; ... });</code><br><br>
+    <ul>
+      <li><b>executable</b> ist erforderlich (absoluter Pfad). <b>timeout</b> 1..3600 Sekunden, Standard 600.</li>
+      <li>Rückgabewert: undef wenn der Auftrag gestartet wurde, sonst ein Fehlertext. Der Callback wird in beiden Fällen genau einmal aufgerufen.</li>
+      <li><b>\%result</b>: exitCode, signal, startError, timeout, aborted, duration, stdout, stderr, stdoutTruncated, stderrTruncated.</li>
+      <li>stdout / stderr werden als UTF-8 dekodiert, je Kanal bleiben nur die letzten 256 KiB erhalten.</li>
+      <li>Je Device läuft nur ein Auftrag (CPAN-Kommandos eingeschlossen). <b>privileged =&gt; 1</b> wird noch nicht unterstützt.</li>
+      <li>Argumente und Ausgaben werden weder geloggt noch in Readings gespeichert. Argumente sind jedoch in der Prozessliste sichtbar.</li>
+    </ul>
+  </ul>
+  <br>
 
 </ul>
 
@@ -4625,12 +5519,14 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
       "abstract": "Modul zur Installation, Aktualisierung und Deinstallation von (CPAN) Perl-Modulen und zur Verwaltung der Systemvoraussetzungen von FHEM"
     }
   },
-  "version": "v1.1.0",
+  "version": "v1.6.0",
   "release_status": "stable",
   "author": [
-    "Heiko Maaz <heiko.maaz@t-online.de>"
+    "Julian Pawlowski <julian.pawlowski@gmail.com>",
+    "Heiko Maaz <Heiko.Maaz@t-online.de>"    
   ],
   "x_fhem_maintainer": [
+    "",
     "DS_Starter"
   ],
   "x_fhem_maintainer_github": [
@@ -4647,10 +5543,12 @@ return grep { defined &{"${module}::$_"} && ($inPackage ? __in_package(\&{"${mod
       "requires": {
         "Data::Dumper": 0,
         "Encode": 0,
+		"Scalar::Util": 0,
         "FHEM": 5.00918623,
         "FHEM::Meta": 0.001006,
         "FHEM::npmjs": 0,
         "File::stat": 0,
+        "File::Spec": 0,
         "GPUtils": 0,
         "HttpUtils": 0,
         "IO::Socket::SSL": 0,
