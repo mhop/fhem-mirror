@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 4.5.4-karten 2026-12-30 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 4.5.5-haken 2026-12-30 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -6502,7 +6502,7 @@ var tl = (function($){
         if(g !== grp && g) h += '<div class="tl-ddg">'+esc(g)+'</div>';
         grp = g;
         h += '<div role="option" id="tl-ddo'+i+'" data-i="'+i+'" aria-selected="'+on+'"'+(o.disabled ? ' aria-disabled="true"' : '')+'><span>'+
-             esc($.trim(o.text) || "\u2013")+'</span>'+(on ? ic("check") : '')+'</div>';
+             esc($.trim(o.text) || "\u2013")+'</span>'+(on ? ic("check").replace("check", "ddcheck") : '')+'</div>';   // eigener Name: immer unser Haken, nie FHEMs control_ok (Kasten mit "OK")
       });
       var find = s.options.length > 12;
       box = $('<div id="tl-dd"'+(sheet ? ' class="tl-ddsheet"' : '')+'>'+(sheet ? '<div class="tl-ddh">'+esc(name)+'</div>' : '')+
