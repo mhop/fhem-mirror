@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 4.5.5-haken 2026-12-30 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 4.9.1-meldegruppen 2026-12-30 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -262,6 +262,10 @@ var tl = (function($){
     "z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA":"e.g. Weather module (OpenWeatherMap), DWD_OpenData, PROPLANTA",
     "Name des Ger\u00e4ts":"Device name", "Reading Temperatur":"Temperature reading", "Reading Wetter":"Weather reading",
     "Befehlszeile oben anzeigen":"Show command line at the top",
+    "Meldegruppen":"Alert groups", "Meldegruppe":"Alert group", "Meldegruppe bearbeiten":"Edit alert group", "Neue Meldegruppe":"New alert group", "viele Ger\u00e4te, eine Meldung oben":"many devices, one message at the top", "z.B. 4 Fenster auf":"e.g. 4 windows open", "Name, z.B. Fenster":"Name, e.g. windows", "{n} = Anzahl":"{n} = count", "z.B. {n} Fenster auf":"e.g. {n} windows open", "Ein Ger\u00e4t z\u00e4hlt, wenn":"A device counts if", "gilt f\u00fcr alle":"applies to all", "z.B. open":"e.g. open", "Hinzuf\u00fcgen: Name, Gruppe, Raum oder Typ":"Add: name, group, room or type", "Ger\u00e4te suchen":"Search devices", "Melden ab so vielen Ger\u00e4ten":"Notify from this many devices", "leer = aus":"empty = off", "nur anzeigen, wenn mindestens eins z\u00e4hlt":"only show if at least one counts", "Alarm mit Ton":"Alarm with sound", "z\u00e4hlen gerade":"count right now", "von":"of", "Ger\u00e4ten":"devices", "nichts zu melden":"nothing to report", "ohne Wert, z\u00e4hlt nicht mit":"no value, not counted", "Reading fehlt: ":"Reading missing: ", "gerade eben":"just now", "Tagen":"days", "wie oben":"as above", "eigene Bedingung":"own condition", "alle hinzuf\u00fcgen":"add all", "weitere: Suche eingrenzen":"more: narrow the search", "nichts gefunden":"nothing found", "l\u00e4dt \u2026":"loading \u2026", "Ger\u00e4teliste nicht lesbar":"Device list not readable", "Bitte einen Namen eingeben.":"Please enter a name.", "Noch kein Ger\u00e4t ausgew\u00e4hlt.":"No device selected yet.", "Bitte den Wert eingeben, ab dem ein Ger\u00e4t z\u00e4hlt, z.B. open.":"Please enter the value at which a device counts, e.g. open.", "ab":"from", "Text":"Text", "Name":"Name", "Alarm":"Alarm", "Ger\u00e4te":"Devices",
+    "neuer Wert":"new value", "Neuer Wert":"New value", "melden":"report", "ist ok":"is ok", "alle anzeigen":"show all", "alle anderen":"all others", "Wonach suchen?":"Search for what?", "Reading, Ger\u00e4t, Gruppe oder Raum":"reading, device, group or room", "z.B. batt oder fenster":"e.g. batt or window", "Name, z.B. Batterien":"Name, e.g. batteries", "Mehr Einstellungen":"More settings", "z.B. {n} Batterien leer":"e.g. {n} batteries low", "mit":"with", "melden unter":"report below", "\u00fcber":"above", "melden \u00fcber":"report above", "jetzt":"now", "Antippen, was gemeldet werden soll:":"Tap what should be reported:", "anderer Wert":"other value", "Einzeln ausgew\u00e4hlte Ger\u00e4te":"Individually selected devices", "aus der vorigen Version":"from the previous version", "sucht \u2026":"searching \u2026", "Readings mit":"Readings with", "Ger\u00e4te mit":"Devices with", "mehr anzeigen":"show more", "ausgenommen":"excluded", "ausnehmen":"exclude", "wieder aufnehmen":"include again", "Bitte erst etwas suchen und ein Reading anhaken.":"Please search first and tick a reading.", "Noch offen: Was soll gemeldet werden bei ":"Still open: what should be reported for ",
+    "Wert l\u00f6schen":"Delete value",
+    "Verlauf l\u00f6schen":"Clear history", "Verlauf bearbeiten":"Edit history", "ein Befehl je Zeile, die neuesten oben":"one command per line, newest first", "Letzte Befehle":"Recent commands",
     // Einstellungen: Farben
     "Farben":"Colors", "Farbschema":"Color scheme", "Automatisch (System)":"Automatic (system)", "Hell":"Light", "Dunkel":"Dark",
     "Tag/Nacht (FHEM isday)":"Day/night (FHEM isday)", "Farbstil":"Color style", "Eigene Farben (Regler)":"Custom colors (sliders)",
@@ -1343,6 +1347,7 @@ var tl = (function($){
     if(p.web && p.web != webName) {
       var ren = function(l){ if($.isArray(l)) l.forEach(function(h){ if(h && h.d == p.web) h.d = webName; }); };
       ren(conf.s.hdr);
+      if($.isArray(conf.s.mg)) conf.s.mg.forEach(function(g){ ren(g && g.ds); });
       [conf.t, (conf.m || {}).t].forEach(function(t){ for(var d in t || {}) if(t[d]) ren(t[d].rd); });
     }
     clearTimeout(saveTimer);
@@ -1845,7 +1850,7 @@ var tl = (function($){
   // Beim Seitenwechsel steht die Kopfzeile sofort wieder so da wie auf der vorigen Seite (Bild der Leiste, hoechstens
   // 10 Minuten alt). Regeln und Alarme rechnen damit nicht - gezeichnet wird neu, sobald die Werte von FHEM da sind.
   var hdrSnap = false;
-  function snapKey() { var s = cfg.s; return JSON.stringify([s.hdr, s.wx, s.wxdev, s.wxtemp, s.wxcond, LANG]); }
+  function snapKey() { var s = cfg.s; return JSON.stringify([s.hdr, s.mg, s.wx, s.wxdev, s.wxtemp, s.wxcond, LANG]); }
   function snapSave() {
     if(hdrSnap || !hdrAll()) return;
     var wx = $("#tl-wx");
@@ -1879,7 +1884,109 @@ var tl = (function($){
   // Alles in #hdr nebeneinander: Befehlszeile nimmt den Rest und wird schmaler, je mehr daneben steht.
   // Antippen der Befehlszeile: breiter (Tablet/PC: Uhr/Wetter weichen), Handy: bis zum rechten Rand, nur der Menueknopf bleibt.
   var clkT = null, wxT = null, hdrKey = "", hdrT = null;
+
+  // Befehlszeile: Verlauf der eigenen Eingaben. FHEM schaltet die Vorschlaege des Browsers ab (autocomplete="off"), und
+  // die koennte man von hier auch nicht loeschen. Nur in diesem Browser gespeichert, nicht im Export.
+  var CmdHist = (function(){
+    var KEY = "tl_cmdHist", MAX = 50, box = null, inp = null, hits = [], cur = -1;
+    // sieht nach Zugangsdaten aus: nicht merken
+    var SECRET = /passw|passwd|pwd|kennwort|token|secret|api.?key|basicauth|setkeyvalue|credential|\blogin\b/i;
+    function load() {
+      try { var a = JSON.parse(lsg(KEY) || "[]"); return Array.isArray(a) ? a.filter(function(x){ return typeof x == "string"; }) : []; }
+      catch(e) { return []; }
+    }
+    function add(v) {
+      v = $.trim(v);
+      if(!v || v.length > 500 || SECRET.test(v)) return;
+      var a = load().filter(function(x){ return x !== v; });
+      a.unshift(v);
+      try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, MAX))); } catch(e) {}
+    }
+    function close() {
+      if(box) box.remove();
+      box = null; cur = -1;
+      if(inp) inp.attr("aria-expanded", "false").removeAttr("aria-activedescendant");
+    }
+    function pos() {
+      if(!box) return;
+      var q = inp[0].getBoundingClientRect(), vv = window.visualViewport;
+      box.css({ left:q.left, top:q.bottom + 4, width:q.width,          // Handy: nicht hinter die Tastatur
+                maxHeight:Math.max(90, Math.min(320, (vv ? vv.offsetTop + vv.height : window.innerHeight) - q.bottom - 12)) });
+    }
+    function mark(i) {
+      cur = i;
+      var o = box.children().attr("aria-selected", "false");
+      if(i < 0) { inp.removeAttr("aria-activedescendant"); return; }
+      o.eq(i).attr("aria-selected", "true")[0].scrollIntoView({ block:"nearest" });
+      inp.attr("aria-activedescendant", "tl-ch"+i);
+    }
+    function show(all) {                                    // ab 2 Zeichen, mit Pfeil runter auch ohne
+      var q = $.trim(inp.val()).toLowerCase(), a = load();
+      close();
+      if(!all && q.length < 2) return;
+      hits = a.filter(function(x){ var l = x.toLowerCase(); return l !== q && l.indexOf(q) >= 0; });
+      hits = hits.filter(function(x){ return !x.toLowerCase().indexOf(q); })       // Treffer am Anfang zuerst
+          .concat(hits.filter(function(x){ return x.toLowerCase().indexOf(q) > 0; })).slice(0, 8);
+      if(!hits.length) return;
+      box = $('<div id="tl-ch" role="listbox"></div>').attr("aria-label", T("Letzte Befehle")).html(hits.map(function(x, i){
+        var p = x.toLowerCase().indexOf(q), n = q.length;
+        return '<div role="option" id="tl-ch'+i+'" aria-selected="false">'+esc(x.slice(0, p))+(n ? '<b>'+esc(x.slice(p, p + n))+'</b>' : '')+esc(x.slice(p + n))+'</div>';
+      }).join("")).appendTo("body");
+      box.on("mousedown", function(e){ e.preventDefault(); })                      // Fokus bleibt im Feld
+         .on("click", "[role=option]", function(){ take($(this).index()); });
+      inp.attr("aria-expanded", "true");
+      pos();
+    }
+    function take(i) {                                      // nur einsetzen, abgeschickt wird mit Enter
+      inp.val(hits[i]); close();
+      inp[0].focus(); inp[0].setSelectionRange(hits[i].length, hits[i].length);
+    }
+    function key(e) {
+      if(e.key == "ArrowDown" || e.key == "ArrowUp") {
+        if(!box) { if(e.key == "ArrowUp") return; show(true); if(!box) return; }
+        e.preventDefault();
+        var n = hits.length + 1;                            // eine Stelle mehr: wieder im Feld
+        mark((cur + 1 + (e.key == "ArrowDown" ? 1 : n - 1)) % n - 1);
+      } else if(box && e.key == "Escape") { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+      else if(box && cur >= 0 && (e.key == "Enter" || e.key == "Tab")) { e.preventDefault(); take(cur); }
+    }
+    return {
+      bind: function(i){
+        inp = i.attr({ role:"combobox", "aria-autocomplete":"list", "aria-expanded":"false", "aria-controls":"tl-ch" });
+        inp.on("keydown", key).on("input", function(){ show(false); }).on("blur", close);
+        $(window).on("resize", pos);
+        inp.closest("#hdr").on("transitionend", pos);       // Feld wird beim Antippen breiter
+        if(window.visualViewport) window.visualViewport.addEventListener("resize", pos);
+        var f = inp.closest("form")[0];                     // capture: FHEM leert das Feld bei manchen Befehlen selbst
+        if(f) f.addEventListener("submit", function(){ add(inp.val()); close(); }, true);
+      },
+      count: function(){ return load().length; },
+      dialog: function(done){                              // ein Befehl je Zeile, neueste oben
+        var d = openDlg(
+          '<form method="dialog" class="tl-form tl-small">'+
+            '<header><div><h3>'+T("Verlauf bearbeiten")+'</h3><div class="tl-sub">'+T("ein Befehl je Zeile, die neuesten oben")+'</div></div>'+
+              '<button type="button" class="tl-x" data-close="cancel" aria-label="'+T("Schlie\u00dfen")+'">'+ic("x")+'</button></header>'+
+            '<textarea name="hist" class="tl-chedit" rows="12" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="'+T("Verlauf bearbeiten")+'"></textarea>'+
+            '<footer><span class="tl-sp"></span><button type="button" class="tl-btn" data-close="cancel">'+T("Abbrechen")+'</button>'+
+              '<button type="submit" class="tl-btn tl-primary" value="ok">'+T("Speichern")+'</button></footer>'+
+          '</form>', function(rv){
+            if(rv != "ok") return;
+            var seen = {}, a = ta.value.split("\n").map($.trim).filter(function(x){
+              return x && x.length <= 500 && !seen["="+x] && (seen["="+x] = 1);
+            }).slice(0, MAX);
+            try { if(a.length) localStorage.setItem(KEY, JSON.stringify(a)); else localStorage.removeItem(KEY); } catch(e) {}
+            done();
+          });
+        var ta = d.querySelector("textarea");
+        ta.value = load().map(function(x){ return x.replace(/\s*\n\s*/g, " "); }).join("\n");
+        ta.setSelectionRange(0, 0); ta.scrollTop = 0;
+      },
+      clear: function(){ try { localStorage.removeItem(KEY); } catch(e) {} close(); }
+    };
+  })();
+
   function hdrInfo() {
+    mgRefresh();
     var hdr = $("#hdr");
     if(!hdr.length) return;
     var inp = hdr.find("input.maininput").first();
@@ -1887,6 +1994,7 @@ var tl = (function($){
       inp.data("tlCmd", 1).attr("autocomplete", "off");
       inp.parentsUntil("#hdr").last().addClass("tl-cmdwrap");
       var ft = null;
+      CmdHist.bind(inp);                                   // zuerst: Esc schliesst erst die Vorschlaege
       inp.on("focus", function(){ clearTimeout(ft); $("body").addClass("tl-cmdfocus"); })
          .on("blur", function(){ ft = setTimeout(function(){ $("body").removeClass("tl-cmdfocus"); }, 120); })
          .on("keydown", function(e){ if(e.key == "Escape") this.blur(); });
@@ -1957,6 +2065,10 @@ var tl = (function($){
       add(h.d, h.r || "state");
       if(h.al == "alarm" && webName) add(webName, alId(h));      // gemeinsamer Zustand (ausgeloest/quittiert)
     });
+    mgList().forEach(function(g){
+      mgMem(g).forEach(function(m){ add(m.d, m.r); });
+      if(+g.n3 && webName) add(webName, mgId(g));
+    });
     // Kachelwerte aus anderen Geraeten (nur Kacheln dieser Seite): liegen evtl. in keinem Raum dieser Seite -> mit anmelden
     $("tr.tl-tile").each(function(){ rdList(this.getAttribute("data-dev")).forEach(function(h){ if(h.d) add(h.d, h.r); }); });
     if(cfg.s.wx && cfg.s.wxdev) {
@@ -2005,12 +2117,16 @@ var tl = (function($){
       sub[d] = {};
       Object.keys(need[d]).forEach(function(r){
         var el = $("<i></i>").attr("informId", r == "STATE" ? d : d+"-"+r).appendTo(box)[0];
-        el.setValueFn = function(v){ setRv(d, r, v); if(!hdrBatch) hdrDraw(); };
+        el.setValueFn = function(v){
+          if(!hdrBatch && rv(d, r) !== v) rvT[d+"|"+r] = Date.now();     // hat sich gerade geaendert
+          setRv(d, r, v); if(!hdrBatch) hdrDraw(); };
         sub[d][r] = el;
       });
     });
     var ask = $.extend(true, {}, need);
     hdrList().forEach(function(h){ if(h.al && +h.am && h.r != "STATE" && ask[h.d]) ask[h.d][(h.r || "state")+"~"] = 1; });
+    mgList().forEach(function(g){ if(+g.am) mgMem(g).forEach(function(m){ if(m.r != "STATE" && ask[m.d]) ask[m.d][m.r+"~"] = 1; }); });
+    mgNames();
     fwReadings(ask, function(R){
       var neu = false;
       hdrBatch = true;                                     // Meldungen erst pruefen, wenn alle Werte da sind
@@ -2055,8 +2171,11 @@ var tl = (function($){
     var RANK = { alarm:3, warn:2, info:1 };
     L = L.map(function(h, i){ var a = alState(h); return { h:h, a:a, i:i, p:a.on ? RANK[h.al] : 0 }; })
          .filter(function(x){ return x.p || !(x.h.al && x.h.ah); })
+         .concat(mgList().map(function(g, i){ var a = mgState(g); return { g:g, a:a, i:1000+i, p:RANK[a.lv] || 0 }; })
+           .filter(function(x){ return x.p || x.a.n || x.a.neu.length || !x.g.ah; }))
          .sort(function(x, y){ return y.p - x.p || x.i - y.i; });
     var it = L.map(function(x){
+      if(x.g) return mgItem(x);
       var h = x.h, r = h.r || "state", v = rv(h.d, r), tip = (h.l ? h.l+" \u2013 " : "")+h.d+":"+r, val, txt = "", num = false;
       if(hdrGone[h.d]) { val = '<span class="tl-wxerr">?</span>'; tip = T("Ger\u00e4t \u201e")+h.d+T("\u201c nicht gefunden"); }
       else if(v === undefined) {
@@ -2098,9 +2217,10 @@ var tl = (function($){
   function hdrPopOpen(el, i) {
     if(hdrPopI === i) { hdrPopClose(); return; }
     hdrPopClose();
-    hdrPopI = i; hdrPopEl = el; hdrPopT = "";
+    hdrPopI = i; hdrPopEl = el; hdrPopT = ""; mgAllV = false;
     $('<div id="tl-hpop" role="dialog" aria-label="Details"></div>').appendTo("body");
     hdrPopDraw();
+    if(mgOf(i)) { mgAges(mgOf(i)); return; }
     var h = i == "wx" ? null : hdrList()[i], r = h && (h.r || "state");
     if(h && r != "STATE" && /^[\w.]+$/.test(h.d) && /^[\w.\-\/:+]+$/.test(r))
       fwQuery('ReadingsTimestamp("'+h.d+'","'+r+'","")', function(t){
@@ -2109,8 +2229,9 @@ var tl = (function($){
       });
   }
   function hdrPopDraw() {
-    var box = $("#tl-hpop"), h = hdrPopI == "wx" ? null : hdrList()[hdrPopI], ico, title, val, dev, lv = "", info = [], ack = "";
+    var box = $("#tl-hpop"), h = hdrPopI == "wx" ? null : mgOf(hdrPopI) ? { d:"" } : hdrList()[hdrPopI], ico, title, val, dev, lv = "", info = [], ack = "";
     if(!box.length) return;
+    if(/^m\d/.test(hdrPopI) && !mgOf(hdrPopI)) { hdrPopClose(); return; }
     if(hdrPopI == "wx") {
       dev = cfg.s.wxdev; ico = $("#tl-wx .tl-iw").prop("outerHTML") || ""; title = T("Wetter"); val = $("#tl-wx").attr("title") || "";
     } else {
@@ -2128,10 +2249,14 @@ var tl = (function($){
       if(hdrPopT && hdrPopT.indexOf(v+"|") == 0) info.push(T("Stand: ")+hdrPopT.slice(String(v).length + 1));
       info.push(h.d+":"+r);
     }
-    var html = '<div class="tl-hph">'+ico+'<b>'+esc(title)+T('</b><button type="button" class="tl-x" data-hpx aria-label="Schlie\u00dfen">')+ic("h-del")+'</button></div>'+
+    var html = mgOf(hdrPopI) ? mgPop(mgOf(hdrPopI)) : '<div class="tl-hph">'+ico+'<b>'+esc(title)+T('</b><button type="button" class="tl-x" data-hpx aria-label="Schlie\u00dfen">')+ic("h-del")+'</button></div>'+
       '<div class="tl-hpv">'+esc(val)+'</div>'+info.map(function(t){ return '<div class="tl-hpi">'+esc(t)+'</div>'; }).join("")+
       '<div class="tl-hpb">'+ack+(dev && !hdrGone[dev] ? '<a class="tl-btn" href="'+esc(root()+"?detail="+encodeURIComponent(dev))+T('">Ger\u00e4t \u00f6ffnen</a>') : '')+'</div>';
-    if(box.data("h") !== html) box.data("h", html).attr("data-lv", lv).html(html);
+    if(mgOf(hdrPopI)) lv = mgState(mgOf(hdrPopI)).lv;
+    if(box.data("h") !== html) {
+      var sc = box.find(".tl-mgl").scrollTop();
+      box.data("h", html).attr("data-lv", lv).html(html).find(".tl-mgl").scrollTop(sc || 0);
+    }
     var hb = $("#hdr")[0].getBoundingClientRect(), W = document.documentElement.clientWidth, w = box.outerWidth();
     var e = hdrPopEl && hdrPopEl.getBoundingClientRect(), x = e ? e.left + e.width/2 - w/2 : W - w - 8;
     if(!box.data("pos")) box.data("pos", 1).css({ top:hb.bottom + 6, left:Math.max(8, Math.min(W - w - 8, x)) });
@@ -2140,6 +2265,13 @@ var tl = (function($){
     $("#tl-hinfo").on("click", ".tl-hi:not(#tl-clock)", function(){ hdrPopOpen(this, this.id == "tl-wx" ? "wx" : this._tlI); })
       .on("keydown", ".tl-hi:not(#tl-clock)", function(e){ if(e.key == "Enter" || e.key == " ") { e.preventDefault(); this.click(); } });
     $(document).on("click", "#tl-hpop [data-hpx]", hdrPopClose)
+      .on("click", "#tl-hpop [data-mgallv]", function(){ mgAllV = true; hdrPopDraw(); })
+      .on("click", "#tl-hpop [data-mgv]", function(){      // [Gruppe, Nr., Reading, Wert, b|k]
+        var a = JSON.parse(this.getAttribute("data-mgv")), l = JSON.parse(JSON.stringify(cfg.s.mg || []));
+        l.forEach(function(g){ var e = g.k == a[0] && (g.rs || [])[a[1]]; if(e && e.r == a[2]) e[a[4]] = (e[a[4]] || []).concat(a[3]); });
+        cfg.s = $.extend({}, cfg.s, { mg:l });
+        save(true); hdrDraw();
+      })
       .on("click", "#tl-hpop [data-alack]", function(){ alAck(this.getAttribute("data-alack")); })
       .on("keydown", function(e){ if(e.key == "Escape" && hdrPopI !== null) hdrPopClose(); })
       .on("pointerdown", function(e){ if(hdrPopI !== null && !$(e.target).closest("#tl-hpop,#tl-hbar").length) hdrPopClose(); });
@@ -2155,7 +2287,7 @@ var tl = (function($){
   function alWait(h) { return Math.max((+h.am || 0)*60000, AL_DELAY); }
   var hdrBatch = false, alReady = false, alT = null, alCount = 0, alRules = [], alSince = null, alTestE = null, alSig = null;
   function alId(h) {
-    var k = [h.d, h.r || "state", h.ao || "=", h.av || ""].join("|"), n = 5381;
+    var k = [h.d, h.r || "state", h.ao || "=", h.av || ""].concat(h.mk || []).join("|"), n = 5381;
     for(var i = 0; i < k.length; i++) n = ((n*33) ^ k.charCodeAt(i)) >>> 0;
     return "tl_alarm_"+(h.d+"_"+(h.r || "state")).replace(/[^\w.]/g, "_").slice(0, 40)+"_"+n.toString(36);
   }
@@ -2164,8 +2296,12 @@ var tl = (function($){
     return n.getFullYear()+"-"+p(n.getMonth()+1)+"-"+p(n.getDate())+" "+p(n.getHours())+":"+p(n.getMinutes());
   }
   // gespeicherte Regeln: nur sie loesen Alarme aus, nicht halb eingetippte in den Einstellungen
-  function alSaved() { alRules = cfg ? JSON.parse(JSON.stringify(hdrList().filter(function(h){ return h.al; }))) : []; }
+  function alSaved() {
+    alRules = cfg ? JSON.parse(JSON.stringify(hdrList().filter(function(h){ return h.al; }))) : [];
+    mgRules = cfg ? JSON.parse(JSON.stringify(mgList())) : [];
+  }
   function alRaw(h) {
+    if(h.en) { var ev = hdrGone[h.d] ? undefined : rv(h.d, h.r); return ev === undefined ? undefined : mgChk(h.en, ev) == "bad"; }
     if(!h.al || h.av === undefined || h.av === "" || hdrGone[h.d]) return undefined;
     return testRule(rv(h.d, h.r || "state"), h.ao || "=", h.av);
   }
@@ -2173,8 +2309,9 @@ var tl = (function($){
   function alStart(R) {
     if(!alSince) try { alSince = JSON.parse(localStorage.getItem("tl_alsince")) || {}; } catch(e) {}
     alSince = alSince || {};
-    var now = Date.now();
-    hdrList().forEach(function(h){
+    var now = Date.now(), all = hdrList();
+    mgList().forEach(function(g){ all = all.concat(mgMem(g)); });
+    all.forEach(function(h){
       if(!h.al || !alRaw(h)) return;
       // ohne eigene Minuten: was beim Laden der Seite schon ansteht, gleich zeigen
       if(!+h.am) { if(!alReady) alSince[alId(h)] = { t:0, s:now }; return; }
@@ -2208,6 +2345,7 @@ var tl = (function($){
       var id = alId(h), on = alOn(h), raw = alRaw(h);
       if(raw && !on) wait = Math.min(wait, Math.max(20, alSince[id].t + alWait(h) - now + 10));
       if(raw && +h.am) wait = Math.min(wait, 30000);
+      if(h.al == "alarm" && !hdrSeen[webName]) return;     // Zustand noch nicht da: sonst loest ein quittierter Alarm neu aus
       if(h.al == "alarm" && !seen[id]) {
         seen[id] = 1;
         var st = String(rv(webName, id) || "off"), k = st.split(" ")[0];
@@ -2217,6 +2355,22 @@ var tl = (function($){
       }
       if(on && h.al != "info" && lv[h.d] != "alarm") lv[h.d] = h.al;
     });
+    mgRules.forEach(function(g){
+      var e = mgEval(g), id = mgId(g), l = mgLv(g, e.n);
+      wait = Math.min(wait, e.wait);
+      if(+g.n3 && hdrSeen[webName]) {
+        var st = String(rv(webName, id) || "off"), k = st.split(" ")[0];
+        if(l == "alarm" && k != "on" && k != "ack") { st = "on "+alNow(); k = "on"; alSet(id, st); }
+        else if(k == "ack" && e.all && e.raw < +g.n3) { alSet(id, "off"); k = "off"; }   // e.all: alle Werte bekannt
+        if(k == "on") {
+          l = "alarm";
+          open.push({ id:id, t:st.slice(3), raw:e.all && e.raw < +g.n3 ? false : true, sub:e.hits.map(function(m){ return mgName(m.d); }).join(", "),
+                      h:{ d:"", i:g.i, at:mgText(g, e.n), as:g.as } });
+        }
+      }
+      if(l == "warn" || l == "alarm") e.hits.forEach(function(m){ if(lv[m.d] != "alarm") lv[m.d] = l; });
+    });
+    if($(".tl-mgs").length) mgList().forEach(function(g){ wait = Math.min(wait, mgEval(g).wait); });   // Vorschau
     // noch nicht gespeicherte Regeln in den Einstellungen: Vorschau nach derselben Wartezeit
     if($(".tl-hrow").length) hdrList().forEach(function(h){ if(alRaw(h) && !alOn(h)) wait = Math.min(wait, AL_DELAY + 10); });
     if(wait < Infinity) {
@@ -2237,7 +2391,7 @@ var tl = (function($){
       var t = o.t.slice(0, 10) == today ? o.t.slice(11) : dayMon(o.t.slice(8, 10), o.t.slice(5, 7))+" "+o.t.slice(11);
       return '<div class="tl-alr">'+hdrIcon(h.i || "h-smoke")+
         '<div class="tl-alx"><b>'+esc(h.at || h.l || h.d)+'</b><small>'+(o.id == "test" ? "Test" : T("seit ")+esc(t)+T(" Uhr")+
-          (y ? " \u00b7 "+esc(y[0]+(y[1] ? "\u00a0"+y[1] : "")) : "")+(o.raw === false ? T(" \u00b7 inzwischen wieder normal") : ""))+'</small></div>'+
+          (y ? " \u00b7 "+esc(y[0]+(y[1] ? "\u00a0"+y[1] : "")) : "")+(o.raw === false ? T(" \u00b7 inzwischen wieder normal") : "")+(o.sub ? " \u00b7 "+esc(o.sub) : ""))+'</small></div>'+
         '<button type="button" data-alack="'+esc(o.id)+T('">Quittieren</button></div>');
     }).join("");
     if(rows && open.length > 1) rows += T('<div class="tl-alr tl-alall"><button type="button" data-alack="*">Alle quittieren</button></div>');
@@ -2262,8 +2416,369 @@ var tl = (function($){
       var i = alId(h);
       if((id == "*" || id == i) && h.al == "alarm" && /^on/.test(rv(webName, i) || "")) alSet(i, "ack "+alNow());
     });
+    mgRules.forEach(function(g){
+      var i = mgId(g);
+      if((id == "*" || id == i) && /^on/.test(rv(webName, i) || "")) alSet(i, "ack "+alNow());
+    });
     hdrDraw();
   }
+
+  // ---------------------------------------------------------------- Meldegruppen: viele Geraete -> eine Zahl, eine Meldung
+  // cfg.s.mg = [{ k:Schluessel, l:Name, i:Icon, at:Text mit {n}, n1/n2/n3: Info/Warnung/Alarm ab so vielen Geraeten,
+  //   rs:[{ w:Suchwort fuer Geraete ("" = alle mit diesem Reading), r:Reading, b:[Werte, die zaehlen], k:[Werte, die ok sind],
+  //         lt/gt:Zahl unter/ueber, f:unbekannte Werte nicht nachfragen }], x:[ausgenommene Geraete],
+  //   am:erst nach Minuten, ah:nur anzeigen, wenn eins zaehlt, as:Ton }]
+  // Bis 4.8: ds:[{ d, r, ao, av }] mit g.r/g.ao/g.av = einzeln ausgewaehlte Geraete; laeuft unveraendert weiter.
+  // Gerechnet wird mit denselben Bausteinen wie bei einem einzelnen Wert (alOn, alRaw); der Alarmzustand liegt als
+  // Reading tl_alarm_mg_<k> am FHEMWEB-Geraet.
+  var mgAllV = false, mgRules = [], mgAl = {}, mgAlKey = "", rvT = {};     // rvT: "Geraet|Reading" -> Zeitpunkt des Werts
+  function mgList() { return ($.isArray(cfg.s.mg) ? cfg.s.mg : []).filter(function(g){ return g && g.k && $.isArray(g.ds); }); }
+  function mgOf(i) { return /^m\d+$/.test(i) ? mgList()[+String(i).slice(1)] : undefined; }
+  function mgId(g) { return "tl_alarm_mg_"+g.k; }
+  function mgNum(v) { var m = /^\s*([+-]?\d+(?:\.\d+)?)\s*[^\d\s:.,\/+-]{0,4}\s*$/.exec(v); return m ? +m[1] : NaN; }
+  function mgHas(l, v) {
+    var t = $.trim(String(v)).toLowerCase(), n = mgNum(v);
+    return (l || []).some(function(x){ return $.trim(String(x)).toLowerCase() == t || mgNum(x) === n; });
+  }
+  // Wert einordnen: "bad" zaehlt, "ok", "new" = kam noch nie vor
+  function mgChk(e, v) {
+    if(mgHas(e.b, v)) return "bad";
+    var n = mgNum(v), lt = e.lt !== undefined && e.lt !== "", gt = e.gt !== undefined && e.gt !== "";
+    if(!isNaN(n) && (lt || gt)) return (lt && n < +e.lt) || (gt && n > +e.gt) ? "bad" : "ok";
+    return mgHas(e.k, v) || e.f ? "ok" : "new";
+  }
+  // Welche Geraete gehoeren dazu? FHEM sucht, das Ergebnis bleibt im Browser, damit die Seite sofort die richtigen anmeldet.
+  // Alle 5 Minuten neu: neue Geraete kommen von selbst dazu.
+  var mgRes = null, mgBusy = {};
+  function mgKey(rs) { return JSON.stringify(rs.map(function(e){ return [e.w || "", e.r]; })); }
+  function mgFound(k) {
+    if(!mgRes) { try { mgRes = JSON.parse(localStorage.getItem("tl_mgres")); } catch(e) {} mgRes = mgRes || {}; }
+    return mgRes[k];
+  }
+  var MGTXT = 'join("|",$d,AttrVal($d,"alias",""),AttrVal($d,"group",""),AttrVal($d,"room",""),$defs{$d}{TYPE}||"")', MGNO = 'next if($defs{$d}{TEMPORARY}||IsIgnored($d));';
+  // rs -> cb([[Nr. in rs, Geraet, Wert]] | null)
+  function mgAsk(rs, cb) {
+    fwQuery('my @o;my $i=0;for my $p (split(/ /,"'+rs.map(function(e){ return hexOf(e.w || "")+","+hexOf(e.r); }).join(" ")+'")){my($w,$r)=map(pack("H*",$_),split(/,/,$p,2));'+
+      'for my $d (sort(keys(%defs))){'+MGNO+'next if(!$defs{$d}{READINGS}||!$defs{$d}{READINGS}{$r});next if($w ne ""&&'+MGTXT+'!~/\\Q$w\\E/i);'+
+      'push(@o,[$i,$d,AttrVal($d,"alias",""),substr(ReadingsVal($d,$r,""),0,60)])}$i++}toJSON([@o])', function(t){
+      var L = null;
+      try {
+        L = JSON.parse(t).filter(function(x){ return /^[\w.]+$/.test(x[1]); });
+        L.forEach(function(x){ mgAl[x[1]] = String(x[2]); });
+        L = L.map(function(x){ return [+x[0], String(x[1]), String(x[3])]; });
+      } catch(e) {}
+      cb(L);
+    });
+  }
+  function mgRefresh() {
+    mgList().forEach(function(g){
+      if(!(g.rs || []).length) return;
+      var k = mgKey(g.rs), f = mgFound(k), was = f && JSON.stringify(f.l);
+      if(mgBusy[k] || (f && Date.now() - f.t < 300000)) return;
+      mgBusy[k] = 1;
+      mgAsk(g.rs, function(L){
+        delete mgBusy[k];
+        if(!L) return;
+        mgRes[k] = { t:Date.now(), l:L.map(function(x){ return [x[0], x[1]]; }) };
+        var keep = {};                                      // nur, was noch gebraucht wird
+        mgList().forEach(function(g){ var q = mgKey(g.rs || []); if(mgRes[q]) keep[q] = mgRes[q]; });
+        try { localStorage.setItem("tl_mgres", JSON.stringify(keep)); } catch(e) {}
+        if(JSON.stringify(mgRes[k].l) !== was) { hdrInfo(); $(".tl-mgs").trigger("tlmg"); }
+      });
+    });
+  }
+  function mgMem(g) {
+    var no = g.x || [], rs = g.rs || [], out = g.ds.filter(function(x){ return x && x.d; }).map(function(x){
+      return { d:x.d, r:x.r || g.r || "state", ao:x.ao || g.ao || "=", av:x.av !== undefined && x.av !== "" ? x.av : g.av, al:"info", am:g.am, mk:g.k };
+    });
+    if(rs.length) ((mgFound(mgKey(rs)) || {}).l || []).forEach(function(x){
+      if(rs[x[0]] && no.indexOf(x[1]) < 0) out.push({ d:x[1], r:rs[x[0]].r, en:rs[x[0]], ei:x[0], al:"info", am:g.am, mk:g.k });
+    });
+    return out;
+  }
+  // zaehlt Geraete, nicht Readings: battery und batteryPercent desselben Geraets sind eins
+  function mgEval(g) {
+    var e = { n:0, raw:0, hits:[], rest:[], lost:[], neu:[], all:!(g.rs || []).length || !!mgFound(mgKey(g.rs)), wait:Infinity, sum:0 }, now = Date.now(), D = {};
+    mgMem(g).forEach(function(m){
+      var o = D[m.d] = D[m.d] || {}, v = rv(m.d, m.r);
+      if(!hdrSeen[m.d]) { e.all = false; return; }
+      if(hdrGone[m.d] || v === undefined) { o.lost = o.lost || m; return; }
+      o.any = o.any || m;
+      var raw = alRaw(m), on = alReady && alOn(m) === true;
+      if(raw) o.raw = 1;                                   // trifft zu, auch wenn die Wartezeit noch laeuft
+      if(on) o.hit = o.hit || m;
+      else if(raw && alSince && alSince[alId(m)]) e.wait = Math.min(e.wait, Math.max(20, alSince[alId(m)].t + alWait(m) - now + 10));
+      if(raw && +m.am) e.wait = Math.min(e.wait, 30000);
+      if(m.en && !raw && mgChk(m.en, v) == "new") e.neu.push(m);
+    });
+    Object.keys(D).forEach(function(d){
+      var o = D[d];
+      e.sum++; if(o.raw) e.raw++;
+      if(o.hit) e.hits.push(o.hit); else if(o.any) e.rest.push(o.any); else if(o.lost) e.lost.push(o.lost);
+    });
+    e.n = e.hits.length;
+    return e;
+  }
+  function mgLv(g, n) {
+    var ge = function(x){ return +x > 0 && n >= +x; };
+    return ge(g.n3) ? "alarm" : ge(g.n2) ? "warn" : ge(g.n1) ? "info" : "";
+  }
+  function mgState(g) {
+    var e = mgEval(g), k = +g.n3 ? String(rv(webName, mgId(g)) || "off").split(" ")[0] : "";
+    e.lv = k == "on" ? "alarm" : mgLv(g, e.n); e.k = k;
+    return e;
+  }
+  function mgText(g, n) { return n ? (g.at || "{n} \u00d7 "+g.l).replace(/\{n\}/g, n) : g.l; }
+  function mgName(d) { return mgAl[d] || d; }
+  // Aliasnamen der Mitglieder, einmal je Zusammenstellung
+  function mgNames() {
+    var o = {};
+    mgList().forEach(function(g){ mgMem(g).forEach(function(m){ if(/^[\w.]+$/.test(m.d)) o[m.d] = 1; }); });
+    var a = Object.keys(o).sort();
+    if(a.join() == mgAlKey) return;
+    mgAlKey = a.join();
+    for(; a.length; ) fwQuery('toJSON({map{($_=>AttrVal($_,"alias",""))}split(/,/,"'+a.splice(0, 40).join(",")+'")})', function(t){
+      try { var R = JSON.parse(t); Object.keys(R).forEach(function(d){ mgAl[d] = String(R[d] || ""); }); hdrDraw(); } catch(e) {}
+    });
+  }
+  function mgItem(x) {                                     // ein Feld der Kopfzeile, siehe hdrDraw
+    var g = x.g, e = x.a, on = x.p || e.n, tip = g.l+(e.n ? ": "+e.hits.map(function(m){ return mgName(m.d); }).join(", ") : e.neu.length ? ": "+T("neuer Wert") : "");
+    return [tip, '<span class="tl-hii">'+hdrIcon(g.i || (x.p > 1 ? "h-smoke" : "m-bell"))+
+      (on ? '<b class="tl-alt">'+esc(mgText(g, e.n))+'</b>' : e.neu.length ? '<em>'+esc(g.l)+'</em><span class="tl-hv"><b>?</b></span>' : '<em>'+esc(g.l)+'</em><span class="tl-hv"><b>'+(e.all ? 0 : "\u2013")+'</b></span>')+'</span>',
+      "tl-hi"+(x.p ? " tl-lv-"+e.lv+(e.k == "on" ? " tl-blink" : "") : ""), "m"+(x.i - 1000)];
+  }
+  function mgAgo(t) {
+    var m = Math.max(0, Math.round((Date.now() - t)/60000)), x = m < 1 ? "" : m < 60 ? m+" min" : m < 2880 ? Math.round(m/60)+" h" : Math.round(m/1440)+" "+T("Tagen");
+    return !x ? T("gerade eben") : LANG == "en" ? x+" ago" : "vor "+x;
+  }
+  // Zeiten erst holen, wenn die Liste aufgeht
+  function mgAges(g) {
+    var need = {};
+    mgMem(g).forEach(function(m){ if(m.r != "STATE") (need[m.d] = need[m.d] || {})[m.r+"~"] = 1; });
+    fwReadings(need, function(R){
+      Object.keys(R).forEach(function(d){ for(var r in R[d] || {}) rvT[d+"|"+r.slice(0, -1)] = Date.now() - R[d][r]*1000; });
+      if(hdrPopI !== null) hdrPopDraw();
+    });
+  }
+  function mgPop(g) {
+    var e = mgState(g), ask = {}, row = function(m, lost){
+      var v = rv(m.d, m.r), y = v === undefined ? null : hdrFmt(v, {}), t = rvT[m.d+"|"+m.r];
+      var txt = lost ? (hdrGone[m.d] ? T("Ger\u00e4t nicht gefunden") : T("Reading fehlt: ")+m.r) : y[0]+(y[1] ? "\u00a0"+y[1] : "")+(t ? " \u00b7 "+mgAgo(t) : "");
+      return (hdrGone[m.d] ? '<span>' : '<a href="'+esc(root()+"?detail="+encodeURIComponent(m.d))+'">')+'<b>'+esc(mgName(m.d))+'</b><small>'+esc(txt)+'</small>'+(hdrGone[m.d] ? '</span>' : '</a>');
+    };
+    return '<div class="tl-hph">'+hdrIcon(g.i || "m-bell")+'<b>'+esc(mgText(g, e.n))+'</b><button type="button" class="tl-x" data-hpx aria-label="'+T("Schlie\u00dfen")+'">'+ic("h-del")+'</button></div>'+
+      '<div class="tl-hpi">'+(e.n ? e.n+" "+T("von")+" "+e.sum+" "+T("Ger\u00e4ten") : T("nichts zu melden")+" \u00b7 "+e.sum+" "+T(e.sum == 1 ? "Ger\u00e4t" : "Ger\u00e4te"))+
+        (e.k == "on" ? T(" \u2013 noch nicht quittiert") : e.k == "ack" ? T(" \u2013 quittiert") : "")+'</div>'+
+      '<div class="tl-mgl">'+e.hits.map(function(m){ return row(m); }).join("")+
+        // Wert, den es bei der Einrichtung nicht gab: einmal nachfragen
+        e.neu.filter(function(m){ var k = m.ei+"|"+String(rv(m.d, m.r)).toLowerCase(); return ask[k] ? false : (ask[k] = 1); }).slice(0, 5).map(function(m){
+          var v = String(rv(m.d, m.r)), b = function(t, c, l){ return '<button type="button" class="tl-btn tl-mini'+c+'" data-mgv="'+esc(JSON.stringify([g.k, m.ei, m.r, v, t]))+'">'+l+'</button>'; };
+          return '<div class="tl-mgneu"><b>'+T("Neuer Wert")+': '+esc(v.slice(0, 60))+'</b><small>'+esc(mgName(m.d)+" \u00b7 "+m.r)+'</small><span>'+b("b", " tl-primary", T("melden"))+b("k", "", T("ist ok"))+'</span></div>'; }).join("")+
+        (!e.rest.length ? "" : !mgAllV ? '<button type="button" data-mgallv>'+T("alle anzeigen")+' (+'+e.rest.length+')</button>' :
+          '<em>'+T("alle anderen")+'</em>'+e.rest.map(function(m){ return [mgNum(rv(m.d, m.r)), m]; }).sort(function(a, b){       // kleinster Wert zuerst
+            return (isNaN(a[0]) ? 1e9 : a[0]) - (isNaN(b[0]) ? 1e9 : b[0]) || (mgName(a[1].d).toLowerCase() < mgName(b[1].d).toLowerCase() ? -1 : 1);
+          }).map(function(x){ return row(x[1]); }).join(""))+
+        (e.lost.length ? '<em>'+T("ohne Wert, z\u00e4hlt nicht mit")+'</em>'+e.lost.map(function(m){ return row(m, 1); }).join("") : "")+'</div>'+
+      (e.k == "on" ? '<div class="tl-hpb"><button type="button" class="tl-btn tl-primary" data-alack="'+esc(mgId(g))+'">'+T("Quittieren")+'</button></div>' : "");
+  }
+  function mgSum(g) {                                      // Kurzfassung fuer die Einstellungen
+    var n = Object.keys(mgMem(g).reduce(function(o, m){ o[m.d] = 1; return o; }, {})).length, x = n ? [n+" "+T(n == 1 ? "Ger\u00e4t" : "Ger\u00e4te")] : [];
+    [["n1", "Info"], ["n2", "Warnung"], ["n3", "Alarm"]].forEach(function(l){ if(+g[l[0]]) x.push(T(l[1])+" "+T("ab")+" "+g[l[0]]); });
+    return x.join(" \u00b7 ");
+  }
+  function mgRows(list) {
+    return list.map(function(g, i){
+      return '<div class="tl-mgr" data-mgi="'+i+'"><button type="button" class="tl-mgo" data-mgedit><i>'+hdrIcon(g.i || "m-bell")+'</i><span><b>'+esc(g.l)+'</b><small>'+esc(mgSum(g))+'</small></span></button>'+
+        '<button type="button" class="tl-x" data-mgdel title="'+T("Entfernen")+'" aria-label="'+T("Entfernen")+'">'+ic("h-del")+'</button></div>';
+    }).join("");
+  }
+  // Meldegruppe anlegen/bearbeiten: Wort suchen, Readings anhaken, Werte antippen, die gemeldet werden. g0 = null: neu. done(Gruppe)
+  function mgEdit(g0, done) {
+    var g = JSON.parse(JSON.stringify(g0 || { k:Date.now().toString(36), n1:"1", ah:"1", ds:[] })), sT = null, busy = false, word = "", more = false;
+    var sel = (g.rs || []).map(function(e){ return { e:e, D:null }; }), cand = [];      // D = { Geraet:Wert }
+    var inp = function(k, ph, lbl){
+      return '<input type="text" data-m="'+k+'" value="'+esc(g[k])+'" placeholder="'+esc(ph)+'" aria-label="'+esc(lbl)+'" autocomplete="off" autocapitalize="off" spellcheck="false">';
+    };
+    var num = function(k, lbl, lv){
+      return '<label class="tl-mgn" data-lv="'+lv+'"><span>'+lbl+'</span><input type="number" min="0" max="999" step="1" inputmode="numeric" data-m="'+k+'" value="'+esc(g[k])+'" placeholder="\u2013"></label>';
+    };
+    var d = openDlg(
+      '<form method="dialog" class="tl-form tl-mgf" novalidate>'+
+        '<header><div><h3>'+T(g0 ? "Meldegruppe bearbeiten" : "Neue Meldegruppe")+'</h3><div class="tl-sub">'+T("viele Ger\u00e4te, eine Meldung oben")+'</div></div>'+
+          '<button type="button" class="tl-x" data-close="cancel" aria-label="'+T("Schlie\u00dfen")+'">'+ic("x")+'</button></header>'+
+        '<div class="tl-field"><span class="tl-lh">'+T("Wonach suchen?")+'<small>'+T("Reading, Ger\u00e4t, Gruppe oder Raum")+'</small></span>'+
+          '<input type="search" class="tl-ls" data-mgq placeholder="'+T("z.B. batt oder fenster")+'" aria-label="'+T("Wonach suchen?")+'" autocomplete="off" autocapitalize="off" spellcheck="false"></div>'+
+        '<div class="tl-mgsel"></div><div class="tl-mgcand"></div>'+
+        '<div class="tl-mgbody"><div class="tl-mgtop"><button type="button" class="tl-hib" data-mgpick aria-expanded="false" title="'+T("Icon w\u00e4hlen")+'" aria-label="'+T("Icon w\u00e4hlen")+'"></button>'+inp("l", T("Name, z.B. Batterien"), T("Name"))+'</div>'+
+        '<div class="tl-hgrid tl-mgpg" hidden>'+HICONS.map(function(c){ return '<span class="tl-hgh">'+esc(T(c[0]))+'</span>'+Object.keys(c[1]).map(function(k){
+          return '<button type="button" data-mgi="'+k+'" title="'+esc(T(c[1][k]))+'" aria-label="'+esc(T(c[1][k]))+'">'+ic(k)+'</button>'; }).join(""); }).join("")+'</div>'+
+        '<details class="tl-mgmore tl-mgdev"><summary>'+T("Ger\u00e4te")+'<small></small></summary><div class="tl-mgds"></div></details>'+
+        '<details class="tl-mgmore tl-mgset"><summary>'+T("Mehr Einstellungen")+'<small></small></summary>'+
+          '<label>'+T("Text")+' <small>'+T("{n} = Anzahl")+'</small>'+inp("at", T("z.B. {n} Batterien leer"), T("Text"))+'</label>'+
+          '<div class="tl-field"><span class="tl-lh">'+T("Melden ab so vielen Ger\u00e4ten")+'<small>'+T("leer = aus")+'</small></span><div class="tl-mgns">'+
+            num("n1", "Info", "info")+num("n2", T("Warnung"), "warn")+num("n3", T("Alarm"), "alarm")+'</div></div>'+
+          '<label class="tl-mgam"><span>'+T("erst nach")+'</span><input type="number" min="0" max="1440" step="1" inputmode="numeric" data-m="am" value="'+esc(g.am)+'" placeholder="0"><span>'+T("Minuten")+'</span></label>'+
+          '<label class="tl-chk"><input type="checkbox" data-m="ah"'+(g.ah ? " checked" : "")+'> '+T("nur anzeigen, wenn mindestens eins z\u00e4hlt")+'</label>'+
+          '<label class="tl-chk"><input type="checkbox" data-m="as"'+(g.as ? " checked" : "")+'> '+T("Alarm mit Ton")+'</label>'+
+        '</details></div>'+
+        '<div class="tl-hint tl-mgerr" role="alert"></div>'+
+        '<footer><span class="tl-sp"></span><button type="button" class="tl-btn" data-close="cancel">'+T("Abbrechen")+'</button>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">'+T("\u00dcbernehmen")+'</button></footer>'+
+      '</form>', function(rv){ clearTimeout(sT); if(rv == "ok") done(g); });
+    var f = d.querySelector("form"), q = $(f).find("[data-mgq]");
+    var icon = function(){ $(f).find("[data-mgpick]").html(hdrIcon(g.i) || ic("m-plus")); $(f).find("[data-mgi]").removeClass("active").filter('[data-mgi="'+(g.i || "-")+'"]').addClass("active"); };
+    // Werte eines Readings: { t:[[Text, Anzahl]], min, max, c:Anzahl Zahlen }. Nur 0 und 1 gelten als Text (Schalter)
+    var stat = function(it){
+      var c = {}, N = [], o = { t:[], c:0 };
+      Object.keys(it.D || {}).forEach(function(x){ var v = $.trim(it.D[x]), n = mgNum(v); if(!isNaN(n)) N.push([n, v]); else if(v !== "") c[v] = (c[v] || 0) + 1; });
+      if(N.length && N.every(function(x){ return x[0] === 0 || x[0] === 1; })) N.forEach(function(x){ c[x[1]] = (c[x[1]] || 0) + 1; });
+      else if(N.length) { o.c = N.length; o.min = Math.min.apply(null, N.map(function(x){ return x[0]; })); o.max = Math.max.apply(null, N.map(function(x){ return x[0]; })); }
+      o.t = Object.keys(c).map(function(k){ return [k, c[k]]; }).sort(function(a, b){ return b[1] - a[1]; });
+      return o;
+    };
+    var cnt = function(it){ var n = Object.keys(it.D || {}).length; return n+" "+T(n == 1 ? "Ger\u00e4t" : "Ger\u00e4te"); };
+    var head = function(it, on, i){
+      var s = stat(it), ex = s.t.slice(0, 3).map(function(x){ return x[0].slice(0, 24)+" ("+x[1]+")"; }).concat(s.c ? dec(String(s.min))+(s.max > s.min ? " \u2026 "+dec(String(s.max)) : "") : []).join(", ");
+      return '<label class="tl-chk"><input type="checkbox" data-mgon="'+i+'"'+(on ? " checked" : "")+'><span><b>'+esc(it.e.r)+'</b><small>'+(it.D ? esc(cnt(it)+(it.e.w ? " "+T("mit")+" \u201e"+it.e.w+"\u201c" : "")+(on ? "" : " \u00b7 "+ex)) : "\u2026")+'</small></span></label>';
+    };
+    var drawSel = function(){
+      $(f).find(".tl-mgsel").html(sel.map(function(it, i){
+        var s = stat(it), e = it.e, vals = s.t.slice(0, 40), have = vals.map(function(x){ return x[0].toLowerCase(); });
+        // selbst eingetragene und frueher beantwortete Werte, die gerade kein Geraet hat: auch zeigen, mit Loeschen
+        if(it.off) return '<div class="tl-mge tl-mgoff" data-e="'+i+'">'+head(it, false, i)+'</div>';
+        (e.b || []).concat(e.k || []).forEach(function(b){ if(have.indexOf(String(b).toLowerCase()) < 0 && !vals.some(function(x){ return mgHas([b], x[0]); })) vals.push([String(b), 0]); });
+        return '<div class="tl-mge" data-e="'+i+'">'+head(it, true, i)+
+          (s.c || e.lt !== undefined || e.gt !== undefined ? '<div class="tl-mgnum"><span>'+T("melden unter")+'</span><input type="number" step="any" data-lim="lt" value="'+esc(e.lt)+'" aria-label="'+T("melden unter")+'"><span>'+T("\u00fcber")+'</span><input type="number" step="any" data-lim="gt" value="'+esc(e.gt)+'" aria-label="'+T("melden \u00fcber")+'">'+
+            (s.c ? '<small>'+T("jetzt")+" "+dec(String(s.min))+(s.max > s.min ? " \u2026 "+dec(String(s.max)) : "")+'</small>' : "")+'</div>' : "")+
+          (vals.length || !s.c || e.b ? '<div class="tl-mgv">'+(vals.length ? '<small>'+T("Antippen, was gemeldet werden soll:")+'</small>' : "")+vals.map(function(x){
+            var c = '<button type="button" data-val="'+esc(x[0])+'" aria-pressed="'+mgHas(e.b, x[0])+'">'+esc(x[0].slice(0, 40))+(x[1] ? ' <i>'+x[1]+'</i>' : "")+'</button>';
+            return x[1] ? c : '<span class="tl-mgvx">'+c+'<button type="button" data-valx="'+esc(x[0])+'" title="'+T("Wert l\u00f6schen")+'" aria-label="'+T("Wert l\u00f6schen")+': '+esc(x[0])+'">'+ic("h-del")+'</button></span>'; }).join("")+
+            '<input type="text" data-newv placeholder="'+T("anderer Wert")+'" aria-label="'+T("anderer Wert")+'" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' : "")+
+        '</div>';
+      }).join("")+(g.ds.length ? '<div class="tl-mge"><label class="tl-chk"><input type="checkbox" data-mgold checked><span><b>'+T("Einzeln ausgew\u00e4hlte Ger\u00e4te")+'</b><small>'+g.ds.length+" "+T("aus der vorigen Version")+'</small></span></label></div>' : ""));
+    };
+    var drawCand = function(){
+      var is = function(c){ return sel.some(function(x){ return x.e.r == c.e.r && (x.e.w || "") == (c.e.w || ""); }); };
+      var row = function(c){ return is(c) ? "" : '<div class="tl-mge">'+head(c, false, "c"+cand.indexOf(c))+'</div>'; };
+      var A = cand.filter(function(c){ return !c.e.w && !is(c); }), B = cand.filter(function(c){ return c.e.w && !is(c); });
+      $(f).find(".tl-mgcand").html(!word ? "" : busy ? '<div class="tl-hint">'+T("sucht \u2026")+'</div>' : !cand.length ? '<div class="tl-hint">'+T("nichts gefunden")+'</div>' :
+        (A.length ? '<div class="tl-mgh">'+T("Readings mit")+' \u201e'+esc(word)+'\u201c</div>'+A.slice(0, more ? 200 : 12).map(row).join("") : "")+
+        (B.length ? '<div class="tl-mgh">'+T("Ger\u00e4te mit")+' \u201e'+esc(word)+'\u201c</div>'+B.slice(0, more ? 200 : 6).map(row).join("") : "")+
+        (!more && (A.length > 12 || B.length > 6) ? '<button type="button" class="tl-btn tl-mini" data-mgmore>'+T("mehr anzeigen")+' (+'+(Math.max(0, A.length - 12) + Math.max(0, B.length - 6))+')</button>' : ""));
+    };
+    // Vorschau: welche Geraete zaehlen jetzt
+    var prev = function(){
+      var o = {}, L, no = g.x || [], n = 0, x = [];
+      act().forEach(function(it){ Object.keys(it.D || {}).forEach(function(dv){
+        var hit = mgChk(it.e, it.D[dv]) == "bad", p = o[dv];
+        if(!p || (hit && !p.hit)) o[dv] = { d:dv, v:it.D[dv], hit:hit, no:no.indexOf(dv) >= 0 };
+      }); });
+      L = Object.keys(o).map(function(k){ return o[k]; }).sort(function(a, b){ return a.no - b.no || b.hit - a.hit || (mgName(a.d).toLowerCase() < mgName(b.d).toLowerCase() ? -1 : 1); });
+      L.forEach(function(y){ if(y.hit && !y.no) n++; });
+      $(f).find(".tl-mgdev").prop("hidden", !L.length).find("summary small").text(n+" "+T("von")+" "+L.filter(function(y){ return !y.no; }).length+" "+T("z\u00e4hlen gerade"));
+      $(f).find(".tl-mgds").html(L.map(function(y){
+        return '<div class="tl-mgd'+(y.hit && !y.no ? " tl-on" : "")+(y.no ? " tl-no" : "")+'"><span><b>'+esc(mgName(y.d))+'</b><em>'+(y.no ? T("ausgenommen") : esc(hdrFmt(y.v, {}).join(" ")))+'</em></span>'+
+          '<button type="button" class="tl-x" data-mgrm="'+esc(y.d)+'" title="'+T(y.no ? "wieder aufnehmen" : "ausnehmen")+'" aria-label="'+T(y.no ? "wieder aufnehmen" : "ausnehmen")+'">'+ic(y.no ? "m-plus" : "h-del")+'</button></div>'; }).join(""));
+      [["n1", "Info"], ["n2", "Warnung"], ["n3", "Alarm"]].forEach(function(l){ if(+g[l[0]]) x.push(T(l[1])+" "+T("ab")+" "+g[l[0]]); });
+      $(f).find(".tl-mgset > summary small").text(x.join(" \u00b7 ") || T("keine Meldung"));
+    };
+    var search = function(){
+      var w = $.trim(q.val());
+      if(w.length < 2) { word = ""; busy = false; cand = []; drawCand(); return; }
+      if(w === word) return;
+      word = w; busy = true; more = false; drawCand();
+      fwQuery('my $w=pack("H*","'+hexOf(w)+'");my(%a,@o);for my $d (sort(keys(%defs))){'+MGNO+'my $x='+MGTXT+'=~/\\Q$w\\E/i?2:0;my $R=$defs{$d}{READINGS}||{};for my $r (keys(%$R)){next if($r=~/^\\./);'+
+        'my $m=$x+($r=~/\\Q$w\\E/i?1:0);next if(!$m);push(@o,[$d,$r,substr(ReadingsVal($d,$r,""),0,60),$m]);$a{$d}=AttrVal($d,"alias","")}}toJSON([{%a},[@o]])', function(t){
+        if(word !== w) return;
+        var M = {};
+        try {
+          var R = JSON.parse(t);
+          Object.keys(R[0]).forEach(function(x){ mgAl[x] = String(R[0][x]); });
+          R[1].forEach(function(x){
+            if(!/^[\w.]+$/.test(x[0]) || !/^[\w.\-\/:+]+$/.test(x[1])) return;
+            var k = x[3] & 1 ? "" : w, c = M[k+"|"+x[1]] = M[k+"|"+x[1]] || { e:{ w:k, r:String(x[1]) }, D:{} };
+            c.D[x[0]] = String(x[2]);
+          });
+        } catch(e) { M = {}; }
+        cand = Object.keys(M).map(function(k){ return M[k]; }).sort(function(a, b){
+          return (b.e.r == "state") - (a.e.r == "state") || Object.keys(b.D).length - Object.keys(a.D).length || (a.e.r < b.e.r ? -1 : 1); });
+        busy = false; drawCand();
+      });
+    };
+    q.on("input", function(){ clearTimeout(sT); sT = setTimeout(search, 350); }).on("keydown", function(e){ if(e.key == "Enter") { e.preventDefault(); clearTimeout(sT); search(); } });
+    var act = function(){ return sel.filter(function(it){ return !it.off; }); };
+    var itOf = function(el){ return sel[+$(el).closest("[data-e]").attr("data-e")]; }, clr = function(){ $(f).find(".tl-mgerr").text(""); };
+    var addVal = function(el){
+      var it = itOf(el), v = $.trim(el.value);
+      if(!v || !it) return false;
+      if(!mgHas(it.e.b, v)) it.e.b = (it.e.b || []).concat(v);
+      it.e.k = (it.e.k || []).filter(function(x){ return !mgHas([v], x); });
+      el.value = ""; return true;
+    };
+    $(f).on("change", "[data-mgon]", function(){
+      var i = this.getAttribute("data-mgon"); clr();
+      if(i.charAt(0) == "c") {
+        var c = cand[+i.slice(1)];
+        sel.push(c);
+        if(!g.l) { g.l = word.charAt(0).toUpperCase()+word.slice(1); $(f).find("[data-m=l]").val(g.l); }
+        if(!g.i) HGUESS.some(function(x){ if(!x[0].test(c.e.r)) return false; g.i = x[1]; icon(); return true; });
+      } else sel[+i].off = !this.checked;                  // bleibt mit seinen Werten stehen, solange der Dialog offen ist
+      drawSel(); drawCand(); prev();
+    }).on("change", "[data-mgold]", function(){ g.ds = []; drawSel(); prev(); })
+    .on("click", "[data-mgmore]", function(){ more = true; drawCand(); })
+    .on("click", "[data-val]", function(){
+      var e = itOf(this).e, v = this.getAttribute("data-val"), on = mgHas(e.b, v);
+      e.b = (e.b || []).filter(function(x){ return !mgHas([v], x); });
+      e.k = (e.k || []).filter(function(x){ return !mgHas([v], x); });
+      (on ? e.k : e.b).push(v);
+      this.setAttribute("aria-pressed", String(!on)); clr(); prev();
+    }).on("click", "[data-valx]", function(){
+      var e = itOf(this).e, v = this.getAttribute("data-valx");
+      ["b", "k"].forEach(function(k){ e[k] = (e[k] || []).filter(function(x){ return !mgHas([v], x); }); });
+      clr(); drawSel(); prev();
+    }).on("change", "[data-newv]", function(){ if(addVal(this)) { clr(); drawSel(); prev(); } })
+    .on("keydown", "[data-newv]", function(e){ if(e.key == "Enter") { e.preventDefault(); if(addVal(this)) { drawSel(); prev(); } } })
+    .on("input", "[data-lim]", function(){
+      var e = itOf(this).e, k = this.getAttribute("data-lim"); if(this.value === "") delete e[k]; else e[k] = this.value; clr(); prev();
+    }).on("click", "[data-mgrm]", function(){
+      var n = this.getAttribute("data-mgrm"), x = g.x || [];
+      g.x = x.indexOf(n) >= 0 ? x.filter(function(y){ return y != n; }) : x.concat(n); prev();
+    }).on("click", "[data-mgpick]", function(){
+      var p = $(f).find(".tl-mgpg"), o = p.prop("hidden"); p.prop("hidden", !o); $(this).attr("aria-expanded", String(o));
+    }).on("click", "[data-mgi]", function(){ g.i = this.getAttribute("data-mgi"); icon(); $(f).find(".tl-mgpg").prop("hidden", true); $(f).find("[data-mgpick]").attr("aria-expanded", "false"); })
+    .on("input change", "[data-m]", function(){
+      var k = this.getAttribute("data-m"), v = this.type == "checkbox" ? (this.checked ? "1" : "") : $.trim(this.value);
+      if(v === "") delete g[k]; else g[k] = v;
+      clr(); prev();
+    }).on("submit", function(e){
+      $(f).find("[data-newv]").each(function(){ addVal(this); });
+      var bad = null, A = act(), S = A.map(stat);
+      A.forEach(function(it, i){ var x = it.e; if(!bad && it.D && !(x.b || []).length && x.lt === undefined && x.gt === undefined && (S[i].c || S[i].t.length > 1)) bad = it; });
+      var err = !A.length && !g.ds.length ? T("Bitte erst etwas suchen und ein Reading anhaken.") : !g.l ? T("Bitte einen Namen eingeben.") :
+        bad ? T("Noch offen: Was soll gemeldet werden bei ")+bad.e.r+"?" : "";
+      if(err) { e.preventDefault(); $(f).find(".tl-mgerr").text(err)[0].scrollIntoView({ block:"nearest" }); return; }
+      // was jetzt da ist und nicht gemeldet wird, gilt als ok; spaeter auftauchende Werte werden nachgefragt
+      A.forEach(function(it, i){
+        var x = it.e;
+        if(it.D) {
+          x.k = S[i].t.map(function(t){ return t[0]; }).filter(function(v){ return !mgHas(x.b, v); }).concat((x.k || []).filter(function(v){ return !S[i].t.some(function(t){ return mgHas([v], t[0]); }) && !mgHas(x.b, v); })).slice(0, 40);
+          if(S[i].t.length > 12) { x.f = "1"; x.k = []; } else delete x.f;       // zu viele verschiedene Werte (Datum, Text)
+        }
+      });
+      g.rs = A.map(function(it){ return it.e; });
+      if(!(g.x || []).length) delete g.x;
+    });
+    icon(); drawSel(); prev();
+    if(sel.length) mgAsk(sel.map(function(it){ return it.e; }), function(L){
+      if(!L) return;
+      var was = sel.slice();
+      was.forEach(function(it){ it.D = {}; });
+      L.forEach(function(x){ if(was[x[0]]) was[x[0]].D[x[1]] = x[2]; });
+      drawSel(); prev();
+    });
+    if(!g0) q.trigger("focus");
+  }
+
   function alHeight() {
     var e = $("#tl-alarm")[0];
     document.documentElement.style.setProperty("--tl-alh", (e ? e.offsetHeight : 0)+"px");
@@ -6103,6 +6618,8 @@ var tl = (function($){
         sec(T("Kopfzeile"))+
         swi("clock", T("Uhr"), T("Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile."))+
         hdrSettings(s)+
+        '<div class="tl-field"><span class="tl-lh">'+T("Meldegruppen")+'<small>'+T("z.B. 4 Fenster auf")+'</small></span><div class="tl-mgs"></div>'+
+          '<button type="button" class="tl-btn" data-mgnew>+ '+T("Meldegruppe")+'</button></div>'+
         swi("wx", T("Wetter"), T("Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t."))+
         '<div class="tl-wxset"'+(s.wx ? '' : ' hidden')+'>'+
           T('<label>Wetterger\u00e4t <small>z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA</small>')+
@@ -6186,7 +6703,9 @@ var tl = (function($){
         '<hr>'+
         sec(T("Funktionen <small>gilt sofort, nur in diesem Browser</small>"))+
         // Reihenfolge wie oben in der Kopfzeile von links nach rechts, danach was dort keinen Knopf hat
-        chk("tl_cmdline", T("Befehlszeile oben anzeigen"), cfg.s.cmdline !== false)+
+        '<div class="tl-row tl-mid">'+chk("tl_cmdline", T("Befehlszeile oben anzeigen"), cfg.s.cmdline !== false)+
+          '<span class="tl-chbtn"><button type="button" class="tl-btn" data-cmdhist></button>'+
+          '<button type="button" class="tl-btn" data-cmdedit title="'+T("Verlauf bearbeiten")+'" aria-label="'+T("Verlauf bearbeiten")+'">'+ic("pencil")+'</button></span></div>'+
         chk("showMicro",     T("Mikrofon / Spracheingabe (STT)"))+
         chk("showSpeaker",   T("Lautsprecher (Audio-Ausgabe)"))+
         chk("tl_fs", T("Vollbild-Knopf oben anzeigen"))+
@@ -6253,6 +6772,14 @@ var tl = (function($){
     if(inl) $(f).children(".tl-card").wrapAll('<div class="tl-cards"></div>');   // Seite: Karten in Spalten
     bindDashSettings(f, d);
     bindHdrSettings(f, function(){ read(); });
+    var mgs = $.isArray(s.mg) ? s.mg.slice() : [], mgShow = function(){ $(f).find(".tl-mgs").html(mgRows(mgs)); };
+    mgShow();
+    $(f).on("tlmg", mgShow).on("click", "[data-mgnew]", function(){ mgEdit(null, function(g){ mgs = mgs.concat(g); mgShow(); read(); }); })
+        .on("click", "[data-mgedit]", function(){
+          var i = +$(this).closest("[data-mgi]").attr("data-mgi");
+          mgEdit(mgs[i], function(g){ mgs = mgs.slice(); mgs[i] = g; mgShow(); read(); });
+        })
+        .on("click", "[data-mgdel]", function(){ var i = +$(this).closest("[data-mgi]").attr("data-mgi"); mgs = mgs.filter(function(x, j){ return j != i; }); mgShow(); read(); });
     Voice.bindCard(f);
     f.theme.value = s.theme; f.lang.value = s.lang == "en" ? "en" : "de";
     f.pal.value = PALS[s.pal] ? s.pal : ""; f.pall.value = s.pall || ""; f.pald.value = s.pald || "";
@@ -6270,7 +6797,7 @@ var tl = (function($){
         theme: f.theme.value, lang: f.lang.value, pal: f.pal.value, pall: f.pall.value, pald: f.pald.value, accent: f.accent.value, cmds: f.cmds.checked, fhemIcons: f.fhemIcons.checked,
         onhl: f.onhl.checked,
         layout: f.layout.value, fit: f.fit.value, mw: f.mw.value, mwrap: f.mwrap.value, glock: f.glock.checked, hinv: f.hinv.checked,
-        clock: f.clock.checked, hdr: hdrRead(f), wx: f.wx.checked, cmdline: cfg.s.cmdline !== false,   // nur noch Vorgabe, geschaltet wird je Browser (tl_cmdline)
+        clock: f.clock.checked, hdr: hdrRead(f), mg: mgs, wx: f.wx.checked, cmdline: cfg.s.cmdline !== false,   // nur noch Vorgabe, geschaltet wird je Browser (tl_cmdline)
        
         wxdev: $.trim(f.wxdev.value), wxtemp: $.trim(f.wxtemp.value) || "temperature", wxcond: $.trim(f.wxcond.value) || "icon",
         min: +f.min.value, rowh: +f.rowh.value, gap: +f.gap.value, radius: +f.radius.value,
@@ -6356,6 +6883,13 @@ var tl = (function($){
     };
     $(f).on("click", "[data-rst]", function(e){ e.preventDefault(); setDef($(this).attr("data-rst")); read(); });
     $(f).on("click", "[data-motion]", function(){ Motion.dialog(); });
+    var histBtn = function(){
+      var n = CmdHist.count();
+      $(f).find("[data-cmdhist]").text(T("Verlauf l\u00f6schen")+" ("+n+")").prop("disabled", !n);
+    };
+    histBtn();
+    $(f).on("click", "[data-cmdhist]", function(){ CmdHist.clear(); histBtn(); })
+        .on("click", "[data-cmdedit]", function(){ CmdHist.dialog(histBtn); });
     $(f).on("click", "[data-speaktest]", function(){ Voice.test(T("Hallo, hier spricht FHEM.")); });
     $(f).on("click", ".tl-sw:not([data-tx])", function(){ f.accent.value = $(this).attr("data-col"); read(); });
     // Umzug: Export als Datei oder Text, Import mit Vorschau
@@ -6454,7 +6988,8 @@ var tl = (function($){
   // ist unsere: pointer-events:none am <select> verhindert die Liste des Browsers (auch am Handy), der Tipp landet auf der
   // Zelle dahinter und wird hier zugeordnet. Auswahl = value setzen + "change", wie beim Bedienen von Hand.
   var DD = (function(){
-    var box = null, sel = null, kb = false, typed = "", typT = null, SELQ = "select:not([multiple]):not([size])";
+    var box = null, sel = null, kb = false, typed = "", typT = null, SELQ = "select:not([multiple]):not([size])",
+        HOST = "tr.tl-tile,div.ui-dialog";                    // Kachel oder FHEM-Popup (popup-Widget: die Schalter wandern hinein)
     function hit(tr, x, y) {
       return $(tr).find(SELQ).filter(function(){
         var q = this.getBoundingClientRect();
@@ -6475,6 +7010,7 @@ var tl = (function($){
       box.remove(); $("#tl-ddbg").remove(); box = null; sel = null;
       $(s0).removeClass("tl-ddopen");
       if(kb && s0.isConnected) s0.focus({ preventScroll:true });
+      else $(s0).closest("div.ui-dialog").trigger("focus");  // Popup: Esc schliesst es weiterhin
     }
     function pick(el) {
       var s0 = sel, i = +el.getAttribute("data-i");
@@ -6495,7 +7031,8 @@ var tl = (function($){
       close();
       if(!s.options.length) return;
       sel = s; kb = !!byKey;
-      var sheet = window.innerWidth <= 600, name = $(s).closest("tr.tl-tile").find(".tl-title").first().text(), h = "", grp = null;
+      var sheet = window.innerWidth <= 600, dlg = $(s).closest("div.ui-dialog"), h = "", grp = null;
+      var name = dlg.length ? $.trim($(s).closest("tr").children("td").first().find(".col1").text()) : $(s).closest("tr.tl-tile").find(".tl-title").first().text();
       $.each(s.options, function(i, o){
         if(o.hidden) return;
         var g = o.parentNode.tagName == "OPTGROUP" ? o.parentNode.label : null, on = i == s.selectedIndex;
@@ -6508,11 +7045,16 @@ var tl = (function($){
       box = $('<div id="tl-dd"'+(sheet ? ' class="tl-ddsheet"' : '')+'>'+(sheet ? '<div class="tl-ddh">'+esc(name)+'</div>' : '')+
         (find ? '<input type="search" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="tl-ddl" aria-activedescendant="" placeholder="'+T("Suchen \u2026")+'" aria-label="'+T("Suchen \u2026")+'">' : '')+
         '<div id="tl-ddl" class="tl-ddl" role="listbox" tabindex="-1"'+(find ? '' : ' aria-activedescendant=""')+' aria-label="'+esc(name)+'">'+h+'</div></div>');
-      if(sheet) $('<div id="tl-ddbg"></div>').appendTo("body").on("click", close);
-      box.appendTo("body");
+      // Popup liegt ueber der Seite (evtl. in einem modalen Fenster von uns): Liste darueber
+      var par = $(s).closest("dialog[open]")[0] || document.body;
+      if(sheet) $('<div id="tl-ddbg"></div>').toggleClass("tl-ddtop", !!dlg.length).appendTo(par).on("click", close);
+      box.toggleClass("tl-ddtop", !!dlg.length).appendTo(par);
+      box.on("focusin", function(e){ e.stopPropagation(); });   // jQuery-UI holt den Fokus sonst ins Popup zurueck
       $(s).addClass("tl-ddopen");
       if(!sheet) {                                          // unter die Linie, bei wenig Platz darueber
-        var q = s.getBoundingClientRect(), W = document.documentElement.clientWidth, H = window.innerHeight;
+        var q = s.getBoundingClientRect(), H = window.innerHeight;
+        // ohne den Streifen, den der Browser rechts fuer den Scrollbalken freihaelt
+        var W = Math.min(document.documentElement.clientWidth, Math.round(document.body.getBoundingClientRect().right));
         var w = Math.min(W - 16, Math.max(q.width, 180, Math.min(360, box[0].offsetWidth))), dn = H - q.bottom - 14, up = q.top - 14;
         var top = dn >= Math.min(box[0].offsetHeight, 220) || dn >= up;
         box.css({ width:w, left:Math.max(8, Math.min(W - w - 8, q.left)), maxHeight:Math.min(420, top ? dn : up) });
@@ -6543,19 +7085,19 @@ var tl = (function($){
       $("body").addClass("tl-dd");
       document.addEventListener("click", function(e){
         if($("body").hasClass("tl-editing") || !e.target.closest) return;
-        var tr = e.target.closest("tr.tl-tile");
+        var tr = e.target.closest(HOST);
         if(!tr || e.target.closest("a,button,input,textarea,label")) return;
         var s = hit(tr, e.clientX, e.clientY);
         if(s) { e.preventDefault(); e.stopPropagation(); open(s); }
       }, true);
       document.addEventListener("keydown", function(e){     // Tastatur: das <select> selbst hat den Fokus
         var t = e.target;
-        if(box || !t.matches || !t.matches("tr.tl-tile "+SELQ) || $("body").hasClass("tl-editing")) return;
+        if(box || !t.matches || !($(t).is(SELQ) && t.closest(HOST)) || $("body").hasClass("tl-editing")) return;
         if(e.key == "Enter" || e.key == " " || e.key == "F4" || (e.altKey && /^Arrow(Down|Up)$/.test(e.key))) {
           e.preventDefault(); e.stopPropagation(); open(t, true);
         }
       }, true);
-      document.addEventListener("pointerdown", function(e){ if(box && !$(e.target).closest("#tl-dd,#tl-ddbg").length && !(sel && e.target.closest && e.target.closest("tr.tl-tile") && hit(e.target.closest("tr.tl-tile"), e.clientX, e.clientY) === sel)) { kb = false; close(); } }, true);
+      document.addEventListener("pointerdown", function(e){ if(box && !$(e.target).closest("#tl-dd,#tl-ddbg").length && !(sel && e.target.closest && e.target.closest(HOST) && hit(e.target.closest(HOST), e.clientX, e.clientY) === sel)) { kb = false; close(); } }, true);
       window.addEventListener("scroll", function(e){ if(box && !box.hasClass("tl-ddsheet") && !(e.target.nodeType == 1 && box[0].contains(e.target))) { kb = false; close(); } }, true);
       var w0 = window.innerWidth;
       $(window).on("resize", function(){ if(window.innerWidth != w0) { w0 = window.innerWidth; kb = false; close(); } });
