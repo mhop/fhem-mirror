@@ -608,6 +608,12 @@ sub TCM_Read($) {
           $hash->{TRANSMIT_FAILED} = $transmitFailed[hex($messageData)];
           DoTrigger($name, "EVENT: TRANSMIT_FAILED: $hash->{TRANSMIT_FAILED}");
           Log3 $name, 2, "TCM $name EVENT TRANSMIT_FAILED: $hash->{TRANSMIT_FAILED}";
+        } elsif (hex($eventCode) == 8) {
+          # CO_TX_DONE
+          $hash->{TX_DONE} = gettimeofday();
+        } elsif (hex($eventCode) == 9) {
+          # CO_LRN_MODE_DISABLED
+          $hash->{LRN_MODE} = "disabled";
         } else {
         }
 
@@ -1272,6 +1278,12 @@ sub TCM_ReadAnswer($$) {
             my @transmitFailed = ('CSMA_failed', 'no_ack_received');
             $hash->{TRANSMIT_FAILED} = $transmitFailed[hex($messageData)];
             Log3 $name, 2, "TCM $name EVENT TRANSMIT_FAILED: $hash->{TRANSMIT_FAILED}";
+          } elsif (hex($eventCode) == 8) {
+            # CO_TX_DONE
+            $hash->{TX_DONE} = gettimeofday();
+          } elsif (hex($eventCode) == 9) {
+            # CO_LRN_MODE_DISABLED
+            $hash->{LRN_MODE} = "disabled";
           }
           $data = $rest;
           $hash->{PARTIAL} = $rest;
