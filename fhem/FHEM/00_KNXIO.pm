@@ -98,6 +98,11 @@
 #            additional Log msg on 'routing busy' - Mode M
 #            modify open mode M
 #            change use statements (Perl 5.40 Warning)
+# 30/12/2026 cmd-ref update
+#            _openDev: remove ::TcpServer_SetLoopbackMode as already done in ::TcpServer_MCastAdd, modify errmsgs
+#            add 0x20b - search request extended to _ReadM
+#            mode H - improve error-handling (avoid lost msgs on timeout/short NW-errors/fhem blocking) - send next msg only after tunnel-ack of previous msg (flag WAITACK)
+#            before: same seqcntr was used twice when fhem was busy > 70ms, gateway silently dropped the 2nd msg
 
 
 package KNXIO; ## no critic 'package'
@@ -107,9 +112,9 @@ use warnings;
 use IO::Socket;
 use English qw(-no_match_vars);
 use Time::HiRes qw(time);
-use DevIo; # qw(DevIo_OpenDev DevIo_SimpleWrite DevIo_SimpleRead DevIo_CloseDev DevIo_Disconnected DevIo_IsOpen);
-use TcpServerUtils; # qw(TcpServer_Open TcpServer_SetLoopbackMode TcpServer_MCastAdd TcpServer_MCastRemove TcpServer_MCastSend TcpServer_MCastRecv TcpServer_Close);
-use HttpUtils; # qw(HttpUtils_gethostbyname ip2str);
+use DevIo;
+use TcpServerUtils;        # multicast support
+use HttpUtils;             # DNS resolve
 use GPUtils qw(GP_Import); # Package Helper Fn
 
 ### perlcritic parameters
@@ -366,7 +371,7 @@ sub KNXIO_ReadM {
 	if ($header != 0x0610 ) {
 		KNXIO_Log ($name, 1, 'invalid header size or version');
 		$hash->{PARTIAL} = undef; # delete all we have so far
-#		KNXIO_disconnect($hash); #?
+##		KNXIO_disconnect($hash); #?
 		return;
 	}
 	if (length($buf) < $total_length) {  #  6 Byte header + min 11 Byte data
@@ -398,6 +403,9 @@ sub KNXIO_ReadM {
 	}
 	elsif ($header_routing == 0x0201) { # search request
 		KNXIO_Log ($name, 4, 'a search-request packet was received');
+	}
+	elsif ($header_routing == 0x020B) { # search request extended
+		KNXIO_Log ($name, 4, 'a search-request-extended packet was received');
 	}
 	else {
 		KNXIO_Log ($name, 4, q{a packet with unsupported service type } .
@@ -463,14 +471,16 @@ sub KNXIO_ReadH {
 		my $phyaddr = unpack('x18n',$buf);
 		$hash->{PhyAddr} = KNXIO_addr2hex($phyaddr,2); # correct Phyaddr.
 
+		delete $hash->{KNXIOhelper}->{WAITACK}; # tunnel is open, sending allowed
 		KNXIO_handleConn($hash);
 		$hash->{KNXIOhelper}->{SEQUENCECNTR} = 0;
+		KNXIO_Write2($hash); # send msgs queued during reconnect
 		main::InternalTimer(Time::HiRes::time() + 60, \&KNXIO_keepAlive, $hash); # start keepalive
 		return;
 	   },
 	   0x0207 => sub { # ConnectionState request - should not occur: Client->Server msg
 		my ($ip0,$ip1,$ip2,$ip3,$port) = unpack('x10CCCCn',$buf);
-		KNXIO_Log ($name, 3, 'ConnectionStateRequest received from IP ' . $ip0 . q{.}  . $ip1 . q{.} . $ip2 . q{.} . $ip3 . q{:} . $port . ' - ignored');
+		KNXIO_Log ($name, 4, 'ConnectionStateRequest received from IP ' . $ip0 . q{.}  . $ip1 . q{.} . $ip2 . q{.} . $ip3 . q{:} . $port . ' - ignored');
 		return;
 	   },
 	   0x0208 => sub { # ConnectionState response
@@ -495,6 +505,7 @@ sub KNXIO_ReadH {
 		return $msg;
 	   },
 	   0x020A => sub { # Disconnect response
+		return if (($hash->{KNXIOhelper}->{WAITACK} // 0) != 2); # 2nd response, already reconnecting
 		KNXIO_Log ($name, 4, q{DisconnectResponse received - sending connrequest});
 		($ccid,$errcode) = unpack('x6CC',$buf);
 		if ($errcode > 0) {
@@ -503,6 +514,10 @@ sub KNXIO_ReadH {
 		}
 		$msg = KNXIO_prepareConnRequ($hash);
 		return $msg;
+	   },
+	   0x020B => sub { # search request extended  - should not occur: Client->Server msg
+		KNXIO_Log ($name, 4, 'a search-request-extended packet was received');
+		return;
 	   },
 	   0x0420 => sub { # Tunnel request
 		($ccid,$rxseqcntr) = unpack('x7CC',$buf);
@@ -546,9 +561,16 @@ sub KNXIO_ReadH {
 			KNXIO_Log ($name, 3, qq{Tunneling Ack received CCID=$ccid seqcntrTx=$txseqcntr Status=} . KNXIO_errCodes($errcode));
 #what next ?
 		}
-		$hash->{KNXIOhelper}->{SEQUENCECNTR_W} = ($txseqcntr + 1) % 256;
+#		$hash->{KNXIOhelper}->{SEQUENCECNTR_W} = ($txseqcntr + 1) % 256;
 		KNXIO_Debug ($name, 1, q{Tunnel ack received seqcntrTx=} . $txseqcntr);
+		# ignore late/duplicate acks, e.g. after a resend
+		return if ($txseqcntr != ($hash->{KNXIOhelper}->{SEQUENCECNTR_W} // $txseqcntr));
+		return if (($hash->{KNXIOhelper}->{WAITACK} // 0) == 2); # too late, disconnect request already sent
+		$hash->{KNXIOhelper}->{SEQUENCECNTR_W} = ($txseqcntr + 1) % 256;
 		main::RemoveInternalTimer($hash,\&KNXIO_TunnelRequestTO); # all ok, stop timer
+		# release next msg - if rate limit is still active, the Write2-timer will do it
+		delete $hash->{KNXIOhelper}->{WAITACK};
+		if (($hash->{KNXIOhelper}->{nextWrite} // 0) <= Time::HiRes::time()) {KNXIO_Write2($hash);}
 		return;
 	   },
 	); # %resIDs
@@ -664,6 +686,9 @@ sub KNXIO_Write2 {
 		return;
 	}
 
+	# previous msg not yet acked - msg stays in queue, ack or reconnect will trigger sending
+	return if ($hash->{model} eq 'H' && exists($hash->{KNXIOhelper}->{WAITACK}));
+
 	$hash->{KNXIOhelper}->{nextWrite} = $timenow + $adddelay;
 	my $msg = shift(@{$hash->{KNXIOhelper}->{FIFOW}});
 
@@ -672,9 +697,13 @@ sub KNXIO_Write2 {
 	my $gadoffset; # offset to gad in msg - debug only
 	my $dataoffset; # offset to data in msg - debug only
 	if ($mode eq 'H') {
-		# replace sequence counterW
-		substr($msg,8,1) = pack('C',$hash->{KNXIOhelper}->{SEQUENCECNTR_W}); ## no critic (BuiltinFunctions::ProhibitLvalueSubstr)
+		# replace sequence counterW and CCID - may have changed...
+###		substr($msg,8,1) = pack('C',$hash->{KNXIOhelper}->{SEQUENCECNTR_W}); ## no critic (BuiltinFunctions::ProhibitLvalueSubstr)
 ##		$msg = substr($msg,0,8) . pack('C',$hash->{KNXIOhelper}->{SEQUENCECNTR_W}) . substr($msg,9); # w.o. LvalueSubstr PBP !
+###		substr($msg,7,1) = pack('C',$hash->{KNXIOhelper}->{CCID}); ## no critic (BuiltinFunctions::ProhibitLvalueSubstr) # CCID may have changed while queued 
+		substr($msg,7,2) = pack('CC',$hash->{KNXIOhelper}->{CCID},$hash->{KNXIOhelper}->{SEQUENCECNTR_W}); ## no critic (BuiltinFunctions::ProhibitLvalueSubstr)
+
+		$hash->{KNXIOhelper}->{WAITACK} = 1;
 
 		$ret = ::DevIo_SimpleWrite($hash,$msg,0);
 
@@ -830,7 +859,7 @@ sub KNXIO_gethostbyname_Cb {
 }
 
 ### called from define - after init_complete
-### return undef on success
+### return undef on success, errmsg (only for defmod) on error
 sub KNXIO_openDev {
 	my $hash = shift;
 	my $name = $hash->{NAME};
@@ -852,49 +881,44 @@ sub KNXIO_openDev {
 	my $ret = undef; # result
 	delete $hash->{stacktrace}; # clean start
 
-	if ($mode eq q{M}) { ### multicast support via TcpServerUtils
+	### multicast support via TcpServerUtils
+	if ($mode eq q{M}) {
 		delete $hash->{TCPDev}; # devio ?
 		$ret = ::TcpServer_Open($hash, $port, $host, 1);
 		if (defined($ret)) { # error
 			if(!$reopen) {KNXIO_Log ($name, 2, qq{can't connect: $ret});}
-#			return qq{KNXIO_openDev ($name): can't connect: $ret};
-			$ret = qq{KNXIO_openDev ($name): can't connect: $ret};
+			$ret = qq{can't connect: $ret};
 		}
 		else {
 			$ret = ::TcpServer_MCastAdd($hash,$host);
 			if (defined($ret)) { # error
-				KNXIO_Log ($name, 2, qq{MC add failed: $ret});
-#				return qq{KNXIO_openDev ($name): MC add failed: $ret};
-				$ret = qq{KNXIO_openDev ($name): MC add failed: $ret};
+				$ret = qq{MC add failed: $ret};
 			}
 		}
 		if (!defined($ret)) { # all ok
-			::TcpServer_SetLoopbackMode($hash,0); # disable loopback
-
 			delete $hash->{NEXT_OPEN};
 			delete $readyfnlist{"$name.$param"};
 			$ret = KNXIO_init($hash);
 		}
 	}
 
-	if ($mode eq q{S}) { ### socket mode
+	### socket mode
+	if ($mode eq q{S}) {
 		if (!(-S -r -w $spath) ) {
-			KNXIO_Log ($name, 2, q{Socket not available - (knxd running?)});
-			$ret = qq{KNXIO_openDev ($name): Socket not available - (knxd running?)};
+			$ret = q{Socket not available - (knxd running?)};
 		}
 		else {
 			$ret = ::DevIo_OpenDev($hash,$reopen,\&KNXIO_init); # no callback
 		}
 	}
 
-	if ($mode eq q{H}) { ### host udp
+	### host udp
+	if ($mode eq q{H}) {
 		my $conn = 0;
 		$conn = IO::Socket::INET->new(PeerAddr => "$host:$port", Type => SOCK_DGRAM, Proto => 'udp', Reuse => 1);
 		if (!($conn)) {
-			if(!$reopen) {KNXIO_Log ($name, 2, qq{can't connect: $ERRNO});}
 			KNXIO_disconnect($hash);
 			main::readingsSingleUpdate($hash, 'state', 'disconnected', 1);
-#			return;
 			$ret = qq{can't connect: $ERRNO};
 		}
 		else {
@@ -912,16 +936,18 @@ sub KNXIO_openDev {
 		}
 	}
 
-	if ($mode eq q{T}) { ### tunneling TCP
+	### tunneling TCP
+	if ($mode eq q{T}) {
 		$ret = ::DevIo_OpenDev($hash,$reopen,\&KNXIO_init,\&KNXIO_callback);
 	}
 
 	if (defined($ret) && $ret) {
-		KNXIO_Log ($name, 1, q{Cannot open device - ignoring it});
+		KNXIO_Log ($name, 1, q{Cannot open device: } . $ret . q{ - ignoring it});
 		KNXIO_closeDev($hash);
+		return qq{KNXIO_openDev ($name): $ret};
 	}
 
-	return $ret;
+	return;
 }
 
 ### wait for DNS answer
@@ -1050,6 +1076,8 @@ sub KNXIO_prepareConnRequ {
 	my $connreq = pack('nnn',0x0610,0x0205,0x1A) . $hpais . $hpaid . $ctype;
 	$hash->{KNXIOhelper}->{SEQUENCECNTR} = 0; # read requests
 	$hash->{KNXIOhelper}->{SEQUENCECNTR_W} = 0; # write requests
+	$hash->{KNXIOhelper}->{WAITACK} = 1; # hold msgs until connect response
+	main::RemoveInternalTimer($hash,\&KNXIO_TunnelRequestTO); # belongs to old connection
 	main::RemoveInternalTimer($hash,\&KNXIO_keepAliveTO); # reset timeout timer
 	main::RemoveInternalTimer($hash,\&KNXIO_keepAlive);
 	main::InternalTimer(Time::HiRes::time() + 2, \&KNXIO_openTO, $hash);
@@ -1152,6 +1180,7 @@ sub KNXIO_closeDev {
 #NO!	delete $hash->{'.CCID'};
 	delete $hash->{KNXIOhelper}->{SEQUENCECNTR};
 	delete $hash->{KNXIOhelper}->{SEQUENCECNTR_W};
+	delete $hash->{KNXIOhelper}->{WAITACK};
 
 	main::RemoveInternalTimer($hash);
 
@@ -1356,6 +1385,8 @@ sub KNXIO_TunnelRequestTO {
 	my $hpai = pack('nCCCCn',(0x0801,0,0,0,0,0));
 	my $msg = pack('nnnCC',(0x0610,0x0209,16,$hash->{KNXIOhelper}->{CCID},0)) . $hpai;
 	::DevIo_SimpleWrite($hash,$msg,0);
+	$hash->{KNXIOhelper}->{WAITACK} = 2; # wait for disconnect response
+	main::InternalTimer(Time::HiRes::time() + 1.5, \&KNXIO_TunnelRequestTO, $hash); # repeat until disco response or keepAliveTO
 	return;
 }
 
@@ -1519,9 +1550,9 @@ __END__
 
 Suggested parameters for KNXD (Version &gt;= 0.14.30), with systemd&colon;
     KNXD_OPTS="-e 0.0.50 -E 0.0.51&colon;8 -D -T -S -b ip&colon;"                 # knxd acts as multicast client - do NOT use -R !
-    KNXD_OPTS="-e 0.0.50 -E 0.0.51&colon;8 -D -T -R -S -b ipt&colon;192.168.xx.yy"           # connect to a knx-router with ip-addr
-    KNXD_OPTS="-e 0.0.50 -E 0.0.51&colon;8 -D -T -R -S -single -b tpuarts&colon;/dev/ttyxxx" # connect to a serial/USB KNX GW  
-  The -e and -E parameters must match the definitions in the KNX-router (set by ETS)!
+    KNXD_OPTS="-e 0.0.50 -E 0.0.51&colon;8 -D -T -R -S -b ipt&colon;192.168.xx.yy"             # connect to a knx-router with ip-addr
+    KNXD_OPTS="-e 0.0.50 -E 0.0.51&colon;8 -D -T -R -S -B single -b tpuarts&colon;/dev/ttyxxx" # connect to a serial/USB KNX GW  
+  The -e and -E parameters have to match the definitions in the KNX-router (set by ETS) or KNXD!
 </code></pre> 
 </li>
 
