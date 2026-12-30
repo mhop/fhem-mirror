@@ -49,6 +49,7 @@ sub Installer_Initialize {
   $modHash->{NotifyFn} = 'FHEM::Installer::Notify';
   $modHash->{UndefFn}  = 'FHEM::Installer::Undef';
   $modHash->{AttrFn}   = 'FHEM::Installer::Attr';
+  $modHash->{ShutdownFn} = 'FHEM::Installer::Shutdown';
 
   my @attrs = (
       'disable:1,0',
@@ -163,6 +164,10 @@ use constant {
   POLLINTERVAL              => 1,                                                               # Sekunden zwischen Abfragen des Subprozesses
   UPDATEINTERVAL            => 14400,                                                           # Sekunden zwischen zwei Update-Checks (4 Stunden)
   BUILDLOGMAXBYTES          => 65536,                                                           # maximale Größe des angezeigten build.log (Ende der Datei)
+  EXTTIMEOUT                => 600,                                                             # externe Programme: Standard-Timeout in Sekunden
+  EXTTIMEOUTMAX             => 3600,                                                            # externe Programme: maximaler Timeout in Sekunden
+  EXTMAXOUTPUT              => 262144,                                                          # externe Programme: max. Bytes je Ausgabekanal (das Ende bleibt erhalten)
+  EXTKILLGRACE              => 5,                                                               # Sekunden zwischen SIGTERM und SIGKILL nach Timeout
   CONTAINSINLINEMAX         => 3,                                                               # bis zu dieser Anzahl werden enthaltene Module ohne Aufklappen angezeigt (0 = immer einklappen)
 };
 
@@ -285,15 +290,29 @@ sub Undef {
 
   my $name = $hash->{NAME};
 
+  AbortExternal ($hash);                                    # externen Auftrag abbrechen, Callback erhält aborted=1
+
+  # Ein laufendes CPAN Kommando nicht abbrechen und nicht darauf warten (würde FHEM blockieren).
+  # Der Kindprozess arbeitet zu Ende, sein Ergebnis wird verworfen.
   if (exists $hash->{".fhem"}{subprocess}) {
-      my $subprocess = $hash->{".fhem"}{subprocess};
-      $subprocess->terminate();
-      $subprocess->wait();
+      Log3 ($name, 2, "Installer ($name) - running command is finished in background, its result is discarded");
+      CleanSubprocess ($hash);                              # schließt das Socket und gibt das Device bei modify wieder frei
   }
 
   RemoveInternalTimer ($hash);
 
   delete $modules{$hash->{TYPE}}{defptr}{localhost};
+
+return;
+}
+
+###############################################################
+#                       Shutdown
+###############################################################
+sub Shutdown {
+  my $hash = shift;
+
+  AbortExternal ($hash);                                    # sonst läuft das externe Programm nach FHEM Ende weiter
 
 return;
 }
@@ -308,7 +327,7 @@ sub Attr {
 
   if ($attrName eq 'disable') {
       if ($cmd eq 'set' && $attrVal eq '1') {
-          RemoveInternalTimer  ($hash);
+          RemoveInternalTimer  ($hash, 'FHEM::Installer::ProcessUpdateTimer');   # PollChild läuft weiter
           readingsSingleUpdate ($hash, 'state', 'disabled', 1);
           Log3 ($name, 3, "Installer ($name) - disabled");
       }
@@ -438,8 +457,12 @@ sub Set {
   my $ret;
   
   # nur ein Hintergrundkommando gleichzeitig
-  if (exists $hash->{".fhem"}{subprocess} && $opt =~ /^(?:outdatedperl|statusrequest|updateperl|installperl|uninstallperl|zzimportperllist)$/) {
-      return "Another command ('".($inst->{cmd} // '?')."') is still in progress, please wait until it has finished.";
+  if ($opt =~ /^(?:outdatedperl|statusrequest|updateperl|installperl|uninstallperl|zzimportperllist)$/) {
+      return "Another command ('".($inst->{cmd} // '?')."') is still in progress, please wait until it has finished."
+        if(exists $hash->{".fhem"}{subprocess});
+
+      return "An external program is still running, please wait until it has finished."
+        if(exists $hash->{".fhem"}{external});
   }
 
   if ($opt eq 'outdatedperl') {
@@ -1047,14 +1070,14 @@ sub ProcessUpdateTimer {
 
   my $name = $hash->{NAME};
 
-  RemoveInternalTimer ($hash);
+  RemoveInternalTimer ($hash, 'FHEM::Installer::ProcessUpdateTimer');         # PollChild Timer nicht löschen
   InternalTimer(gettimeofday() + UPDATEINTERVAL, 'FHEM::Installer::ProcessUpdateTimer', $hash, 0);
 
   Log3 ($name, 4, "Installer ($name) - stateRequestTimer: Call Request Timer");
 
   return if(IsDisabled($name));
 
-  if (exists $hash->{".fhem"}{subprocess}) {
+  if (exists $hash->{".fhem"}{subprocess} || exists $hash->{".fhem"}{external}) {
       Log3 ($name, 2, "Installer ($name) - update in progress, process aborted.");
       return 0;
   }
@@ -1170,6 +1193,262 @@ return;
 }
 
 ####################################################################################################
+#                     Externe Programme (Schnittstelle für andere Module)
+#
+#   FHEM::Installer::ExecuteExternal ($hash, \%spec, $callback)
+#
+#   %spec: executable (absoluter Pfad), arguments (ARRAY), directory, privileged, timeout
+#   Der Callback läuft im Hauptprozess und wird genau einmal mit ($name, \%result) aufgerufen.
+#   Rückgabe: undef = Auftrag gestartet, sonst Fehlertext (der Callback erhält ihn zusätzlich).
+#   Argumente und Ausgaben werden weder geloggt noch in Readings gespeichert.
+####################################################################################################
+sub ExecuteExternal {
+  my ($hash, $spec, $callback) = @_;
+
+  return 'ExecuteExternal: callback must be a CODE reference' if(ref $callback ne 'CODE');
+  return 'ExecuteExternal: invalid Installer device hash'
+    if(ref $hash ne 'HASH' || ($hash->{TYPE} // '') ne 'Installer');
+
+  my $name  = $hash->{NAME};
+  my $error = _CheckExternalSpec ($spec);
+
+  if (!$error) {
+      if    (!$init_done)                           { $error = 'FHEM is not yet initialized' }
+      elsif (IsDisabled ($name))                    { $error = "device $name is disabled" }
+      elsif ($hash->{".fhem"}{externalBlocked})     { $error = "device $name is being removed" }
+      elsif (exists $hash->{".fhem"}{external}
+            || exists $hash->{".fhem"}{subprocess}) { $error = 'another job is still in progress' }
+  }
+
+  my ($subprocess, $pid);
+
+  if (!$error) {
+      require "SubProcess.pm";
+
+      $subprocess = SubProcess->new({ onRun => \&SP_executeExternal });
+
+      if ($subprocess) {
+          my @args = @{$spec->{arguments} // []};
+          for my $arg (@args) { utf8::encode($arg) if(utf8::is_utf8($arg)) }
+
+          $subprocess->{external} = {
+              executable => $spec->{executable},
+              arguments  => \@args,
+              directory  => $spec->{directory},
+              timeout    => $spec->{timeout} // EXTTIMEOUT,
+          };
+
+          # SIGTERM blockieren, bis der Kindprozess seinen eigenen Handler gesetzt hat
+          my $block = POSIX::SigSet->new(POSIX::SIGTERM());
+          my $old   = POSIX::SigSet->new();
+
+          POSIX::sigprocmask(POSIX::SIG_BLOCK(), $block, $old);
+          $pid = $subprocess->run();
+          POSIX::sigprocmask(POSIX::SIG_SETMASK(), $old);
+      }
+
+      $error = 'cannot fork background process' unless(defined $pid);
+  }
+
+  if ($error) {                                                                         # Callback asynchron, damit er nie aus ExecuteExternal heraus läuft
+      Log3 ($name, 2, "Installer ($name) - external job rejected: $error");
+
+      my $job = { name => $name, callback => $callback, result => _ExternalResult (startError => $error) };
+      InternalTimer (scalar(gettimeofday()), 'FHEM::Installer::_DeliverExternal', $job, 0);
+
+      return $error;
+  }
+
+  my $start = gettimeofday();
+  my $job   = {
+      name       => $name,
+      hash       => $hash,
+      callback   => $callback,
+      subprocess => $subprocess,
+      pid        => $pid,
+      start      => $start,
+      deadline   => $start + ($spec->{timeout} // EXTTIMEOUT) + EXTKILLGRACE + 30,       # Notbremse falls der Kindprozess hängt
+  };
+
+  require Scalar::Util;
+  Scalar::Util::weaken ($job->{hash});
+
+  $hash->{".fhem"}{external} = $job;
+
+  InternalTimer ($start + POLLINTERVAL, 'FHEM::Installer::PollExternal', $job, 0);      # Timer mit $job als Argument: RemoveInternalTimer($hash) an anderen Stellen trifft ihn nicht
+
+  Log3 ($name, 4, "Installer ($name) - external program $spec->{executable} started (PID= $pid)");
+
+return;
+}
+
+###############################################################
+#   Auftragsdaten prüfen, liefert Fehlertext oder undef
+###############################################################
+sub _CheckExternalSpec {
+  my $spec = shift;
+
+  return 'job specification must be a HASH reference' if(ref $spec ne 'HASH');
+
+  my %known = map { $_ => 1 } qw(executable arguments directory privileged timeout);
+  my @wrong = grep { !$known{$_} } sort keys %{$spec};
+
+  return 'unknown parameter: '.join(', ', @wrong) if(@wrong);
+
+  my ($exe, $args, $dir, $timeout) = @{$spec}{qw(executable arguments directory timeout)};
+
+  return 'privileged execution is not supported yet' if($spec->{privileged});
+
+  return 'executable must be an absolute path to an executable file'
+    if(!defined $exe || ref $exe || $exe !~ m{^/} || $exe =~ /\0/ || !-f $exe || !-x _);
+
+  return 'arguments must be an ARRAY reference'
+    if(defined $args && ref $args ne 'ARRAY');
+
+  return 'arguments must be defined strings without NUL bytes'
+    if(grep { !defined $_ || ref $_ || /\0/ } @{$args // []});
+
+  return 'directory must be an absolute path to an existing directory'
+    if(defined $dir && (ref $dir || $dir !~ m{^/} || $dir =~ /\0/ || !-d $dir));
+
+  return 'timeout must be an integer between 1 and '.EXTTIMEOUTMAX
+    if(defined $timeout && ($timeout !~ /^[0-9]+$/ || $timeout < 1 || $timeout > EXTTIMEOUTMAX));
+
+return;
+}
+
+###############################################################
+#   Einheitliche Ergebnisstruktur
+###############################################################
+sub _ExternalResult {
+  my %set = @_;
+
+return { exitCode => undef, stdout => '', stderr => '', duration => 0, timeout => 0,
+         aborted => 0, signal => undef, startError => undef,
+         stdoutTruncated => 0, stderrTruncated => 0, %set };
+}
+
+###############################################################
+#   Callback genau einmal aufrufen
+###############################################################
+sub _DeliverExternal {
+  my $job = shift;
+
+  my $callback = delete $job->{callback} // return;
+  my $name     = $job->{hash} ? $job->{hash}{NAME} : $job->{name};
+
+  if (!eval { $callback->($name, delete $job->{result}); 1 }) {
+      Log3 ($name, 1, "Installer ($name) - callback of external job died: $@");
+  }
+
+return;
+}
+
+###############################################################
+#   Auftrag abschließen und Ressourcen freigeben
+###############################################################
+sub _FinishExternal {
+  my ($job, $result) = @_;
+
+  RemoveInternalTimer ($job);
+
+  delete $job->{hash}{".fhem"}{external} if($job->{hash});
+  delete $job->{subprocess};                                # schließt auch den Socket
+
+  $job->{result} = $result;
+  _DeliverExternal ($job);
+
+return;
+}
+
+###############################################################
+#   Ergebnis vom Kindprozess lesen, undef = noch keines da
+###############################################################
+sub _ReadExternalResult {
+  my $job = shift;
+
+  my $json = $job->{subprocess}->readFromChild() // return;
+  waitpid ($job->{pid}, 0);
+
+  my $result = eval { decode_json($json) };
+
+return ref $result eq 'HASH' ? $result : _ExternalResult (startError => 'invalid result from child process');
+}
+
+###############################################################
+#   Externen Auftrag auf Ergebnis abfragen
+###############################################################
+sub PollExternal {
+  my $job = shift;
+
+  my $result = _ReadExternalResult ($job);
+
+  if (!$result && waitpid ($job->{pid}, WNOHANG) != 0) {                                # Kindprozess beendet
+      $result = _ReadExternalResult ($job)                                              # Ergebnis kann noch in der Pipe liegen
+             // _ExternalResult (startError => 'child process ended without result',
+                                 duration   => gettimeofday() - $job->{start});
+  }
+
+  if (!$result && gettimeofday() > $job->{deadline}) {
+      _KillExternal ($job);
+      $result = _ExternalResult (timeout => 1, duration => gettimeofday() - $job->{start});
+  }
+
+  if (!$result) {
+      InternalTimer(gettimeofday() + POLLINTERVAL, 'FHEM::Installer::PollExternal', $job, 0);
+      return;
+  }
+
+  _FinishExternal ($job, $result);
+
+return;
+}
+
+###############################################################
+#   Kindprozess beenden. Er beendet bei SIGTERM selbst die
+#   Prozessgruppe des externen Programms.
+#   (SubProcess->terminate sendet HUP, das FHEM nur vormerkt)
+###############################################################
+sub _KillExternal {
+  my $job = shift;
+
+  my $pid = $job->{pid};
+  kill 'TERM', $pid;
+
+  for (1..40) {                                             # max. ca. 2 Sekunden
+      return if(waitpid ($pid, WNOHANG) != 0);
+      select (undef, undef, undef, 0.05);
+  }
+
+  kill 'KILL', $pid;
+  waitpid ($pid, 0);
+
+return;
+}
+
+###############################################################
+#   Laufenden externen Auftrag abbrechen (Undef / Shutdown)
+###############################################################
+sub AbortExternal {
+  my $hash = shift;
+
+  my $job = $hash->{".fhem"}{external} // return;
+
+  local $hash->{".fhem"}{externalBlocked} = 1;              # Callback darf keinen neuen Auftrag starten
+
+  my $result = _ReadExternalResult ($job);                  # evtl. schon fertig
+
+  if (!$result) {
+      _KillExternal ($job);
+      $result = _ExternalResult (aborted => 1, duration => gettimeofday() - $job->{start});
+  }
+
+  _FinishExternal ($job, $result);
+
+return;
+}
+
+####################################################################################################
 #                                       Begin Childprocess
 ####################################################################################################
 ###############################################################
@@ -1231,6 +1510,10 @@ return;
 ###############################################################
 sub SP_onRun {
   my $subprocess = shift;
+
+  # geerbtes Gegenstück des Sockets schließen: verwirft der Parent den Auftrag, schlägt
+  # das Schreiben des Ergebnisses fehl anstatt den Kindprozess zu blockieren
+  close $subprocess->child();
 
   my $response = eval { SP_executeFhemCommand ($subprocess->{installer}) };
 
@@ -1328,6 +1611,148 @@ sub SP_executeFhemCommand {
   }
 
 return $response;
+}
+
+###############################################################
+#   Subprozess: externes Programm ausführen und überwachen
+#   Argumentliste ohne Shell, STDIN geschlossen, eigene
+#   Prozessgruppe, getrennte Erfassung von STDOUT / STDERR
+###############################################################
+sub SP_executeExternal {
+  my $subprocess = shift;
+
+  my ($pid, $stop);
+  local $SIG{TERM} = sub { $stop = 1 };                                            # Abbruch durch den Parent
+  local $SIG{CHLD} = 'DEFAULT';                                                    # FHEM setzt IGNORE -> Exitcode ginge verloren
+  POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), POSIX::SigSet->new(POSIX::SIGTERM()));
+
+  my $result = eval { _RunExternal ($subprocess->{external}, \$pid, \$stop) };
+
+  if (!$result) {
+      kill 'KILL', -$pid if($pid);
+      $result = _ExternalResult (startError => 'error in child process');
+  }
+
+  $subprocess->writeToParent(encode_json ($result));
+
+return;
+}
+
+sub _RunExternal {
+  my ($job, $pidref, $stopref) = @_;
+
+  local $ENV{PATH} = __GetExtendedEnvPath();
+
+  pipe (my $outR, my $outW) or return _ExternalResult (startError => "pipe: $!");
+  pipe (my $errR, my $errW) or return _ExternalResult (startError => "pipe: $!");
+  pipe (my $exR,  my $exW)  or return _ExternalResult (startError => "pipe: $!");   # Startfehler, schließt sich bei exec
+
+  POSIX::_exit(0) if($$stopref);                                                   # Abbruch noch vor dem Programmstart
+
+  my $start = gettimeofday();
+  my $pid   = fork() // return _ExternalResult (startError => "fork: $!");
+
+  if (!$pid) {
+      setpgrp (0, 0);
+      $SIG{$_} = 'DEFAULT' for qw(TERM HUP INT PIPE CHLD USR1 ALRM);               # ignorierte Signale würden vererbt
+
+      my $null = POSIX::open('/dev/null', POSIX::O_RDONLY());
+
+      if (defined $null
+          && defined POSIX::dup2($null, 0)
+          && defined POSIX::dup2(fileno($outW), 1)
+          && defined POSIX::dup2(fileno($errW), 2)
+          && (!defined $job->{directory} || chdir $job->{directory})) {
+          POSIX::close($null) if($null > 2);
+          no warnings 'exec';
+          exec { $job->{executable} } $job->{executable}, @{$job->{arguments}};
+      }
+
+      syswrite ($exW, "$!");
+      POSIX::_exit(127);
+  }
+
+  $$pidref = $pid;
+  setpgrp ($pid, $pid);                                                            # auch im Parent (Race vermeiden)
+  close $_ for ($outW, $errW, $exW);
+
+  my %open = (stdout => $outR, stderr => $errR);
+  my %out  = (stdout => '',    stderr => '');
+  my %cut  = (stdout => 0,     stderr => 0);
+  my ($status, $exited, $killAt);
+  my $timeout = 0;
+
+  while (1) {
+      if ($$stopref) {
+          kill 'KILL', -$pid;
+          POSIX::_exit(0);                                                         # der Parent bildet das Ergebnis selbst
+      }
+
+      my $rin = '';
+      vec ($rin, fileno($_), 1) = 1 for (values %open);
+
+      if (select (my $rout = $rin, undef, undef, 0.2) > 0) {
+          for my $ch (keys %open) {
+              next unless(vec ($rout, fileno($open{$ch}), 1));
+
+              my $buf;
+
+              if (!sysread ($open{$ch}, $buf, 65536)) {
+                  close delete $open{$ch};
+                  next;
+              }
+
+              $out{$ch} .= $buf;
+
+              if (length $out{$ch} > EXTMAXOUTPUT) {
+                  substr ($out{$ch}, 0, length($out{$ch}) - EXTMAXOUTPUT, '');
+                  $cut{$ch} = 1;
+              }
+          }
+      }
+
+      my $now = gettimeofday();
+
+      if (!$exited && waitpid ($pid, WNOHANG) == $pid) {
+          ($status, $exited) = ($?, $now);
+      }
+
+      # nach Programmende höchstens 1 s nachlesen (Hintergrundprozesse halten die Pipes ggf. offen)
+      last if($exited && (!%open || $now - $exited > 1));
+
+      next if($exited);
+
+      if (!$timeout && $now - $start >= $job->{timeout}) {
+          ($timeout, $killAt) = (1, $now + EXTKILLGRACE);
+          kill 'TERM', -$pid;
+      }
+      elsif ($timeout && $now >= $killAt) {
+          kill 'KILL', -$pid;
+      }
+  }
+
+  kill 'KILL', -$pid if($timeout);                                                 # übrig gebliebene Nachfolgeprozesse
+  $$pidref = undef;
+
+  my $startError;
+  $startError = "cannot execute: $startError" if(sysread ($exR, $startError, 1024));
+
+  my $signo  = $status & 127;
+  my @signam = split (' ', $Config{sig_name});
+
+  require Encode;
+
+return _ExternalResult (
+      exitCode        => ($signo || $timeout || $startError) ? undef : $status >> 8,
+      signal          => $signo ? $signam[$signo] : undef,
+      startError      => $startError,
+      timeout         => $timeout,
+      duration        => sprintf ('%.1f', gettimeofday() - $start) + 0,
+      stdout          => Encode::decode('UTF-8', $out{stdout}),
+      stderr          => Encode::decode('UTF-8', $out{stderr}),
+      stdoutTruncated => $cut{stdout},
+      stderrTruncated => $cut{stderr},
+  );
 }
 
 ###############################################################
@@ -1816,6 +2241,9 @@ sub WriteReadings {
       readingsBulkUpdate ($hash, 'state', UpdatablePerlPackages($hash, $name) ? 'updates available' : 'up to date');
   }
 
+  # während des Kommandos deaktiviert: der state bleibt 'disabled'
+  readingsBulkUpdate ($hash, 'state', 'disabled') if(IsDisabled($name));
+
   Event             ($hash, 'FINISH');
   readingsEndUpdate ($hash, 1);
 
@@ -2233,6 +2661,7 @@ sub CreatePrereqsList {
 
           my $linecount  = 1;
           my $importance = ucfirst($mAttr);
+          my @inScope;                                                      # Pakete für den Sammel-Button
 
           for my $item (sort { lc($a) cmp lc($b) } keys %{$items}) {
               my $info    = $items->{$item};
@@ -2254,10 +2683,12 @@ sub CreatePrereqsList {
 
               $found++;
               $count{$mAttr}++;
+              push @inScope, $item;
 
               my $linkitem = $html ? '<a href="https://metacpan.org/pod/'.$item.'" target="_blank">'.$item.'</a>' : $item;
 
-              my $action   = '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' installPerl '.$item.' '.$FW_CSRF
+              my $action   = $area ne 'Perl' ? ''                               # nur für Perl gibt es ein Set-Kommando
+                           : '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' installPerl '.$item.' '.$FW_CSRF
                            . '" title="Click here to trigger installation">Install</a></div>';
 
               my $itemText = $linkitem.($info->{status} eq 'outdated' ? ' (wanted version: '.$info->{version}.')' : '');
@@ -2289,8 +2720,8 @@ sub CreatePrereqsList {
 
           next unless ($linecount > 1);
 
-          if ($html) {
-              my $action = '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' install'.ucfirst($area).' all-'.$mAttr.$FW_CSRF
+          if ($html && $area eq 'Perl') {                                    # nur für Perl gibt es ein Set-Kommando
+              my $action = '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' installPerl '.join(' ', @inScope).$FW_CSRF
                          . '" title="Click here to trigger installation">Install '.$mAttr.' '.ucfirst($area).'</a></div>';
 
               push @ret, ($linecount % 2 == 0 ? $t->{trOpenEven} : $t->{trOpenOdd})
@@ -4672,6 +5103,25 @@ return join($t->{lb}, @notes);
       <tr><td>                              </td><td><ul><b>Cannot execute command asynchronously</b> - the background process could not be started </ul>                                               </td></tr>
     </table>
   </ul>
+  <br>
+  
+  <a id="Installer-external"></a>
+  <b>Interface for external programs</b>
+  <ul>
+    Other modules can run an external program in the background. No shell is involved and STDIN is closed.<br><br>
+    <code>my $err = FHEM::Installer::ExecuteExternal ($installerHash,<br>
+    &nbsp;&nbsp;{ executable =&gt; '/usr/bin/bash', arguments =&gt; \@args, directory =&gt; $dir, privileged =&gt; 0, timeout =&gt; 600 },<br>
+    &nbsp;&nbsp;sub { my ($name, $result) = @_; ... });</code><br><br>
+    <ul>
+      <li><b>executable</b> is required (absolute path). <b>timeout</b> 1..3600 seconds, default 600.</li>
+      <li>Return value: undef if the job was started, otherwise an error text. The callback is called exactly once in both cases.</li>
+      <li><b>\%result</b>: exitCode, signal, startError, timeout, aborted, duration, stdout, stderr, stdoutTruncated, stderrTruncated.</li>
+      <li>stdout / stderr are decoded as UTF-8; only the last 256 KiB of each are kept.</li>
+      <li>Only one job per device (including CPAN commands). <b>privileged =&gt; 1</b> is not supported yet.</li>
+      <li>Arguments and output are neither logged nor stored in readings. Note that arguments are visible in the process list.</li>
+    </ul>
+  </ul>
+  <br>
 
 </ul>
 
@@ -5040,6 +5490,25 @@ return join($t->{lb}, @notes);
       <tr><td>                              </td><td><ul><b>Cannot execute command asynchronously</b> - der Hintergrundprozess konnte nicht gestartet werden </ul>                                          </td></tr>
     </table>
   </ul>
+  <br>
+  
+  <a id="Installer-external"></a>
+  <b>Schnittstelle für externe Programme</b>
+  <ul>
+    Andere Module können ein externes Programm im Hintergrund ausführen. Es ist keine Shell beteiligt, STDIN ist geschlossen.<br><br>
+    <code>my $err = FHEM::Installer::ExecuteExternal ($installerHash,<br>
+    &nbsp;&nbsp;{ executable =&gt; '/usr/bin/bash', arguments =&gt; \@args, directory =&gt; $dir, privileged =&gt; 0, timeout =&gt; 600 },<br>
+    &nbsp;&nbsp;sub { my ($name, $result) = @_; ... });</code><br><br>
+    <ul>
+      <li><b>executable</b> ist erforderlich (absoluter Pfad). <b>timeout</b> 1..3600 Sekunden, Standard 600.</li>
+      <li>Rückgabewert: undef wenn der Auftrag gestartet wurde, sonst ein Fehlertext. Der Callback wird in beiden Fällen genau einmal aufgerufen.</li>
+      <li><b>\%result</b>: exitCode, signal, startError, timeout, aborted, duration, stdout, stderr, stdoutTruncated, stderrTruncated.</li>
+      <li>stdout / stderr werden als UTF-8 dekodiert, je Kanal bleiben nur die letzten 256 KiB erhalten.</li>
+      <li>Je Device läuft nur ein Auftrag (CPAN-Kommandos eingeschlossen). <b>privileged =&gt; 1</b> wird noch nicht unterstützt.</li>
+      <li>Argumente und Ausgaben werden weder geloggt noch in Readings gespeichert. Argumente sind jedoch in der Prozessliste sichtbar.</li>
+    </ul>
+  </ul>
+  <br>
 
 </ul>
 
@@ -5053,7 +5522,7 @@ return join($t->{lb}, @notes);
       "abstract": "Modul zur Installation, Aktualisierung und Deinstallation von (CPAN) Perl-Modulen und zur Verwaltung der Systemvoraussetzungen von FHEM"
     }
   },
-  "version": "v1.5.0",
+  "version": "v1.6.0",
   "release_status": "stable",
   "author": [
     "Julian Pawlowski <julian.pawlowski@gmail.com>",
@@ -5077,6 +5546,7 @@ return join($t->{lb}, @notes);
       "requires": {
         "Data::Dumper": 0,
         "Encode": 0,
+        "Scalar::Util": 0,
         "FHEM": 5.00918623,
         "FHEM::Meta": 0.001006,
         "FHEM::npmjs": 0,
