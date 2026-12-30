@@ -211,6 +211,7 @@
 #              replace GPUtils entries with explicit calls (main::)
 #              remove CODE & UNIT -key/value from dpttypes 
 #              cmd-ref update
+# MH 20261227  fixed bug in KNX_scan, cleanup, performance optimisation
 #
 # todo-4/2024  remove support for oldsyntax cmd's: raw,value,string,rgb
 # todo-5/2026  remove support for attr format
@@ -273,11 +274,9 @@ my $PAT_GAD_SUFFIX = 'nosuffix';
 #pattern for forbidden GAD-Names
 my $PAT_GAD_NONAME = qr/^((?:on|off)(?:-for-timer|-until|-till)?|toggle|blink|raw|rgb|string|value|get|set|listenonly|nosuffix)$/xms; ## no critic (RegularExpressions::ProhibitComplexRegexes)
 #pattern for DPT
-#my $PAT_DPT = qr/^(dpt(?:\d{1,3}|RAW))(?:[.]\d{3,4})?$/mxs; # $1 contains dptxxx or dptRAW wo. subcodes! 
-my $PAT_DPT = qr/dpt(?:\d+(?:[.]\d{3,4})?|RAW)/mxs;
-#my $PAT_DPT = qr/(dpt\d{1,3}(?:[.]\d{3,4})?|dptRAW))(?:[:].*)?$/xms; # $1 contains dptxxx.yyy
+my $PAT_DPT = qr/(dptRAW|dpt\d{1,3})(?:[.](\d{3,4}))?/mxs; # $1 contains dptxxx or dptRAW wo. subcodes!
 #pattern for dpt1 (standard)
-my $PAT_DPT1_PAT = 'on|off|[01]';
+my $PAT_DPT1 = 'on|off|[01]';
 #pattern for date
 my $PAT_DATEdm = qr/^(3[01]|[1-2]\d|0?[1-9])[.](1[0-2]|0?[1-9])/ixms; # day/month
 my $PAT_DATE19 = qr/$PAT_DATEdm[.]((?:19|20|)\d{2}|21[0-4]\d|215[0-5])/xms; # dpt19 year range: 1900-2155 !
@@ -296,33 +295,33 @@ my $PAT_DPT16_CLR = qr/>CLR</ixms;
 #if setlist is not supplied and non-numeric min/max values are given, a dropdown list is shown.
 my %dpttypes = (
 	#Binary value
-	'dpt1'     => {PATTERN=>qr/($PAT_DPT1_PAT)/ixms, MIN=>'off', MAX=>'on', SETLIST=>'on,off,toggle',
+	'dpt1'     => {PATTERN=>qr/($PAT_DPT1)/ixms, MIN=>'off', MAX=>'on', SETLIST=>'on,off,toggle',
 	               DEC=>\&dec_dpt1,ENC=>\&enc_dpt1,},
-	'dpt1.000' => {PATTERN=>qr/($PAT_DPT1_PAT)/ixms, MIN=>0, MAX=>1, SETLIST=>'0,1'},
-	'dpt1.001' => {PATTERN=>qr/($PAT_DPT1_PAT)/ixms, MIN=>'off', MAX=>'on', SETLIST=>'on,off,toggle'},
-	'dpt1.002' => {PATTERN=>qr/($PAT_DPT1_PAT|true|false)/ixms, MIN=>'false', MAX=>'true'},
-	'dpt1.003' => {PATTERN=>qr/($PAT_DPT1_PAT|enable|disable)/ixms, MIN=>'disable', MAX=>'enable'},
-	'dpt1.004' => {PATTERN=>qr/($PAT_DPT1_PAT|no_ramp|ramp)/ixms, MIN=>'no_ramp', MAX=>'ramp'},
-	'dpt1.005' => {PATTERN=>qr/($PAT_DPT1_PAT|no_alarm|alarm)/ixms, MIN=>'no_alarm', MAX=>'alarm'},
-	'dpt1.006' => {PATTERN=>qr/($PAT_DPT1_PAT|low|high)/ixms, MIN=>'low', MAX=>'high'},
-	'dpt1.007' => {PATTERN=>qr/($PAT_DPT1_PAT|decrease|increase)/ixms, MIN=>'decrease', MAX=>'increase'},
-	'dpt1.008' => {PATTERN=>qr/($PAT_DPT1_PAT|up|down)/ixms, MIN=>'up', MAX=>'down'},
-	'dpt1.009' => {PATTERN=>qr/($PAT_DPT1_PAT|close|open)/ixms, MIN=>'open', MAX=>'close'},
-	'dpt1.010' => {PATTERN=>qr/($PAT_DPT1_PAT|start|stop)/ixms, MIN=>'stop', MAX=>'start'},
-	'dpt1.011' => {PATTERN=>qr/($PAT_DPT1_PAT|inactive|active)/ixms, MIN=>'inactive', MAX=>'active'},
-	'dpt1.012' => {PATTERN=>qr/($PAT_DPT1_PAT|not_inverted|inverted)/ixms, MIN=>'not_inverted', MAX=>'inverted'},
-	'dpt1.013' => {PATTERN=>qr/($PAT_DPT1_PAT|start_stop|cyclically)/ixms, MIN=>'start_stop', MAX=>'cyclically'},
-	'dpt1.014' => {PATTERN=>qr/($PAT_DPT1_PAT|fixed|calculated)/ixms, MIN=>'fixed', MAX=>'calculated'},
-	'dpt1.015' => {PATTERN=>qr/($PAT_DPT1_PAT|no_action|reset)/ixms, MIN=>'no_action', MAX=>'reset'},
-	'dpt1.016' => {PATTERN=>qr/($PAT_DPT1_PAT|no_action|acknowledge)/ixms, MIN=>'no_action', MAX=>'acknowledge'},
-	'dpt1.017' => {PATTERN=>qr/($PAT_DPT1_PAT|trigger_0|trigger_1)/ixms, MIN=>'trigger_0', MAX=>'trigger_1', SETLIST=>'trigger_0,trigger_1',},
-	'dpt1.018' => {PATTERN=>qr/($PAT_DPT1_PAT|not_occupied|occupied)/ixms, MIN=>'not_occupied', MAX=>'occupied'},
-	'dpt1.019' => {PATTERN=>qr/($PAT_DPT1_PAT|closed|open)/ixms, MIN=>'closed', MAX=>'open'},
-	'dpt1.021' => {PATTERN=>qr/($PAT_DPT1_PAT|logical_or|logical_and)/ixms, MIN=>'logical_or', MAX=>'logical_and'},
-	'dpt1.022' => {PATTERN=>qr/($PAT_DPT1_PAT|scene_A|scene_B)/ixms, MIN=>'scene_A', MAX=>'scene_B'},
-	'dpt1.023' => {PATTERN=>qr/($PAT_DPT1_PAT|move_(up_down|and_step_mode))/ixms, MIN=>'move_up_down', MAX=>'move_and_step_mode'},
-	'dpt1.024' => {PATTERN=>qr/($PAT_DPT1_PAT|Day|Night)/ixms, MIN=>'day', MAX=>'night'},
-	'dpt1.100' => {PATTERN=>qr/($PAT_DPT1_PAT|heating|cooling)/ixms, MIN=>'cooling', MAX=>'heating'},
+	'dpt1.000' => {PATTERN=>qr/($PAT_DPT1)/ixms, MIN=>0, MAX=>1, SETLIST=>'0,1'},
+	'dpt1.001' => {PATTERN=>qr/($PAT_DPT1)/ixms, MIN=>'off', MAX=>'on', SETLIST=>'on,off,toggle'},
+	'dpt1.002' => {PATTERN=>qr/($PAT_DPT1|true|false)/ixms, MIN=>'false', MAX=>'true'},
+	'dpt1.003' => {PATTERN=>qr/($PAT_DPT1|enable|disable)/ixms, MIN=>'disable', MAX=>'enable'},
+	'dpt1.004' => {PATTERN=>qr/($PAT_DPT1|no_ramp|ramp)/ixms, MIN=>'no_ramp', MAX=>'ramp'},
+	'dpt1.005' => {PATTERN=>qr/($PAT_DPT1|no_alarm|alarm)/ixms, MIN=>'no_alarm', MAX=>'alarm'},
+	'dpt1.006' => {PATTERN=>qr/($PAT_DPT1|low|high)/ixms, MIN=>'low', MAX=>'high'},
+	'dpt1.007' => {PATTERN=>qr/($PAT_DPT1|decrease|increase)/ixms, MIN=>'decrease', MAX=>'increase'},
+	'dpt1.008' => {PATTERN=>qr/($PAT_DPT1|up|down)/ixms, MIN=>'up', MAX=>'down'},
+	'dpt1.009' => {PATTERN=>qr/($PAT_DPT1|close|open)/ixms, MIN=>'open', MAX=>'close'},
+	'dpt1.010' => {PATTERN=>qr/($PAT_DPT1|start|stop)/ixms, MIN=>'stop', MAX=>'start'},
+	'dpt1.011' => {PATTERN=>qr/($PAT_DPT1|inactive|active)/ixms, MIN=>'inactive', MAX=>'active'},
+	'dpt1.012' => {PATTERN=>qr/($PAT_DPT1|not_inverted|inverted)/ixms, MIN=>'not_inverted', MAX=>'inverted'},
+	'dpt1.013' => {PATTERN=>qr/($PAT_DPT1|start_stop|cyclically)/ixms, MIN=>'start_stop', MAX=>'cyclically'},
+	'dpt1.014' => {PATTERN=>qr/($PAT_DPT1|fixed|calculated)/ixms, MIN=>'fixed', MAX=>'calculated'},
+	'dpt1.015' => {PATTERN=>qr/($PAT_DPT1|no_action|reset)/ixms, MIN=>'no_action', MAX=>'reset'},
+	'dpt1.016' => {PATTERN=>qr/($PAT_DPT1|no_action|acknowledge)/ixms, MIN=>'no_action', MAX=>'acknowledge'},
+	'dpt1.017' => {PATTERN=>qr/($PAT_DPT1|trigger_0|trigger_1)/ixms, MIN=>'trigger_0', MAX=>'trigger_1', SETLIST=>'trigger_0,trigger_1',},
+	'dpt1.018' => {PATTERN=>qr/($PAT_DPT1|not_occupied|occupied)/ixms, MIN=>'not_occupied', MAX=>'occupied'},
+	'dpt1.019' => {PATTERN=>qr/($PAT_DPT1|closed|open)/ixms, MIN=>'closed', MAX=>'open'},
+	'dpt1.021' => {PATTERN=>qr/($PAT_DPT1|logical_or|logical_and)/ixms, MIN=>'logical_or', MAX=>'logical_and'},
+	'dpt1.022' => {PATTERN=>qr/($PAT_DPT1|scene_A|scene_B)/ixms, MIN=>'scene_A', MAX=>'scene_B'},
+	'dpt1.023' => {PATTERN=>qr/($PAT_DPT1|move_(up_down|and_step_mode))/ixms, MIN=>'move_up_down', MAX=>'move_and_step_mode'},
+	'dpt1.024' => {PATTERN=>qr/($PAT_DPT1|Day|Night)/ixms, MIN=>'day', MAX=>'night'},
+	'dpt1.100' => {PATTERN=>qr/($PAT_DPT1|heating|cooling)/ixms, MIN=>'cooling', MAX=>'heating'},
 
 	#Step value (two-bit)
 	'dpt2'     => {PATTERN=>qr/(on|off|forceon|forceoff)/ixms, MIN=>undef, MAX=>undef, SETLIST=>'on,off,forceon,forceoff',
@@ -648,12 +647,11 @@ sub KNX_Define {
 	$hash->{NAME} = $name;
 	$hash->{'.SVN'} = $SVNID =~ s/.+[.]pm\s(\S+\s+\S+).+/$1/rxms;
 
-### removal of $MODELERR
+	# replace $MODELERR with dptRAW
 	if ($def =~ /[:]MODEL_NOT_DEFINED/xms) { # replace all instances of MODELERR with dptRAW
 		$hash->{DEF} =~ s/[:]MODEL_NOT_DEFINED/:dptRAW/gxms;
 		KNX_Log ($name, 2, q{replaced all instances of 'MODEL_NOT_DEFINED' with 'dptRAW', pls. save config!});
 	}
-###
 
 	my @a = split(/[\s\t\n]+/xms, $hash->{DEF}); #enable newline within define with \
 	if (scalar(@a) < 1 || $a[0] !~ m/^(?:$PAT_GAD|$PAT_GADHEX)[:]$PAT_DPT/ixms) { # at least the first gad must be valid
@@ -720,8 +718,7 @@ sub KNX_Define2 {
 			next;
 		}
 		elsif ($gadNo == 1) { # gadModel ok - use first gad as mdl reference for fheminfo
-#			$hash->{model} = $dpttypes{$gadModel}->{CODE};
-			$hash->{model} = $gadModel =~ s/(dpt[^.]+).*/$1/rxms; # prepare removal of $dpttypes{$model}->{CODE};
+			$hash->{model} = $gadModel =~ s/$PAT_DPT/$1/rxms;
 		}
 
 		# optional param
@@ -736,8 +733,10 @@ sub KNX_Define2 {
 		}
 
 		if (($gadName =~ /$PAT_GAD_NONAME/xms) || ($gadName eq q{state} && defined($gadNoSuffix))) { # allow mixed case
-			push(@logarr,qq{forbidden gadName: $gadName - modified to: g} . $gadNo);
+			my $wronggadName = $gadName;
 			$gadName = q{g} . $gadNo;
+			push(@logarr,qq{forbidden gadName: $wronggadName - modified to: $gadName});
+			$hash->{DEF} =~ s/($gad[:]$gadModel[:])$wronggadName/$1$gadName/xms; # alter def
 		}
 
 		# test for duplicate gadname
@@ -1023,7 +1022,7 @@ sub KNX_Set_dpt1 {
 	my $tvalue = ($value eq 'on')?'off':'on';
 
 	$cmd =~ s/[,]*$//xms; # remove empty widget parameters 
-	return (undef,$value) if ($cmd =~ m/(?:$PAT_DPT1_PAT)$/ixms); # shortcut
+	return (undef,$value) if ($cmd =~ m/(?:$PAT_DPT1)$/ixms); # shortcut
 
 	#set on-for-timer / off-for-timer
 	my $endTS = undef;
@@ -1202,6 +1201,7 @@ sub KNX_Attr_readingNmap {
 			main::readingsDelete($hash, $hash->{GADDETAILS}->{$gadName}->{RDNAMESET}); # fhem.pl
 			main::readingsDelete($hash, $hash->{GADDETAILS}->{$gadName}->{RDNAMEGET}); # fhem.pl
 			$hash->{Helper}->{RDNAMEMAP}->{$gadName} = $newrdName;
+			KNX_Log ($name, 3, qq{mapping $gadName -> $newrdName});
 		}
 	}
 
@@ -1265,7 +1265,7 @@ sub KNX_Parse {
 	return q{} if ((main::IsDisabled($ioName) == 1) || main::IsDummy($ioName)); # IO - device is disabled or dummy
 
 	#friendly reminder to migrate to KNXIO.....only once after def or fhem-start!
-	if (!exists($iohash->{INFO}) && ($iohash->{TYPE} =~ /^(?:TUL|KNXTUL)/xms) ) {
+	if (!exists($iohash->{INFO}) && ($iohash->{TYPE} ne q{KNXIO} )) {
 		$iohash->{INFO} = qq{consider migrating $ioName to KNXIO Module}; # set flag
 		KNX_Log ($ioName, 2, q{INFO: } . $iohash->{INFO});
 	}
@@ -1306,9 +1306,7 @@ sub KNX_Parse {
 =cut
 
 		my $getName = $deviceHash->{GADDETAILS}->{$gadName}->{RDNAMEGET};
-
 		KNX_Log ($deviceName, 4, qq{process ioName=$ioName gadName=$gadName cmd=$cmd readingName=$getName value=$val});
-
 		my $trigger = 1; # default create events
 
 =begin comment
@@ -1326,6 +1324,7 @@ sub KNX_Parse {
 		}
 =end comment
 =cut
+
 		#handle GroupValueWrite and GroupValueResponse messages
 		if ($cmd =~ /[w|p]/ixms) {
 			#decode message
@@ -1406,13 +1405,18 @@ sub KNX_autoCreate {
 	my $gad = KNX_hex2Name($gadCode);
 	my $newDevName = KNX_hex2Name($gadCode,2);  #format gad for autocreate
 
+	my $logtxt = q{trigger autocreate for GAD } . $gad . q{, proposed name= } . $newDevName;
 	# check if any autocreate device has ignoretype "KNX..." set
 	my @acList = main::devspec2array('TYPE=autocreate');
 	foreach my $acdev (@acList) {
 		next if (! defined($defs{$acdev}));
 		my $igntypes = main::AttrVal($acdev,'ignoreTypes',q{});
-		return q{} if($newDevName =~ /$igntypes/xms);
+		if($newDevName =~ /$igntypes/xms) {
+			KNX_Log ($iohash->{NAME}, 4, $logtxt . q{ - discarded by attr ignoreTypes});
+			return q{};
+		}
 	}
+	KNX_Log ($iohash->{NAME}, 4, $logtxt);
 	return qq{UNDEFINED $newDevName KNX $gad} . q{:dptRAW};
 }
 
@@ -1430,13 +1434,11 @@ sub KNX_SetReadings {
 	#append optional unit-string, but format-attr overrides supplied unit!
 	my $model = $hash->{GADDETAILS}->{$gadName}->{MODEL};
 	my $unit = (exists($dpttypes{$model}->{UNIT}))?$dpttypes{$model}->{UNIT}:q{}; # $dpttypes{$model}->{UNIT} is optional
-#	my $unit = $dpttypes{$model}->{UNIT};
 	my $suffix = main::AttrVal($name, 'format', q{});
 	if ($suffix ne q{}) {
 		$value .= q{ } . $suffix;
 		KNX_Log($name, 3, q{Attr format is deprecated and will be removed in the future, use stateCmd or stateRegex});
 	} elsif ($unit ne q{}) {
-#	} elsif (defined ($unit) && ($unit ne q{})) {
 		$value .= q{ } . $unit;
 	}
 
@@ -1464,7 +1466,6 @@ sub KNX_SetReadings {
 			if (!defined($newstate)) {
 				KNX_Log ($name, 4, qq{GAD $gadName , stateCmd returns undefined, state not updated});
 			}
-#			elsif (($newstate ne q{}) && ($newstate !~ m/ERROR/ixms)) {
 			elsif (($newstate eq q{}) || ($newstate =~ m/ERROR/ixms)) {
 				KNX_Log ($name, 3, qq{GAD $gadName , error during stateCmd processing, state not modified});
 			}
@@ -1472,9 +1473,6 @@ sub KNX_SetReadings {
 				$state = $newstate;
 				KNX_Log ($name, 4, qq{state replaced via stateCmd $cmdAttr - state: $newstate});
 			}
-#			else {
-#				KNX_Log ($name, 3, qq{GAD $gadName , error during stateCmd processing});
-#			}
 		}
 		if (defined($newstate)) {main::readingsBulkUpdate($hash, 'state', $state);} # dont modify/update state if eval returns undef
 	}
@@ -1535,7 +1533,6 @@ sub KNX_delete_defptr {
 	my $hash = shift;
 	my $name = $hash->{NAME};
 
-#	for my $gad (sort keys %{$modules{KNX}->{defptr}}) { # get all gad for all KNX devices
 	foreach my $gad (keys %{$hash->{GADTABLE}}) { # get all gad for this KNX device
 		next if (! defined ($modules{KNX}->{defptr}->{$gad}));
 		my @defList = @{$modules{KNX}->{defptr}->{$gad}}; # get list of device-hashes with this gad
@@ -1733,8 +1730,7 @@ sub KNX_encodeByDpt {
 
 	my $name  = $hash->{NAME};
 	my $model = $hash->{GADDETAILS}->{$gadName}->{MODEL};
-#	my $code = $dpttypes{$model}->{CODE};
-	my $code  = $model =~ s/(dpt[^.]+).*/$1/rxms; # prepare removal of $dpttypes{$model}->{CODE};
+	my $code  = $model =~ s/$PAT_DPT/$1/rxms; # s/(dpt[^.]+).*/$1/rxms;
 
 	# special handling
 	if ($code eq 'dpt16') { # $arg contains additional words
@@ -1791,8 +1787,7 @@ sub KNX_decodeByDpt {
 
 	my $name  = $hash->{NAME};
 	my $model = $hash->{GADDETAILS}->{$gadName}->{MODEL};
-#	my $code  = $dpttypes{$model}->{CODE};
-	my $code  = $model =~ s/(dpt[^.]+).*/$1/rxms; # prepare removal of $dpttypes{$model}->{CODE};
+	my $code  = $model =~ s/$PAT_DPT/$1/rxms; # s/(dpt[^.]+).*/$1/rxms;
 
 	if (ref($dpttypes{$code}->{DEC}) eq 'CODE') {
 		my $state = $dpttypes{$code}->{DEC}->($value, $model, $hash);
@@ -2286,7 +2281,7 @@ sub main::KNX_scan {
 	my $devs = shift // q{TYPE=KNX}; # select all if nothing defined
 
 	if (! $init_done) { # reject scan before init complete
-		Log3 (undef, 2,'KNX_scan command rejected during FHEM-startup!');
+		Log3 (undef, 2,q{KNX_scan command rejected during FHEM-startup!});
 		return 0;
 	}
 
@@ -2300,12 +2295,12 @@ sub main::KNX_scan {
 	foreach my $knxdef (@devlist) {
 		next if (! defined($defs{$knxdef}));
 		my $devhash = $defs{$knxdef};
-		next if ((! defined($devhash)) || ($devhash->{TYPE} ne 'KNX'));
+		next if ((! defined($devhash)) || ($devhash->{TYPE} ne q{KNX}));
 
 		#check if IO-device is ready
+#		$iohash = $devhash->{IODev};
+		next if (!defined(KNX_chkIO($devhash->{IODev})));
 		$iohash = $devhash->{IODev};
-#		next if (KNX_chkIO($iohash) != 1);
-		next if (!defined(KNX_chkIO($iohash)));
 
 		$i++;
 		my $k0 = $k; #save previous number of get's
@@ -2329,11 +2324,12 @@ sub main::KNX_scan {
 sub KNX_chkIO {
 	my $iohash = shift // return;
 
-	if ($iohash->{TYPE} =~ /(?:KNXIO|FHEM2FHEM)/xms) {
-		return if ($iohash->{STATE} ne 'connected');
+	my $iostate = main::ReadingsVal($iohash->{NAME}, 'state', 'foo');
+	if ($iohash->{TYPE} eq q{KNXIO}) {
+		return if ($iostate ne q{connected});
 	}
 	else {  # all other IO-devs...
-		return if ($iohash->{STATE} !~ /(?:initialized|opened|connected)/ixms);
+		return if ($iostate !~ /(?:initialized|opened|connected)/ixms);
 	}
 	return 1;
 }
@@ -2348,7 +2344,7 @@ sub doKNX_scan {
 	if ($count > 0 ) {
 		my ($devName,$gadName) = split(/\s/xms, shift(@{$iohash->{Helper}->{knxscan}}),2);
 		KNX_Get ($defs{$devName}, $devName, $gadName);
-#		$delay = ($count % 10 == 0)?1:0.35; # extra delay on each 10th request
+##		$delay = ($count % 10 == 0)?1:0.35; # extra delay on each 10th request
 		return main::InternalTimer(Time::HiRes::time() + $delay,\&doKNX_scan,$iohash);
 	}
 	delete $iohash->{Helper}->{knxscan};
