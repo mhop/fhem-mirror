@@ -2661,6 +2661,7 @@ sub CreatePrereqsList {
 
           my $linecount  = 1;
           my $importance = ucfirst($mAttr);
+          my @inScope;                                                      # Pakete für den Sammel-Button
 
           for my $item (sort { lc($a) cmp lc($b) } keys %{$items}) {
               my $info    = $items->{$item};
@@ -2682,10 +2683,12 @@ sub CreatePrereqsList {
 
               $found++;
               $count{$mAttr}++;
+              push @inScope, $item;
 
               my $linkitem = $html ? '<a href="https://metacpan.org/pod/'.$item.'" target="_blank">'.$item.'</a>' : $item;
 
-              my $action   = '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' installPerl '.$item.' '.$FW_CSRF
+              my $action   = $area ne 'Perl' ? ''                               # nur für Perl gibt es ein Set-Kommando
+                           : '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' installPerl '.$item.' '.$FW_CSRF
                            . '" title="Click here to trigger installation">Install</a></div>';
 
               my $itemText = $linkitem.($info->{status} eq 'outdated' ? ' (wanted version: '.$info->{version}.')' : '');
@@ -2717,8 +2720,8 @@ sub CreatePrereqsList {
 
           next unless ($linecount > 1);
 
-          if ($html) {
-              my $action = '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' install'.ucfirst($area).' all-'.$mAttr.$FW_CSRF
+          if ($html && $area eq 'Perl') {                                    # nur für Perl gibt es ein Set-Kommando
+              my $action = '<div class="detLink installerAction"><a href="?cmd=set '.$hash->{NAME}.' installPerl '.join(' ', @inScope).$FW_CSRF
                          . '" title="Click here to trigger installation">Install '.$mAttr.' '.ucfirst($area).'</a></div>';
 
               push @ret, ($linecount % 2 == 0 ? $t->{trOpenEven} : $t->{trOpenOdd})
@@ -5543,7 +5546,7 @@ return join($t->{lb}, @notes);
       "requires": {
         "Data::Dumper": 0,
         "Encode": 0,
-		"Scalar::Util": 0,
+        "Scalar::Util": 0,
         "FHEM": 5.00918623,
         "FHEM::Meta": 0.001006,
         "FHEM::npmjs": 0,
