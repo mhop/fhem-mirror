@@ -6183,8 +6183,13 @@ sub EnOcean_Set($@) {
         $dataOut = EnOcean_sec_VAES($hash, '01020304', 'E50880CF67790D5D66AA7F3B7AD77A3F', 'BB17C17A05CAF5575DE208302FB572A0FD3A4434A41096F102E60DC20D777A', 1);
         $dataCheck = $dataOut eq 'D1000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D' ? 'ok' : 'error';
         Log3 $name, 3, "EnOcean $name EnOcean_sec_VAES decrypt dataCheck: $dataCheck dataOut: $dataOut";
+      } elsif ($cmd eq "cmacTest") {
+        my $key = pack('H32', 'E50880CF67790D5D66AA7F3B7AD77A3F');
+        my $data = '31' . 'BB17C17A05CAF5575DE208302FB572A0' . 'FD3A4434A41096F102E60DC20D777A' . '01020304';
+        my $mac = EnOcean_sec_generateMAC($hash, $key, $data, 4);
+        Log3 $name, 3, "EnOcean $name EnOcean_sec_generateMAC CMAC test: " . ($mac eq '3B4C380F' ? 'ok' : 'error') . " CMAC: $mac";      
       } else {
-        $cmdList .= "block:lock,unlock cryptTest";
+        $cmdList .= "block:lock,unlock cryptTest cmacTest";
         return "Unknown argument $cmd, choose one of $cmdList";
       }
 
@@ -18762,87 +18767,87 @@ sub EnOcean_sec_getRLC($$$$) {
 #
 # Parameter 1: private key as byte string, 16bytes
 # Parameter 2: data fro which mac should be calculated in hexadecimal format, len variable
-# Parameter 3: length of MAC to be generated in bytes
+# Parameter 3: cmac_len of MAC to be generated in bytes
 #
 # Returns: MAC in hexadecimal format
-#
-# This function currently supports data with lentgh of less then 16bytes,
-# MAC for longer data is untested but specified
-#
+
 sub EnOcean_sec_generateMAC($$$$) {
-	my ($hash, $private_key, $data, $cmac_len) = @_;
-        my $name = $hash->{NAME};
-	#print "Calculating MAC for data $data\n";
-        Log3 $name, 5, "EnOcean $name EnOcean_sec_generateMAC DATA: " . uc($data);
-	Log3 $name, 5, "EnOcean $name EnOcean_sec_generateMAC PK: " . uc(unpack('H32', $private_key));
+  my ($hash, $private_key, $data, $cmac_len) = @_;
+  my $name = $hash->{NAME};
 
-	# Pack data to 16byte byte string, padd with 10..0 binary
-	my $data_expanded = pack('H32', $data.'80');
+  # $private_key: binary string, 16 bytes
+  # $data: hexadecimal string
+  # $cmac_len: number of CMAC bytes (3 or 4)
 
-	#print "Exp. data  ".unpack('H32', $data_expanded)."\n";
+  return undef if length($private_key) != 16;
+  return undef if $data !~ /\A(?:[0-9a-fA-F]{2})*\z/;
+  return undef if $cmac_len != 3 && $cmac_len != 4;
 
-	# Constants according to specification
-	my $const_zero = pack('H32','00');
-	my $const_rb = pack('H32', '00000000000000000000000000000087');
+  my $cipher = Crypt::Rijndael->new($private_key);
+  my $zero = "\x00" x 16;
+  my $rb = pack('H32', '00000000000000000000000000000087');
 
-	# Encrypt zero data with private key to get L
-	my $cipher = Crypt::Rijndael->new($private_key);
-        my $l = $cipher->encrypt($const_zero);
-	#print "L          ".unpack('H32', $l)."\n";
-	#print "L          ".unpack('B128', $l)."\n";
+  # Generate CMAC subkeys K1 and K2 (RFC 4493)
+  my $l = $cipher->encrypt($zero);
 
-	# Expand L to 128bit string
-	my $l_bit = unpack('B128', $l);
+  my $shift128 = sub {
+    my ($block) = @_;
+    my @b = unpack('C16', $block);
+    my $carry = 0;
 
-	# K1 and K2 stored as 128bit string
-	my $k1_bit;
-	my $k2_bit;
+    for (my $i = 15; $i >= 0; $i--) {
+      my $next = ($b[$i] & 0x80) ? 1 : 0;
+      $b[$i] = (($b[$i] << 1) & 0xFF) | $carry;
+      $carry = $next;
+    }
 
-	# K1 and K2 as binary
-	my $k1;
-	my $k2;
+    return pack('C16', @b);
+  };
 
-	# Store L << 1 in K1
-	$l_bit =~ /^.(.{127})/;
-	$k1_bit = $1.'0';
-	$k1 = pack('B128', $k1_bit);
+  my $k1 = $shift128->($l);
+  $k1 ^= $rb if (ord(substr($l, 0, 1)) & 0x80);
 
-	# If MSB of L == 1, K1 = K1 XOR const_Rb
-	if($l_bit =~ m/^1/) {
-		#print "MSB of L is set\n";
-		$k1 = $k1 ^ $const_rb;
-		$k1_bit = unpack('B128', $k1);
-	} else {
-		#print "MSB of L is unset\n";
-	}
+  my $k2 = $shift128->($k1);
+  $k2 ^= $rb if (ord(substr($k1, 0, 1)) & 0x80);
 
-	# Store K1 << 1 in K2
-	$k1_bit =~ /^.(.{127})/;
-	$k2_bit = $1.'0';
-	$k2 = pack('B128', $k2_bit);
+  # Convert hexadecimal input to binary
+  my $message = pack('H*', $data);
+  my $len = length($message);
 
-	# If MSB of K1 == 1, K2 = K2 XOR const_Rb
-	if($k1_bit =~ m/^1/) {
-		#print "MSB of K1 is set\n";
-		$k2 = $k2 ^ $const_rb;
-	} else {
-		#print "MSB of K1 is unset\n";
-	}
+  my $n = int(($len + 15) / 16);
+  $n = 1 if $n == 0;
 
-	# XOR data with K2
-	$data_expanded ^= $k2;
+  my $complete = ($len > 0 && $len % 16 == 0);
 
-	# Encrypt data
-	my $cmac = $cipher->encrypt($data_expanded);
-        Log3 $name, 5, "EnOcean $name EnOcean_sec_generateMAC CMAC: " . uc(unpack('H32', $cmac));
+  # Process all blocks except the final block
+  my $x = $zero;
 
-	# Extract specified len of MAC
-	my $cmac_pattern = '^(.{'.($cmac_len * 2).'})';
-	unpack('H32', $cmac) =~ /$cmac_pattern/;
-	Log3 $name, 5, "EnOcean $name EnOcean_sec_generateMAC cutted CMAC: " . uc($1);
+  for (my $i = 0; $i < $n - 1; $i++) {
+    my $block = substr($message, $i * 16, 16);
+    $x = $cipher->encrypt($x ^ $block);
+  }
 
-	# Return MAC in hexadecimal format
-	return uc($1);
+  # Prepare final block
+  my $last = substr($message, ($n - 1) * 16);
+
+  if ($complete) {
+    # Complete final block: XOR with K1
+    $last ^= $k1;
+  } else {
+    # Incomplete final block: 0x80 padding, XOR with K2
+    $last .= "\x80";
+    $last .= "\x00" x (16 - length($last));
+    $last ^= $k2;
+  }
+
+  # Final CMAC calculation
+  my $cmac = $cipher->encrypt($x ^ $last);
+
+  # Return the most significant 3 or 4 bytes
+  my $result = uc(unpack('H*', substr($cmac, 0, $cmac_len)));
+
+  Log3 $name, 5, "EnOcean $name EnOcean_sec_generateMAC " . "DATA: " . uc($data) . " CMAC: $result";
+  return $result;
 }
 
 # Verify (MAC) and decode/decrypt secure mode message
