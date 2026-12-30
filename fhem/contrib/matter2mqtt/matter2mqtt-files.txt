@@ -2,4 +2,4 @@
 fa7047c878c79e8c1012f5a43037bde2f39bd00b2b08774923f46acc2e843def  matter2mqtt_0.6.1-1_all.deb.sha256
 0f9107646f61ba94c1af356520707d89293b6b4c19a6ef6a629fdcd92f674cb5  install-matter2mqtt.sh
 1db11a33682e15c48dc5c9720d911b9d4148130ef22fc368c92aa8805d26752f  uninstall-matter2mqtt.sh
-09af584ffec2ee816966506e24b1026ed41d46ed0edb67ee24e7d525e97af2aa  matter2mqtt-Handbuch-0.6.1.pdf
+88603d70a73ea3052d2d3a3414a787b66f2d501fcf1ea47fc4aa1b6ef2f4eb81  matter2mqtt-Handbuch-0.6.1.pdf

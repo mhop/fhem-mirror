@@ -1,0 +1,24 @@
+# matter2mqtt: docker compose up -d, then docker compose logs shows the setup code for http://<computer>:8099
+services:
+  matter2mqtt:
+    image: matter2mqtt:0.6.1
+    container_name: matter2mqtt
+    # Matter finds devices by IPv6 multicast, which does not reach Docker's own networks. Linux only.
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 30s
+    volumes:
+      # Settings and pairings of all Matter devices: include this folder in the backup.
+      - ./data:/data
+    environment:
+      TZ: Europe/Berlin
+      # Only used at the first start; later change them in the web interface.
+      MQTT_URL: mqtt://127.0.0.1:1883
+      MQTT_USERNAME: ""
+      MQTT_PASSWORD: ""
+      WEB_PORT: 8099
+      WEB_HOST: 0.0.0.0
+      # Further options of the Matter server, e.g. with several network cards: --primary-interface eth0
+      MATTER_OPTIONS: ""
+      # Matter server that already runs elsewhere, e.g. ws://127.0.0.1:5580/ws; the included one then stays off.
+      MATTER_URL: ""
