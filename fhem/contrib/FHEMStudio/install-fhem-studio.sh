@@ -13,7 +13,6 @@ export PATH
 fail() { printf 'Fehler: %s\n' "$*" >&2; exit 1; }
 usage() {
   printf 'Aufruf: %s [--dry-run|--check] [Pfad-zum-Debian-Paket]\n' "${0##*/}"
-  printf '       %s --add-instance   weitere FHEM-Installation an ein installiertes Studio anbinden\n' "${0##*/}"
   printf '       %s --update [--dry-run] [Pfad-zum-Debian-Paket]\n' "${0##*/}"
   printf '                          installiertes Studio aktualisieren, ohne die Einstellungen erneut abzufragen\n'
   printf '                          (wird bei einem schon eingerichteten Studio auch ohne --update angeboten;\n'
@@ -22,14 +21,13 @@ usage() {
 
 dry_run=0
 check_only=0
-add_instance_only=0
 update_only=0
 package=
 while (($#)); do
   case "$1" in
     --dry-run) dry_run=1 ;;
     --check) check_only=1 ;;
-    --add-instance) add_instance_only=1 ;;
+    --add-instance) fail 'Eigene Studio-Instanzen je FHEM-Installation gibt es nicht mehr. Ein Studio bedient alle: im Studio Zahnradmenü -> FHEM-Server öffnen und dort hinzufügen.' ;;
     --update) update_only=1 ;;
     -h|--help) usage; exit ;;
     -*) usage; exit 2 ;;
@@ -42,19 +40,10 @@ if [[ -z $package ]]; then
   package=$(find "$script_dir" -maxdepth 1 -type f -name 'fhem-studio_*_all.deb' | sort -V | tail -n 1)
 fi
 if ((update_only)); then
-  ((!add_instance_only)) || fail '--update lässt sich nicht mit --add-instance verbinden.'
   installed_status=$(dpkg-query -W -f='${Status}' fhem-studio 2>/dev/null || true)
   [[ $installed_status == *' installed' ]] || fail 'FHEM Studio ist noch nicht installiert. Bitte zuerst ohne --update einrichten.'
   installed_version=$(dpkg-query -W -f='${Version}' fhem-studio)
 fi
-if ((add_instance_only)); then
-  ((!dry_run && !check_only)) || fail '--add-instance lässt sich nicht mit --dry-run oder --check verbinden.'
-  installed_status=$(dpkg-query -W -f='${Status}' fhem-studio 2>/dev/null || true)
-  [[ $installed_status == *' installed' ]] || fail 'FHEM Studio ist noch nicht installiert. Bitte zuerst ohne --add-instance einrichten.'
-  [[ $EUID -eq 0 ]] || fail 'Bitte mit sudo oder als root ausführen.'
-  package=
-fi
-if ((!add_instance_only)); then
 [[ -n $package && -f $package ]] || fail 'Debian-Paket fehlt. Bitte den Pfad angeben.'
 package=$(realpath -- "$package")
 [[ $(dpkg-deb -f "$package" Package) == fhem-studio ]] || fail 'Das Paket gehört nicht zu FHEM Studio.'
@@ -66,9 +55,6 @@ if [[ -f $package.sha256 ]]; then
   [[ $expected =~ ^[[:xdigit:]]{64}$ && $expected == "${actual%% *}" ]] || fail 'Die SHA-256-Prüfsumme stimmt nicht.'
 else
   printf 'Für das Paket liegt keine SHA-256-Datei vor.\n'
-fi
-else
-  version=$(dpkg-query -W -f='${Version}' fhem-studio)
 fi
 if ((update_only)) && dpkg --compare-versions "$version" lt "$installed_version"; then
   fail "Das Paket ($version) ist älter als die installierte Version ($installed_version). --update spielt keine ältere Version ein."
@@ -106,7 +92,7 @@ studio_configured() {
   url=$(setting FHEM_WEB_BASE_URL)
   [[ -n $url && $url != auto ]] || [[ -n $(setting FHEM_WS_TOKEN) ]]
 }
-if ((!update_only && !add_instance_only && !check_only)); then
+if ((!update_only && !check_only)); then
   installed_status=$(dpkg-query -W -f='${Status}' fhem-studio 2>/dev/null || true)
   if [[ $installed_status == *' installed' ]] && studio_configured; then
     installed_version=$(dpkg-query -W -f='${Version}' fhem-studio)
@@ -410,9 +396,7 @@ check_apt_install() {
   exit 1
 }
 
-if ((add_instance_only)); then
-  :
-elif ((check_only)); then
+if ((check_only)); then
   check_apt_install fail
   printf 'Prüfung erfolgreich: FHEM Studio %s kann über APT installiert werden.\n' "$version"
   exit 0
@@ -696,7 +680,7 @@ copy_fhem_file() {
   mv -T -- "$replacement" "$destination"
 }
 
-if ((!add_instance_only && !update_only)); then
+if ((!update_only)); then
 printf '\nFHEM Studio %s einrichten\n\n' "$version"
 default_bind=$(setting API_HOST || true)
 ask 'API-Bindeadresse (0.0.0.0 für LAN-Zugriff, 127.0.0.1 nur lokal)' "${default_bind:-0.0.0.0}"
@@ -919,7 +903,7 @@ fi
 
 fi
 
-# FHEM-Befehle für die gerade eingerichtete Studio-Instanz (Hauptdienst oder weitere Instanz).
+# FHEM-Befehle für die eingerichtete Studio.
 build_fhem_commands() {
   printf -v fhem_js_cmd '{ my $js = AttrVal("%s","JavaScripts","");; $js =~ /(?:^|\\s)pgm2\\/fhemstudio-device\\.js(?:\\s|$)/ ? undef : CommandAttr(undef, join(" ", "%s", "JavaScripts", grep { length } ($js, "pgm2/fhemstudio-device.js"))) }' "$fhemweb" "$fhemweb"
   fhem_commands=(
@@ -937,7 +921,7 @@ build_fhem_commands() {
   fhem_commands+=('save')
   fhem_labels+=('save')
 }
-((add_instance_only || update_only)) || build_fhem_commands
+((update_only)) || build_fhem_commands
 
 print_fhem_preview() {
   local cmd
@@ -1447,7 +1431,7 @@ if ((update_only)); then
   printf 'Einstellungen bleiben unverändert (%s, Instanzen in /etc/fhem-studio/instances).\n' "$config"
   if ((update_main_active)); then printf 'Hauptdienst fhem-studio: wird angehalten und mit der neuen Version gestartet.\n'
   else printf 'Hauptdienst fhem-studio: läuft nicht und bleibt aus.\n'; fi
-  if ((${#update_instances[@]})); then printf 'Weitere Instanzen, werden neu gestartet: %s\n' "${update_instances[*]}"; fi
+  if ((${#update_instances[@]})); then printf 'Weitere Instanzen, werden neu gestartet: %s\n' "${update_instances[*]}"; printf 'Eine Instanz in den Hauptdienst übernehmen: sudo fhem-studio-instance merge <name>\n'; fi
   if ((update_local_module)); then
     printf 'FHEM-Dateien: in %s aktualisieren, FHEM lädt das Modul neu (reload 98_FHEMStudio).\n' "$update_fhem_dir"
   else
@@ -1497,165 +1481,6 @@ if ((update_only)); then
   exit "$update_problem"
 fi
 
-if ((!add_instance_only)); then
-  printf '\nFHEM Studio eingerichtet.\n'
-  setup_fhem_side
-fi
-
-# --- Weitere FHEM-Installationen: je eine Studio-Instanz fhem-studio@<name> ---
-instances_dir=/etc/fhem-studio/instances
-
-
-instance_port_taken() {
-  local candidate=$1 file used
-  if [[ -r $config ]]; then
-    used=$(sed -n 's/^API_PORT=//p' "$config" | tail -n 1)
-    [[ ${used:-3001} == "$candidate" ]] && return 0
-  fi
-  for file in "$instances_dir"/*.env; do
-    [[ -f $file ]] || continue
-    used=$(sed -n 's/^API_PORT=//p' "$file" | tail -n 1)
-    [[ $used == "$candidate" ]] && return 0
-  done
-  command -v ss >/dev/null 2>&1 && [[ -n $(ss -H -ltn "sport = :$candidate" 2>/dev/null) ]]
-}
-
-setup_instance() {
-  local name inst_port default_name default_port number=2 env_file temp_env start_instance=1 lan_ip detected_dir
-  while [[ -e $instances_dir/fhem$number.env ]]; do number=$((number + 1)); done
-  default_name=fhem$number
-  printf '\nWeitere FHEM-Installation einrichten (eigene Studio-Instanz)\n'
-  while true; do
-    ask 'Name der Instanz (a-z, 0-9, - und _; nur Ziffern = Port)' "$default_name"
-    name=$REPLY
-    if [[ ! $name =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
-      printf 'Ungültiger Name (1-32 Zeichen: a-z, 0-9, - und _, am Anfang Buchstabe oder Ziffer).\n' >&2
-    elif [[ -e $instances_dir/$name.env ]]; then
-      printf 'Die Instanz "%s" gibt es schon.\n' "$name" >&2
-    else
-      break
-    fi
-  done
-  if [[ $name =~ ^[0-9]+$ ]]; then
-    default_port=$name
-  else
-    default_port=3002
-    while instance_port_taken "$default_port"; do default_port=$((default_port + 1)); done
-  fi
-  while true; do
-    ask 'HTTP-Port dieser Instanz' "$default_port"
-    inst_port=$REPLY
-    if ! port_ok "$inst_port" || ((10#$inst_port < 1024)); then
-      printf 'Port muss zwischen 1024 und 65535 liegen.\n' >&2
-    elif instance_port_taken "$inst_port"; then
-      printf 'Port %s ist schon vergeben (Hauptdienst, andere Instanz oder laufendes Programm).\n' "$inst_port" >&2
-    else
-      break
-    fi
-  done
-
-  local_fhem=
-  if yes_no 'Läuft diese FHEM-Installation auf diesem Rechner' n; then
-    detected_dir=$(detect_local_fhem_dir || true)
-    while true; do
-      ask 'Verzeichnis dieser FHEM-Installation' "${detected_dir:-/opt/fhem}"
-      if [[ $REPLY == /* && -d $REPLY/FHEM && -d $REPLY/www/pgm2 ]]; then
-        local_fhem=$REPLY
-        break
-      fi
-      printf 'FHEM-Verzeichnis mit FHEM/ und www/pgm2/ erwartet.\n' >&2
-    done
-  fi
-  while true; do
-    ask 'Vom Browser erreichbare FHEMWEB-URL dieser FHEM-Installation (z. B. http://192.168.178.21:8083/fhem)' ''
-    if normalize_fhemweb_url "$REPLY"; then
-      web_url=$REPLY
-      break
-    fi
-  done
-  lan_ip=$(detect_local_ip || true)
-  if [[ -n $local_fhem ]]; then connector_host=127.0.0.1; else connector_host=$lan_ip; fi
-  while true; do
-    ask 'Hostname oder IPv4-Adresse von Studio aus Sicht dieser FHEM-Installation' "$connector_host"
-    if name_ok "$REPLY"; then connector_host=$REPLY; break; fi
-    printf 'Hostname oder IPv4-Adresse fehlt oder ist ungültig.\n' >&2
-  done
-  while true; do
-    ask 'Name des Connectors in dieser FHEM-Installation' FHEMStudio
-    if name_ok "$REPLY"; then connector=$REPLY; break; fi
-    printf 'Ungültiger FHEM-Gerätename.\n' >&2
-  done
-  if [[ -n $local_fhem ]]; then
-    fhemweb=$(detect_local_fhemweb "$local_fhem/fhem.cfg" "$( [[ $web_url == auto ]] || extract_url_port "$web_url")")
-  else
-    fhemweb=WEB
-  fi
-  while true; do
-    ask 'Name des bestehenden FHEMWEB-Devices dieser FHEM-Installation' "$fhemweb"
-    if name_ok "$REPLY"; then fhemweb=$REPLY; break; fi
-    printf 'Ungültiger FHEMWEB-Gerätename.\n' >&2
-  done
-  yes_no "Dienst fhem-studio@$name nach der Einrichtung starten und aktivieren" j || start_instance=0
-
-  printf '\nInstanz %s · Studio 0.0.0.0:%s · Daten /var/lib/fhem-studio-%s\n' "$name" "$inst_port" "$name"
-  printf 'FHEMWEB %s · Connector %s auf %s · Token wird erzeugt\n' "$web_url" "$connector" "$connector_host"
-  if [[ -n $local_fhem ]]; then
-    printf 'FHEM-Dateien nach %s kopieren\n' "$local_fhem"
-  else
-    printf 'FHEM-Dateien: separater FHEM-Rechner (Übertragung per SSH oder manuell)\n'
-  fi
-  yes_no 'Diese Instanz so anlegen' j || return 0
-
-  if ! fhem-studio-instance add "$name" "$inst_port" >/dev/null; then
-    printf 'Warnung: Instanz "%s" konnte nicht angelegt werden.\n' "$name" >&2
-    return 0
-  fi
-  env_file=$instances_dir/$name.env
-  temp_env=$(mktemp "$instances_dir/.installer-env.XXXXXX")
-  sed -E '/^(FHEM_WEB_BASE_URL|FHEM_WEB_DEVICE)=/d' "$env_file" > "$temp_env"
-  printf 'FHEM_WEB_BASE_URL=%s\n' "$web_url" >> "$temp_env"
-  [[ $web_url != auto ]] || printf 'FHEM_WEB_DEVICE=%s\n' "$fhemweb" >> "$temp_env"
-  chmod 0600 "$temp_env"
-  mv -- "$temp_env" "$env_file"
-  token=$(sed -n 's/^FHEM_WS_TOKEN=//p' "$env_file" | tail -n 1)
-  port=$inst_port
-  printf 'Instanz "%s" angelegt: %s\n' "$name" "$env_file"
-
-  if [[ -n $local_fhem ]]; then
-    copy_fhem_file /usr/share/fhem-studio/98_FHEMStudio.pm "$local_fhem/FHEM/98_FHEMStudio.pm"
-    copy_fhem_file /usr/share/fhem-studio/fhem/fhemstudio-device.js "$local_fhem/www/pgm2/fhemstudio-device.js"
-  fi
-  if ((start_instance)); then
-    if systemctl enable --now "fhem-studio@$name.service" && systemctl is-active --quiet "fhem-studio@$name.service"; then
-      printf 'Dienst fhem-studio@%s läuft.\n' "$name"
-    else
-      printf 'Warnung: Dienst fhem-studio@%s ist nicht gestartet (journalctl -u fhem-studio@%s).\n' "$name" "$name" >&2
-    fi
-  fi
-  build_fhem_commands
-  # Die gemerkten SSH-Angaben gehören zum FHEM des Hauptdienstes.
-  transfer_memory=
-  setup_fhem_side
-  instances_added=$((instances_added + 1))
-}
-
-instances_added=0
-if ((!add_instance_only)); then
-  printf '\nWeitere FHEM-Installationen lassen sich auch ohne eigene Instanz anbinden: in Studio unter Zahnradmenü -> FHEM-Server.\n'
-fi
-if ((add_instance_only)) || yes_no_optional 'Weitere FHEM-Installation mit eigener Studio-Instanz einrichten' n; then
-  if ! command -v fhem-studio-instance >/dev/null 2>&1; then
-    printf 'Hinweis: Die installierte FHEM-Studio-Version kennt noch keine weiteren Instanzen. Bitte zuerst aktualisieren.\n' >&2
-    ((!add_instance_only)) || exit 1
-  else
-    setup_instance
-    while yes_no_optional 'Noch eine FHEM-Installation einrichten' n; do
-      setup_instance
-    done
-  fi
-fi
-if ((instances_added)); then
-  printf '\n'
-  fhem-studio-instance list
-  printf 'Nach Paket-Updates alle Dienste neu starten: sudo fhem-studio-instance restart\n'
-fi
+printf '\nFHEM Studio eingerichtet.\n'
+setup_fhem_side
+printf '\nWeitere FHEM-Installationen bindest du im Studio unter Zahnradmenü -> FHEM-Server an.\n'
