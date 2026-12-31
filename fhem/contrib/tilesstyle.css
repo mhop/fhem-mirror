@@ -394,7 +394,8 @@ body.tl-nomicons #menu table.room a > :is(.tl-mi, img.icon, svg.icon) { display:
 }
 #hdr table, #hdr tbody, #hdr tr, #hdr td, #hdr form { display: block; width: 100%; }
 #hdr input.maininput {
-  width: 100%; max-width: 640px; margin: 0; padding: 9px 16px; border-radius: 999px;
+  width: 100%; max-width: 640px; margin: 0; padding: 9px 16px;
+  border-radius: calc(var(--tl-radius) * .75);          /* folgt der Einstellung "Eckenradius", bei 16px wie die Knoepfe daneben */
 }
 #tl-actions {
   position: fixed; top: 0; right: 14px; height: var(--tl-top); z-index: 45;
@@ -488,6 +489,13 @@ tr.column > td { vertical-align: top; padding-right: 16px; }
 .makeSelect { display: inline; float: left; clear: left; }
 .get, .set, .attr { margin-bottom: 6px; float: left; }
 .set .set { margin-bottom: 2px; margin-top: 3px; }
+/* set/get/attr-Zeile der Detailseite: Knopf, Geraetename, Auswahl und Wert auf einer Mittellinie (statt float + Abstaende).
+   Feste Breite fuer set/get/attr: Namen und Auswahlfelder stehen untereinander buendig */
+div.makeSelect { width: 100%; }
+div.makeSelect > form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; }
+div.makeSelect > form > * { float: none; margin: 0 !important; max-width: 100%; box-sizing: border-box; }
+div.makeSelect > form > input[type=submit] { flex: none; width: 36px; padding: 0; text-align: left; }
+div.makeSelect > form > .tl-hasrng { flex: 0 1 380px; }
 div.detLink { display: inline-block; margin-right: .6em; }
 
 /* Scrollbalken-Platz immer reservieren: sonst springt die Breite, wenn er
@@ -802,10 +810,36 @@ body.tl-editing .tl-rng.tl-act output { opacity: 1; }
 /* Ballon darf ueber den Kachelrand hinaus */
 tr.tl-tile:has(.tl-rng.tl-act), tr.tl-tile:has(.tl-rng:hover) { overflow: visible; z-index: 4; }
 /* Helligkeit: Verlauf dunkel -> hell statt Akzentfarbe */
-.tl-rng.tl-bri input[type=range] {
+.colorpicker_bri > .tl-rng input[type=range] {
   background: linear-gradient(to right, #2b2b2b, #ffe8a8);
 }
-.tl-rng.tl-bri { --fill: #f2b84b; }
+.colorpicker_bri > .tl-rng { --fill: #f2b84b; }
+/* Farbtemperatur, Farbton, Saettigung: Verlauf zeigt, was der Slider einstellt. Der Verlauf beginnt/endet
+   in der Knopfmitte, damit die Farbe unter dem Knopf genau zum Wert passt */
+.colorpicker_ct > .tl-rng input[type=range] {
+  background: linear-gradient(to right, #ffb16e calc(var(--th)/2), #ffe9d6, #e5eaff calc(100% - var(--th)/2));
+}
+.colorpicker_ct_mired > .tl-rng input[type=range] {
+  background: linear-gradient(to right, #e5eaff calc(var(--th)/2), #ffe9d6, #ffb16e calc(100% - var(--th)/2));
+}
+.colorpicker_hue > .tl-rng { --fill: hsl(calc(var(--f) * 360) 90% 45%); }
+.colorpicker_hue > .tl-rng input[type=range] {
+  background: linear-gradient(to right, #f00 calc(var(--th)/2), #ff0, #0f0, #0ff, #00f, #f0f, #f00 calc(100% - var(--th)/2));
+}
+.colorpicker_sat > .tl-rng { --fill: hsl(var(--tl-h, 0) 90% 45%); }
+.colorpicker_sat > .tl-rng input[type=range] {
+  background: linear-gradient(to right, #fff calc(var(--th)/2), hsl(var(--tl-h, 0) 100% 50%) calc(100% - var(--th)/2));
+}
+/* mehrere Slider in einem Widget (HSV: Farbton/Saettigung/Helligkeit, Uhrzeit: Stunde/Minute): untereinander, gleich breit */
+.colorpicker:has(> .tl-hasrng), td.tl-cmds .colorpicker.colorpicker_widget:has(> .tl-hasrng), .timeSlider {
+  display: flex; flex-flow: column nowrap; align-items: stretch; gap: 8px; min-width: 140px; box-sizing: border-box;
+}
+td.tl-cmds .colorpicker.colorpicker_widget:has(> .tl-hasrng) { flex: 1 1 170px; max-width: var(--tl-slmax, 380px); }
+td.tl-cmds .timeSlider { flex: 1 1 100%; }
+.timeSlider { margin-top: 8px; }
+.colorpicker > br, .timeSlider > br { display: none; }
+:is(.colorpicker, .timeSlider) > .tl-hasrng, td.tl-cmds :is(.colorpicker, .timeSlider) > .tl-hasrng { flex: none; width: 100%; max-width: none; }
+div.ui-dialog .colorpicker:has(> .tl-hasrng) { width: 300px; max-width: 100%; padding: 6px 0; }
 
 /* Bearbeiten-Knopf */
 .tl-edit {
@@ -1404,7 +1438,7 @@ tr.tl-tblgrid td:not(.tl-head) table > tbody.tl-tbcells > tr > td {
 tr.tl-tblgrid td:not(.tl-head) table > tbody.tl-tbcells > tr > td:first-child { font-size: inherit; color: inherit; }
 /* Colorpicker auf Kacheln: runde Farbflaeche statt abgeschnittenem Hex-Text (Tippen oeffnet den Farbwaehler);
    Farb-Vorgaben (kleine Felder) als runde Farbtupfer. Die Zellen werden nicht in die Breite gezogen. */
-tr.tl-tile > td.tl-cmds:not(.tl-cmdwide):has(> .col3 > .colorpicker_widget:not(.colorpicker_bri):not(.colorpicker_ct):not(.colorpicker_hue):not(.colorpicker_ct_mired)) {
+tr.tl-tile > td.tl-cmds:not(.tl-cmdwide):has(> .col3 > .colorpicker_widget:not(.colorpicker_bri):not(.colorpicker_ct):not(.colorpicker_hue):not(.colorpicker_ct_mired):not(.colorpicker)) {
   flex: 0 0 auto; min-width: 0;
 }
 tr.tl-tile > td.tl-cmds .colorpicker_widget input[type=text] {
@@ -2263,7 +2297,7 @@ tr.tl-tile > td.tl-cmds a.fhem-popup-btn, tr.tl-tile .tl-icon { border-radius: c
 /* Befehlszeile: Vorschlaege aus den letzten Eingaben */
 #tl-ch {
   position: fixed; z-index: 82; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; padding: 6px;
-  background: var(--tl-surface); color: var(--tl-fg); border: 1px solid var(--tl-border); border-radius: 14px; box-shadow: var(--tl-shadow-hi);
+  background: var(--tl-surface); color: var(--tl-fg); border: 1px solid var(--tl-border); border-radius: calc(var(--tl-radius) * .75); box-shadow: var(--tl-shadow-hi);
 }
 #tl-ch > div { padding: 8px 10px; border-radius: 9px; cursor: pointer; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
 #tl-ch > div b { color: var(--tl-accent); font-weight: 600; }

@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 4.9.1-meldegruppen 2026-12-30 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 4.9.2-slider 2026-12-31 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -952,9 +952,7 @@ var tl = (function($){
     if(!a || !a.length) return null;
     var p = null;
     if(a[0] == "slider" && a.length >= 4)
-      p = { min:+a[1], stp:+a[2], max:+a[3], flt:a[4] == "1", bri:false };
-    else if(a[0] == "colorpicker" && a[1] == "BRI" && a.length >= 5)
-      p = { min:+a[2], stp:+a[3], max:+a[4], flt:false, bri:true };
+      p = { min:+a[1], stp:+a[2], max:+a[3], flt:a[4] == "1" };
     if(!p || isNaN(p.min) || isNaN(p.max) || p.max == p.min) return null;
     if(!(p.stp > 0)) p.stp = 1;
     return p;
@@ -965,7 +963,7 @@ var tl = (function($){
     var sh = $(w).find(".slider > .handle")[0];
     if(!sh) return;
     var dp = p.flt ? (String(p.stp).split(".")[1] || "").length : 0;
-    var box = $('<span class="tl-rng'+(p.bri ? ' tl-bri' : '')+'">'+
+    var box = $('<span class="tl-rng">'+                     // Farbe der Schiene (Helligkeit, Farbton ...): CSS, Klasse colorpicker_*
                 T('<input type="range" aria-label="Wert"><output></output><span class="tl-bub"></span></span>'));
     var inp = box.children("input")[0], out = box.children("output")[0], bub = box.children(".tl-bub")[0];
     inp.min = p.min; inp.max = p.max; inp.step = p.stp;
@@ -976,6 +974,9 @@ var tl = (function($){
     var show = function(v){
       var f = Math.max(0, Math.min(1, (v - p.min)/(p.max - p.min)));
       box[0].style.setProperty("--f", f.toFixed(4));
+      var cp = w.parentNode;                             // HSV: die Saettigung zeigt den gewaehlten Farbton
+      if(cp && cp.classList && cp.classList.contains("colorpicker") && w.classList.contains("colorpicker_hue"))
+        cp.style.setProperty("--tl-h", Math.round(f*360));
       var t = fmt(v);
       out.textContent = t; bub.textContent = t;
       box.toggleClass("tl-long", t.length > 3);          // lange Werte im Knopf kleiner schreiben
@@ -983,8 +984,12 @@ var tl = (function($){
     var cur = function(){ var v = parseFloat(sh.textContent); return isNaN(v) ? p.min : v; };
     var sync = function(){ if(busy) return; inp.value = cur(); show(+inp.value); };
     sync();
+    Promise.resolve().then(sync);                        // colorpicker setzt Klassen und Werte erst nach dem Erzeugen
     if(window.MutationObserver)
       new MutationObserver(sync).observe(sh, { childList:true, characterData:true, subtree:true });
+    // widgetList setzt Werte am versteckten Feld statt am Slider -> weiterreichen
+    var hid = $(w).children("input[type=hidden][name^=val]")[0];
+    if(hid) hid.setValueFn = function(v){ if(v != undefined && w.setValueFn) w.setValueFn(String(v)); };
     var rt;
     var release = function(){ clearTimeout(rt); rt = setTimeout(function(){ busy = false; sync(); }, 400); };
     // Wert-Ballon ueber dem Knopf: beim Beruehren/Ziehen (Finger: hoeher, weil der Finger den Knopf
@@ -995,31 +1000,55 @@ var tl = (function($){
       if(on) box.addClass("tl-act").toggleClass("tl-touch", !!touch);
       else bt = setTimeout(function(){ box.removeClass("tl-act tl-touch"); }, touch ? 700 : 150);
     };
-    $(inp).on("pointerdown", function(e){ act(true, e.originalEvent.pointerType == "touch"); })
-      .on("pointerup pointercancel", function(e){ act(false, e.originalEvent.pointerType == "touch"); })
-      .on("touchstart", function(){ act(true, true); })
-      .on("touchend touchcancel", function(){ act(false, true); })
-      .on("blur", function(){ act(false); });
-    $(inp).on("pointerdown mousedown touchstart", function(e){ busy = true; e.stopPropagation(); })
-      .on("pointerup touchend blur", release)
-      .on("input", function(){ busy = true; show(+inp.value); })
-      .on("change", function(){
-        var v = fmt(inp.value);
-        busy = false;
-        if(w.setValueFn) try { w.setValueFn(v); } catch(e) {}   // Original + verstecktes Feld
-        busy = true; release();
-        if(cmd) cmd(v);
-      })
-      .on("click", function(e){ e.stopPropagation(); });
+    // echte Listener statt jQuery: der HSV-Dialog verwendet seine Slider nach dem Schliessen wieder,
+    // jQuery entfernt seine Handler dabei
+    var on = function(evs, fn){ evs.split(" ").forEach(function(n){ inp.addEventListener(n, fn, n == "touchstart" ? { passive:true } : false); }); };
+    on("pointerdown", function(e){ act(true, e.pointerType == "touch"); });
+    on("pointerup pointercancel", function(e){ act(false, e.pointerType == "touch"); });
+    on("touchstart", function(){ act(true, true); });
+    on("touchend touchcancel", function(){ act(false, true); });
+    on("blur", function(){ act(false); });
+    on("pointerdown mousedown touchstart", function(e){ busy = true; e.stopPropagation(); });
+    on("pointerup touchend blur", release);
+    on("input", function(){ busy = true; show(+inp.value); });
+    on("change", function(){
+      var v = fmt(inp.value);
+      busy = false;
+      if(w.setValueFn) try { w.setValueFn(v); } catch(e) {}   // Original + verstecktes Feld
+      busy = true; release();
+      if(cmd) cmd(v);
+    });
+    on("click", function(e){ e.stopPropagation(); });
+    // Pfeiltasten: FHEMs Slider hoert auch darauf -> sonst doppelter Schritt und doppelter Befehl
+    on("keydown", function(e){ if(e.keyCode == 37 || e.keyCode == 39) e.stopPropagation(); });
+    w.removeAttribute("tabindex");
   }
-  // FHEM erzeugt Widgets ueber FW_replaceWidget: dort Argumente + Befehl abgreifen
+  // Alle Slider entstehen in FW_createSlider: slider, colorpicker (BRI, CT, HUE, HSV, HSVp), time, widgetList, uzsu
+  if(typeof window.FW_createSlider == "function" && !window.FW_createSlider._tl) {
+    var origCS = window.FW_createSlider;
+    window.FW_createSlider = function(elName, devName, vArr, currVal, set, params, cmd) {
+      var a = $.isArray(vArr) ? vArr.slice() : [], w = origCS.apply(this, arguments);
+      if(w) try { enhanceSlider(w, a, cmd); } catch(e) {}
+      return w;
+    };
+    window.FW_createSlider._tl = true;
+    if(window.FW_widgets && FW_widgets.slider) FW_widgets.slider.createFn = window.FW_createSlider;
+  }
+  // Drehregler (knob) ohne eigene Farben: Akzentfarbe statt FHEM-Gruen, Ring passend zu hell und dunkel
+  function knobArgs(a, el) {
+    var has = function(k){ return a.some(function(x){ return String(x).toLowerCase().indexOf(k+":") == 0; }); };
+    var ac = getComputedStyle($(el)[0] || document.documentElement).getPropertyValue("--tl-accent").trim(), o = a.slice();
+    if(!has("fgcolor") && /^#[0-9a-f]{6}$/i.test(ac)) o.push("fgColor:"+ac);
+    if(!has("bgcolor")) o.push("bgColor:#7f7f7f38");
+    return o;
+  }
+  // FHEM erzeugt Widgets ueber FW_replaceWidget: danach neu einpassen
   var rwT = null;
   if(typeof window.FW_replaceWidget == "function" && !window.FW_replaceWidget._tl) {
     var origRW = window.FW_replaceWidget;
     window.FW_replaceWidget = function(oldEl, devName, vArr, currVal, reading, set, params, cmd, readyFn) {
-      var a = $.isArray(vArr) ? vArr.slice() : [];
+      if($.isArray(vArr) && vArr[0] == "knob") try { vArr = knobArgs(vArr, oldEl); } catch(e) {}
       var r = origRW.call(this, oldEl, devName, vArr, currVal, reading, set, params, cmd, function(newEl){
-        try { if(sliderArgs(a)) enhanceSlider($(newEl)[0], a, cmd); } catch(e) {}
         clearTimeout(rwT);                               // nachgeladenes Widget fertig -> neu einpassen
         rwT = setTimeout(function(){ if($(".tl-groups").length) relayout(true, true); }, 60);
         if(readyFn) return readyFn.apply(this, arguments);
