@@ -1,7 +1,7 @@
-# matter2mqtt: docker compose up -d, then docker compose logs shows the setup code for http://<computer>:8099
+# Matter2MQTT: docker compose up -d, then docker compose logs shows the setup code for http://<computer>:8099
 services:
   matter2mqtt:
-    image: matter2mqtt:0.6.1
+    image: matter2mqtt:0.6.2
     container_name: matter2mqtt
     # Matter finds devices by IPv6 multicast, which does not reach Docker's own networks. Linux only.
     network_mode: host

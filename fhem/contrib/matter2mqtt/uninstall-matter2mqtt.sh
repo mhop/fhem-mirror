@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Entfernt matter2mqtt; Kopplungen und Einstellungen nur auf ausdrücklichen Wunsch.
+# Entfernt Matter2MQTT; Kopplungen und Einstellungen nur auf ausdrücklichen Wunsch.
 set -euo pipefail
 umask 077
 for sbin_dir in /usr/local/sbin /usr/sbin /sbin; do
@@ -38,15 +38,15 @@ status=$(dpkg-query -W -f='${Status}' matter2mqtt 2>/dev/null || true)
 installed=0; [[ $status != *' installed' ]] || installed=1
 known=0; [[ -z $status || $status == *' not-installed' ]] || known=1
 
-printf '\nmatter2mqtt deinstallieren\n\n'
+printf '\nMatter2MQTT deinstallieren\n\n'
 if ((!known)) && [[ ! -e $data ]] && ! getent passwd matter2mqtt >/dev/null; then
-  printf 'matter2mqtt ist nicht installiert, es gibt nichts zu entfernen.\n'; exit
+  printf 'Matter2MQTT ist nicht installiert, es gibt nichts zu entfernen.\n'; exit
 fi
 
 # FHEM zuerst, solange das Hilfsprogramm aus dem Paket noch da ist.
 fhem_devices=() telnet_host= telnet_port= FHEM_TELNET_PASSWORD=
 export FHEM_TELNET_PASSWORD
-if ((installed)) && [[ -f $app/fhem.mjs ]] && yes_no 'Auch die Geräte von matter2mqtt in FHEM löschen' n; then
+if ((installed)) && [[ -f $app/fhem.mjs ]] && yes_no 'Auch die Geräte von Matter2MQTT in FHEM löschen' n; then
   ask 'FHEM-Telnet (Rechner:Port)' 127.0.0.1:7072
   telnet_host=${REPLY%:*} telnet_port=${REPLY##*:}
   code=0; list=$(node "$app/fhem.mjs" list "$telnet_host" "$telnet_port") || code=$?
@@ -61,7 +61,7 @@ if ((installed)) && [[ -f $app/fhem.mjs ]] && yes_no 'Auch die Geräte von matte
     printf 'Gefunden: %s\n' "${fhem_devices[*]}"
     printf 'Achtung: DOIF, notify und Dashboards, die diese Geräte benutzen, funktionieren danach nicht mehr.\n'
     if ! yes_no 'Alle genannten Geräte in FHEM löschen und speichern (save)' n; then fhem_devices=(); fi
-  else printf 'In FHEM gibt es keine Geräte von matter2mqtt.\n'; fi
+  else printf 'In FHEM gibt es keine Geräte von Matter2MQTT.\n'; fi
 fi
 
 remove_data=0
@@ -93,5 +93,5 @@ if ((remove_data)); then
   if getent group matter2mqtt >/dev/null; then delgroup --system --quiet matter2mqtt || groupdel matter2mqtt; fi
   printf 'Einstellungen, Kopplungen und Benutzer entfernt.\n'
 fi
-printf '\nmatter2mqtt wurde entfernt.\n'
+printf '\nMatter2MQTT wurde entfernt.\n'
 if ((!remove_data)) && [[ -d $data ]]; then printf 'Einstellungen und Kopplungen bleiben in %s. Eine neue Installation benutzt sie wieder.\n' "$data"; fi

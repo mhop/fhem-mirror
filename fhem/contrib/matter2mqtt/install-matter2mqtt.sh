@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Richtet matter2mqtt samt Matter-Server aus dem Debian-Paket ein.
+# Richtet Matter2MQTT samt Matter-Server aus dem Debian-Paket ein.
 set -euo pipefail
 umask 077
 
@@ -42,7 +42,7 @@ if [[ -z $package ]]; then
 fi
 [[ -n $package && -f $package ]] || fail 'Debian-Paket fehlt. Bitte den Pfad angeben.'
 package=$(realpath -- "$package")
-[[ $(dpkg-deb -f "$package" Package) == matter2mqtt ]] || fail 'Das Paket gehört nicht zu matter2mqtt.'
+[[ $(dpkg-deb -f "$package" Package) == matter2mqtt ]] || fail 'Das Paket gehört nicht zu Matter2MQTT.'
 version=$(dpkg-deb -f "$package" Version)
 if [[ -f $package.sha256 ]]; then
   read -r expected _ < "$package.sha256"
@@ -77,7 +77,7 @@ installed_version=
 if [[ $(dpkg-query -W -f='${Status}' matter2mqtt 2>/dev/null || true) == *' installed' ]]; then
   installed_version=$(dpkg-query -W -f='${Version}' matter2mqtt)
 fi
-((!update_only)) || [[ -n $installed_version ]] || fail 'matter2mqtt ist noch nicht installiert. Bitte ohne --update einrichten.'
+((!update_only)) || [[ -n $installed_version ]] || fail 'Matter2MQTT ist noch nicht installiert. Bitte ohne --update einrichten.'
 if [[ -n $import_config$import_matter ]]; then
   ((!update_only)) || fail '--update lässt sich nicht mit einer Übernahme verbinden.'
   [[ -z $import_config || ! -e $data/config.json ]] || fail "$data/config.json gibt es schon. Eine Übernahme würde sie überschreiben."
@@ -85,7 +85,7 @@ if [[ -n $import_config$import_matter ]]; then
 fi
 if ((!update_only && !check_only)) && [[ -n $installed_version && -z $import_config$import_matter ]] &&
   systemctl is-enabled --quiet matter2mqtt.service 2>/dev/null && dpkg --compare-versions "$version" ge "$installed_version"; then
-  printf 'matter2mqtt %s ist bereits eingerichtet.\n' "$installed_version"
+  printf 'Matter2MQTT %s ist bereits eingerichtet.\n' "$installed_version"
   if yes_no "Nur auf $version aktualisieren und alle Einstellungen behalten" j; then update_only=1; fi
 fi
 if [[ -n $installed_version ]] && dpkg --compare-versions "$version" lt "$installed_version"; then
@@ -196,7 +196,7 @@ resolve_apt_prerequisites() {
       if yes_no 'Sperre ("hold") für "nodejs" jetzt aufheben' n; then
         apt-mark unhold nodejs
         if apt-get --no-remove -s install "$package" >/dev/null 2>&1; then
-          printf 'Voraussetzung erfüllt: APT kann matter2mqtt jetzt installieren.\n'
+          printf 'Voraussetzung erfüllt: APT kann Matter2MQTT jetzt installieren.\n'
           return 0
         fi
       fi
@@ -213,7 +213,7 @@ resolve_apt_prerequisites() {
     arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
     if [[ $arch == amd64 || $arch == arm64 ]]; then
       node_major=${min_node%%.*}
-      printf '\nmatter2mqtt benötigt das Systempaket "nodejs (>= %s)".\n' "$min_node"
+      printf '\nMatter2MQTT benötigt das Systempaket "nodejs (>= %s)".\n' "$min_node"
       printf '  Installiert:   %s\n' "$installed_node"
       printf '  APT-Kandidat:  %s\n' "$candidate_node"
       printf '  Architektur:   %s\n' "$arch"
@@ -385,7 +385,7 @@ check_apt_install() {
 
 if ((check_only)); then
   check_apt_install fail
-  printf 'Prüfung erfolgreich: matter2mqtt %s kann über APT installiert werden.\n' "$version"
+  printf 'Prüfung erfolgreich: Matter2MQTT %s kann über APT installiert werden.\n' "$version"
   exit 0
 fi
 if ((dry_run)); then check_apt_install warn; else check_apt_install resolve; fi
@@ -401,14 +401,14 @@ wait_active() {
 }
 
 if ((update_only)); then
-  printf '\nmatter2mqtt %s -> %s, Einstellungen und Kopplungen bleiben erhalten.\n' "$installed_version" "$version"
+  printf '\nMatter2MQTT %s -> %s, Einstellungen und Kopplungen bleiben erhalten.\n' "$installed_version" "$version"
   if ((dry_run)); then printf 'Vorschau beendet. Es wurde nichts installiert.\n'; exit; fi
   running=()
   for unit in "${units[@]}"; do if systemctl is-active --quiet "$unit"; then running+=("$unit"); fi; done
   install_package
   # Gleiche Version noch einmal: Das Paket startet nur bei einem echten Wechsel neu.
   ((!${#running[@]})) || { systemctl restart "${running[@]}"; wait_active "${running[@]}"; }
-  printf '\nmatter2mqtt %s ist installiert. Die Weboberfläche im Browser einmal neu laden.\n' "$version"
+  printf '\nMatter2MQTT %s ist installiert. Die Weboberfläche im Browser einmal neu laden.\n' "$version"
   exit
 fi
 
@@ -424,7 +424,7 @@ setting() {
 }
 port_owner() { command -v ss >/dev/null || return 0; ss -H -ltn "sport = :$1" 2>/dev/null; }
 
-printf '\nmatter2mqtt %s einrichten\n\n' "$version"
+printf '\nMatter2MQTT %s einrichten\n\n' "$version"
 
 use_existing=0
 if ! systemctl is-active --quiet matter2mqtt-server.service && [[ -n $(port_owner 5580) ]]; then
@@ -590,7 +590,7 @@ address=$web_host
 if [[ $web_host == 0.0.0.0 || $web_host == :: ]]; then
   address=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1 || true)
 fi
-printf '\nmatter2mqtt %s ist eingerichtet: http://%s:%s\n' "$version" "${address:-$(hostname)}" "$web_port"
+printf '\nMatter2MQTT %s ist eingerichtet: http://%s:%s\n' "$version" "${address:-$(hostname)}" "$web_port"
 if [[ -z $(as_service node "$app/configure.mjs" get webPassword | grep true) ]]; then
   code=$(journalctl -u matter2mqtt.service --since "$since" -o cat --no-pager 2>/dev/null | sed -n 's/.*setup code \([0-9]*\).*/\1/p' | tail -n 1 || true)
   if [[ -n $code ]]; then printf 'Einrichtungscode für den ersten Aufruf: %s (damit das Passwort festlegen)\n' "$code"
