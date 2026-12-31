@@ -9,7 +9,7 @@
    (Schl\u00fcssel "tiles") wird beim ersten Speichern \u00fcbernommen.
    ========================================================================== */
 if(typeof FW_version == "object")
-  FW_version["tiles.js"] = "$Id: tiles.js 4.9.2-slider 2026-12-31 $";
+  FW_version["tiles.js"] = "$Id: tiles.js 4.9.4 2026-12-31 $";
 
 // Kein Springen beim Laden (immer an, ohne Einstellung):
 // 1. Farben des letzten Besuchs sofort setzen (noch bevor die Seite gezeichnet wird) -> kein Farbblitzen
@@ -247,7 +247,7 @@ var tl = (function($){
     "Vergleichswert":"Comparison value", "z.B. open oder 20":"e.g. open or 20", "z.B. Fenster Bad offen":"e.g. Bathroom window open",
     "Text der Meldung":"Notification text", "erst nach":"only after", "Minuten":"minutes", "nur bei Meldung anzeigen":"show only when notifying",
     "mit Ton":"with sound", "kein Icon":"no icon", "oder FHEM-Icon / Emoji, z.B. temp_outside":"or FHEM icon / emoji, e.g. temp_outside",
-    "FHEM-Icon oder Emoji":"FHEM icon or emoji", "Eigene Werte":"Custom values", "beliebige Readings, live":"any readings, live",
+    "FHEM-Icon oder Emoji":"FHEM icon or emoji", "Eigene Werte":"Custom values", "beliebige Readings, sofort gespeichert":"any readings, saved right away",
     "+ Wert hinzuf\u00fcgen":"+ Add value",
     "An diesem FHEMWEB ist longpoll abgeschaltet \u2013 die Werte aktualisieren sich nur beim Laden der Seite.":"Longpoll is disabled on this FHEMWEB \u2013 values only update when the page loads.",
     "Meldung einrichten":"Set up notification", ", wenn":", if", "(nach":"(after", ": Wert fehlt noch":": value missing",
@@ -262,7 +262,7 @@ var tl = (function($){
     "z.B. Weather-Modul (OpenWeatherMap), DWD_OpenData, PROPLANTA":"e.g. Weather module (OpenWeatherMap), DWD_OpenData, PROPLANTA",
     "Name des Ger\u00e4ts":"Device name", "Reading Temperatur":"Temperature reading", "Reading Wetter":"Weather reading",
     "Befehlszeile oben anzeigen":"Show command line at the top",
-    "Meldegruppen":"Alert groups", "Meldegruppe":"Alert group", "Meldegruppe bearbeiten":"Edit alert group", "Neue Meldegruppe":"New alert group", "viele Ger\u00e4te, eine Meldung oben":"many devices, one message at the top", "z.B. 4 Fenster auf":"e.g. 4 windows open", "Name, z.B. Fenster":"Name, e.g. windows", "{n} = Anzahl":"{n} = count", "z.B. {n} Fenster auf":"e.g. {n} windows open", "Ein Ger\u00e4t z\u00e4hlt, wenn":"A device counts if", "gilt f\u00fcr alle":"applies to all", "z.B. open":"e.g. open", "Hinzuf\u00fcgen: Name, Gruppe, Raum oder Typ":"Add: name, group, room or type", "Ger\u00e4te suchen":"Search devices", "Melden ab so vielen Ger\u00e4ten":"Notify from this many devices", "leer = aus":"empty = off", "nur anzeigen, wenn mindestens eins z\u00e4hlt":"only show if at least one counts", "Alarm mit Ton":"Alarm with sound", "z\u00e4hlen gerade":"count right now", "von":"of", "Ger\u00e4ten":"devices", "nichts zu melden":"nothing to report", "ohne Wert, z\u00e4hlt nicht mit":"no value, not counted", "Reading fehlt: ":"Reading missing: ", "gerade eben":"just now", "Tagen":"days", "wie oben":"as above", "eigene Bedingung":"own condition", "alle hinzuf\u00fcgen":"add all", "weitere: Suche eingrenzen":"more: narrow the search", "nichts gefunden":"nothing found", "l\u00e4dt \u2026":"loading \u2026", "Ger\u00e4teliste nicht lesbar":"Device list not readable", "Bitte einen Namen eingeben.":"Please enter a name.", "Noch kein Ger\u00e4t ausgew\u00e4hlt.":"No device selected yet.", "Bitte den Wert eingeben, ab dem ein Ger\u00e4t z\u00e4hlt, z.B. open.":"Please enter the value at which a device counts, e.g. open.", "ab":"from", "Text":"Text", "Name":"Name", "Alarm":"Alarm", "Ger\u00e4te":"Devices",
+    "Meldegruppen":"Alert groups", "Meldegruppe":"Alert group", "Meldegruppe bearbeiten":"Edit alert group", "Neue Meldegruppe":"New alert group", "viele Ger\u00e4te, eine Meldung oben":"many devices, one message at the top", "z.B. 4 Fenster auf, sofort gespeichert":"e.g. 4 windows open, saved right away", "Name, z.B. Fenster":"Name, e.g. windows", "{n} = Anzahl":"{n} = count", "z.B. {n} Fenster auf":"e.g. {n} windows open", "Ein Ger\u00e4t z\u00e4hlt, wenn":"A device counts if", "gilt f\u00fcr alle":"applies to all", "z.B. open":"e.g. open", "Hinzuf\u00fcgen: Name, Gruppe, Raum oder Typ":"Add: name, group, room or type", "Ger\u00e4te suchen":"Search devices", "Melden ab so vielen Ger\u00e4ten":"Notify from this many devices", "leer = aus":"empty = off", "nur anzeigen, wenn mindestens eins z\u00e4hlt":"only show if at least one counts", "Alarm mit Ton":"Alarm with sound", "z\u00e4hlen gerade":"count right now", "von":"of", "Ger\u00e4ten":"devices", "nichts zu melden":"nothing to report", "ohne Wert, z\u00e4hlt nicht mit":"no value, not counted", "Reading fehlt: ":"Reading missing: ", "gerade eben":"just now", "Tagen":"days", "wie oben":"as above", "eigene Bedingung":"own condition", "alle hinzuf\u00fcgen":"add all", "weitere: Suche eingrenzen":"more: narrow the search", "nichts gefunden":"nothing found", "l\u00e4dt \u2026":"loading \u2026", "Ger\u00e4teliste nicht lesbar":"Device list not readable", "Bitte einen Namen eingeben.":"Please enter a name.", "Noch kein Ger\u00e4t ausgew\u00e4hlt.":"No device selected yet.", "Bitte den Wert eingeben, ab dem ein Ger\u00e4t z\u00e4hlt, z.B. open.":"Please enter the value at which a device counts, e.g. open.", "ab":"from", "Text":"Text", "Name":"Name", "Alarm":"Alarm", "Ger\u00e4te":"Devices",
     "neuer Wert":"new value", "Neuer Wert":"New value", "melden":"report", "ist ok":"is ok", "alle anzeigen":"show all", "alle anderen":"all others", "Wonach suchen?":"Search for what?", "Reading, Ger\u00e4t, Gruppe oder Raum":"reading, device, group or room", "z.B. batt oder fenster":"e.g. batt or window", "Name, z.B. Batterien":"Name, e.g. batteries", "Mehr Einstellungen":"More settings", "z.B. {n} Batterien leer":"e.g. {n} batteries low", "mit":"with", "melden unter":"report below", "\u00fcber":"above", "melden \u00fcber":"report above", "jetzt":"now", "Antippen, was gemeldet werden soll:":"Tap what should be reported:", "anderer Wert":"other value", "Einzeln ausgew\u00e4hlte Ger\u00e4te":"Individually selected devices", "aus der vorigen Version":"from the previous version", "sucht \u2026":"searching \u2026", "Readings mit":"Readings with", "Ger\u00e4te mit":"Devices with", "mehr anzeigen":"show more", "ausgenommen":"excluded", "ausnehmen":"exclude", "wieder aufnehmen":"include again", "Bitte erst etwas suchen und ein Reading anhaken.":"Please search first and tick a reading.", "Noch offen: Was soll gemeldet werden bei ":"Still open: what should be reported for ",
     "Wert l\u00f6schen":"Delete value",
     "Verlauf l\u00f6schen":"Clear history", "Verlauf bearbeiten":"Edit history", "ein Befehl je Zeile, die neuesten oben":"one command per line, newest first", "Letzte Befehle":"Recent commands",
@@ -1311,18 +1311,41 @@ var tl = (function($){
     var p = persistObj();
     return JSON.stringify(store == "file" ? p : $.extend({}, sd, { tiles: p }));
   }
+  // Mehrere Geraete (PC, Tablet, Handy) teilen sich die Datei. Jede Fassung traegt eine Kennung (_rev): hat inzwischen
+  // ein anderes Geraet gespeichert, wird nichts ueberschrieben, sondern zusammengefuehrt (merge3).
+  // baseRaw/baseRev = Stand, auf dem diese Seite aufbaut. Nach einem Zusammenfuehren bleibt er stehen: die Seite selbst
+  // kennt die fremden Aenderungen erst nach dem Neuladen, der naechste Speichervorgang fuehrt also wieder zusammen.
+  var baseRaw = null, baseRev = "";
+  function newRev() { return Date.now().toString(36)+Math.random().toString(36).slice(2, 7); }
+  // was hier geaendert wurde, gilt; alles andere kommt aus dem fremden Stand. Listen gelten als Ganzes
+  function merge3(base, mine, theirs) {
+    var obj = function(x){ return !!x && typeof x == "object" && !$.isArray(x); }, own = function(o, k){ return Object.prototype.hasOwnProperty.call(o, k); };
+    if(JSON.stringify(mine) === JSON.stringify(base)) return theirs;
+    if(!obj(mine) || !obj(theirs)) return mine;
+    var b = obj(base) ? base : {}, out = {};
+    Object.keys(theirs).concat(Object.keys(mine)).forEach(function(k){
+      if(own(out, k)) return;
+      var v = merge3(own(b, k) ? b[k] : undefined, own(mine, k) ? mine[k] : undefined, own(theirs, k) ? theirs[k] : undefined);
+      if(v !== undefined) out[k] = v;
+    });
+    return out;
+  }
   // Einstellungen in FHEM schreiben. cb(Fehlertext), "" = gespeichert, null = keine Antwort
-  function writeStore(raw, cb) {
+  // base (optional): Kennung, die die Datei noch haben muss; sonst schreibt FHEM nicht und antwortet "C"+Inhalt (hex)
+  function writeStore(raw, cb, base, rev) {
+    raw = '{"_rev":"'+(rev || newRev())+'"'+(raw == "{}" ? "" : ",")+raw.slice(1);
     cacheSet(raw);
     // als Hex uebertragen: keine Probleme mit ; { } " im JSON
     fhemPost('{ my $f = '+tlFile()+';; (my $d = $f) =~ s,/[^/]+$,,;; mkdir($d) if(!-d $d);; '+
+             (base === undefined ? '' : 'my ($e, @l) = FileRead($f);; my $o = $e ? "" : join("", @l);; '+
+               'my $v = $o =~ /"_rev":"(\\w*)"/ ? $1 : "";; ($o ne "" && $v ne "'+base+'") ? "C".unpack("H*", $o) : ')+
              'FileWrite($f, pack("H*","'+hexOf(raw)+'")) }', function(r){ cb(r === null ? null : $.trim(r)); });
   }
   var moving = false;                                   // Import laeuft: nichts Altes mehr dazwischen speichern
   function save(now) {
     if(moving) return;
     alSaved(); if(alReady) setTimeout(hdrDraw, 0);
-    lyDirty++;                                          // Einstellungen geaendert -> naechstes Layout nicht ueberspringen
+    rdAny = null; lyDirty++;                            // Einstellungen geaendert -> naechstes Layout nicht ueberspringen
     clearTimeout(saveTimer);
     var doSave = function(){
       if(moving || !webName || typeof FW_cmd != "function") return;
@@ -1330,9 +1353,21 @@ var tl = (function($){
       if(raw === lastSaved) return;                     // nichts geaendert
       lastSaved = raw;
       if(store == "file") {
+        var bad = function(r){ console.log("tiles: Speichern fehlgeschlagen: "+r); lastSaved = null; }, rev = newRev();
+        var merge = function(r, n){                     // anderes Geraet war schneller: zusammenfuehren und erneut schreiben
+          var th = null;
+          try { th = fixEnc(JSON.parse(unhex(r.slice(1)))); } catch(e) {}
+          var tr = th && th._rev || "";
+          if(th) delete th._rev;
+          writeStore(th ? JSON.stringify(merge3(JSON.parse(baseRaw || "{}"), JSON.parse(raw), th)) : raw, function(x){
+            if(/^C[0-9a-f]+$/.test(x || "") && n < 3) merge(x, n + 1); else if(x) bad(x);
+          }, th ? tr : undefined);
+        };
         writeStore(raw, function(r){
-          if(r) { console.log("tiles: Speichern fehlgeschlagen: "+r); lastSaved = null; }
-        });
+          if(r === "") { baseRaw = raw; baseRev = rev; }
+          else if(/^C[0-9a-f]+$/.test(r || "")) merge(r, 0);
+          else if(r) bad(r);
+        }, baseRev, rev);
       } else
         FW_cmd(root()+"?cmd=attr "+webName+" styleData "+encodeURIComponent(raw.replace(/;/g, ";;"))+"&XHR=1");
     };
@@ -1657,7 +1692,7 @@ var tl = (function($){
   }
 
   // ---------------------------------------------------------------- Theme
-  function applyTheme() {
+  function applyTheme(first) {                           // first = Seitenaufbau: buildTiles hat die Kacheln schon eingerichtet
     var s = cfg.s, t = s.theme, r = document.documentElement;
     if(t == "auto")     t = mqDark && mqDark.matches ? "dark" : "light";
     if(t == "daynight") t = $("body").attr("data-isDay") == "1" ? "light" : "dark";
@@ -1725,10 +1760,10 @@ var tl = (function($){
       });
       localStorage.setItem("tl_themecache", JSON.stringify({ t:t, p:fix ? s.pal : "", v:vs }));
     } catch(e) {}
-    var bg = getComputedStyle(r).getPropertyValue("--tl-bg").trim();
+    var bg = pal.bg;
     $("head meta[name=theme-color]").remove();
     $("head").append('<meta name="theme-color" content="'+bg+'">');
-    $("tr.tl-tile").each(function(){ applyTile($(this)); });
+    if(first !== true) $("tr.tl-tile").each(function(){ applyTile($(this)); });
     relayout();
   }
 
@@ -2148,7 +2183,7 @@ var tl = (function($){
         var el = $("<i></i>").attr("informId", r == "STATE" ? d : d+"-"+r).appendTo(box)[0];
         el.setValueFn = function(v){
           if(!hdrBatch && rv(d, r) !== v) rvT[d+"|"+r] = Date.now();     // hat sich gerade geaendert
-          setRv(d, r, v); if(!hdrBatch) hdrDraw(); };
+          setRv(d, r, v); if(!hdrBatch) hdrSoon(); };
         sub[d][r] = el;
       });
     });
@@ -2191,6 +2226,10 @@ var tl = (function($){
       return '<span class="tl-iw tl-himg" style="--tl-ico:url(&quot;'+esc(root()+"/icons/"+encodeURIComponent(i.replace(/@.*/, "")))+'&quot;)"></span>';
     return '<span class="tl-hemo">'+esc(i)+'</span>';      // Emoji / Zeichen
   }
+  // Live-Werte kommen oft im Schwung: gesammelt hoechstens alle 100 ms zeichnen. Bewusst setTimeout statt
+  // requestAnimationFrame - das steht in Hintergrund-Tabs still, Alarme kaemen dann nicht.
+  var hdrSn = 0;
+  function hdrSoon() { if(!hdrSn) hdrSn = setTimeout(function(){ hdrSn = 0; hdrDraw(); }, 100); }
   function hdrDraw() {
     var box = $("#tl-hitems"), L = hdrList();
     if(!box.length) return;
@@ -2652,7 +2691,7 @@ var tl = (function($){
         '</details></div>'+
         '<div class="tl-hint tl-mgerr" role="alert"></div>'+
         '<footer><span class="tl-sp"></span><button type="button" class="tl-btn" data-close="cancel">'+T("Abbrechen")+'</button>'+
-          '<button type="submit" class="tl-btn tl-primary" value="ok">'+T("\u00dcbernehmen")+'</button></footer>'+
+          '<button type="submit" class="tl-btn tl-primary" value="ok">'+T("Speichern")+'</button></footer>'+
       '</form>', function(rv){ clearTimeout(sT); if(rv == "ok") done(g); });
     var f = d.querySelector("form"), q = $(f).find("[data-mgq]");
     var icon = function(){ $(f).find("[data-mgpick]").html(hdrIcon(g.i) || ic("m-plus")); $(f).find("[data-mgi]").removeClass("active").filter('[data-mgi="'+(g.i || "-")+'"]').addClass("active"); };
@@ -3833,12 +3872,12 @@ var tl = (function($){
   function setCollapsed(div, c) {
     div.toggleClass("tl-collapsed", c)
        .children(".tl-group").toggleClass("tl-collapsed", c).attr("aria-expanded", !c);
-    div.children("table").toggle(!c);
+    div.children("table").each(function(){ this.style.display = c ? "none" : ""; });   // statt toggle(): erzwingt keine Stilberechnung
     relayout();
   }
 
   function applyTile(tr) {
-    lyDirty++;
+    lyDirty++; rdAny = null;
     var dev = tr.attr("data-dev"), c = cfg.t[dev] || {};
     var a = tr.find("td.tl-head a[href*='detail=']").first();
     var orig = a.data("tlOrig") || dev;
@@ -3975,6 +4014,7 @@ var tl = (function($){
   // Weitere Werte auf der Kachel: cfg.t[dev].rd = [{ d:anderes Geraet (fehlt = das der Kachel), r:Reading, i:Icon, l:Beschriftung, u:Einheit, n:Nachkommastellen }]
   // Eigene Zelle zwischen Status und Schaltern. Startwerte: loadRuleReadings, danach live per updateLine.
   function rdList(dev) { var l = (cfg.t[dev] || {}).rd; return $.isArray(l) ? l.filter(function(h){ return h && h.r; }) : []; }
+  var rdAny = null;                                      // zeigt ueberhaupt eine Kachel weitere Werte? null = neu pruefen (applyTile, save)
   function drawRd(tr) {
     var dev = tr.attr("data-dev"), L = rdList(dev), td = tr.children("td.tl-rdc");
     if(!L.length) { td.remove(); return; }
@@ -4003,7 +4043,8 @@ var tl = (function($){
       setRv(dev, r, d[1]);
       var tr = $("tr.tl-tile[data-dev='"+dev.replace(/'/g, "")+"']");
       if(tr.length && tr.data("tlUpd")) tr.data("tlUpd")();
-      $("tr.tl-tile").each(function(){                     // auch Kacheln, die Werte dieses Geraets zeigen
+      if(rdAny === null) rdAny = Object.keys(cfg.t).some(function(x){ return rdList(x).length > 0; });
+      if(rdAny) $("tr.tl-tile").each(function(){           // auch Kacheln, die Werte dieses Geraets zeigen
         var own = this.getAttribute("data-dev");
         if(rdList(own).some(function(h){ return h.r == r && (h.d || own) == dev; })) drawRd($(this));
       });
@@ -4024,7 +4065,7 @@ var tl = (function($){
       if(td.classList.contains("tl-full") && td.querySelector(".eventCollectorWidget,[_echarts_instance_]")) return;
       var c = cfg.t[tr.attr("data-dev")] || {};
       var hl = c.hl === undefined ? cfg.s.onhl !== false : !!c.hl;  // Hervorhebung erlaubt?
-      var tx = $(td).clone().find("svg,img").remove().end().text();
+      var tx = td.querySelector("svg") ? $(td).clone().find("svg,img").remove().end().text() : td.textContent;   // klonen nur mit Symbol
       var tt = $.trim(tx.replace(/\u00a0/g, " "));
       var ico = !tt && $(td).find("svg,img").length > 0;
       // jeder Text, der ein Symbol ersetzt, wird kurz zurueckgehalten (FHEM schickt beim Dimmen oft
@@ -6481,7 +6522,7 @@ var tl = (function($){
         ["\u00b0C","%","W","kW","kWh","V","A","km/h","m/s","hPa","mm","lx","ppm","\u20ac","l","m\u00b3","min"].map(function(u){ return '<option value="'+u+'">'; }).join("")+'</datalist>';
   }
   function hdrSettings(s) {
-    return T('<div class="tl-field"><span class="tl-lh">Eigene Werte<small>beliebige Readings, live</small></span>')+
+    return T('<div class="tl-field"><span class="tl-lh">Eigene Werte<small>beliebige Readings, sofort gespeichert</small></span>')+
       '<div class="tl-hrows">'+($.isArray(s.hdr) ? s.hdr : []).map(hdrRow).join("")+'</div>'+
       hdrLists()+
       T('<button type="button" class="tl-btn" data-hadd>+ Wert hinzuf\u00fcgen</button>')+
@@ -6647,7 +6688,7 @@ var tl = (function($){
         sec(T("Kopfzeile"))+
         swi("clock", T("Uhr"), T("Uhrzeit (breite Fenster auch Datum) oben in der Kopfzeile."))+
         hdrSettings(s)+
-        '<div class="tl-field"><span class="tl-lh">'+T("Meldegruppen")+'<small>'+T("z.B. 4 Fenster auf")+'</small></span><div class="tl-mgs"></div>'+
+        '<div class="tl-field"><span class="tl-lh">'+T("Meldegruppen")+'<small>'+T("z.B. 4 Fenster auf, sofort gespeichert")+'</small></span><div class="tl-mgs"></div>'+
           '<button type="button" class="tl-btn" data-mgnew>+ '+T("Meldegruppe")+'</button></div>'+
         swi("wx", T("Wetter"), T("Temperatur und Symbol (Sonne, Wolke, Regen \u2026) aus einem FHEM-Wetterger\u00e4t."))+
         '<div class="tl-wxset"'+(s.wx ? '' : ' hidden')+'>'+
@@ -6781,10 +6822,11 @@ var tl = (function($){
       '</form>',
       function(rv){
         var again = function(){ if(inl) setTimeout(editSettings, 0); };   // Seite: Formular bleibt stehen
+        if(keepT) { if(rv == "reload") clearTimeout(keepT); else mgKeep(); }   // letzte Aenderung an den eigenen Werten noch sichern
         if(rv == "ok") {                          // Icons beim naechsten Laden neu pruefen
           try { localStorage.removeItem("tl_icons_t"); } catch(e) {}
           if((cfg.s.lang == "en" ? "en" : "de") != LANG) { save(true); setTimeout(function(){ location.reload(); }, 600); return; }   // andere Sprache: Seite neu aufbauen
-          save(); again(); return;
+          save(true); again(); return;                // sofort: ein schnelles Neuladen darf nichts verlieren
         }
         if(rv == "reload") return;
         cfg.s = old; applyTheme(); updCounts(); hdrInfo(); loadFhemIcons(); again();
@@ -6800,15 +6842,26 @@ var tl = (function($){
     });
     if(inl) $(f).children(".tl-card").wrapAll('<div class="tl-cards"></div>');   // Seite: Karten in Spalten
     bindDashSettings(f, d);
-    bindHdrSettings(f, function(){ read(); });
+    bindHdrSettings(f, function(){ mgKeep(); });
     var mgs = $.isArray(s.mg) ? s.mg.slice() : [], mgShow = function(){ $(f).find(".tl-mgs").html(mgRows(mgs)); };
     mgShow();
-    $(f).on("tlmg", mgShow).on("click", "[data-mgnew]", function(){ mgEdit(null, function(g){ mgs = mgs.concat(g); mgShow(); read(); }); })
+    // Eigene Werte und Meldegruppen: jede Aenderung gleich in FHEM sichern, die uebrigen (noch nicht gespeicherten)
+    // Einstellungen dabei nicht. "Abbrechen" der Einstellungen laesst Werte und Gruppen stehen.
+    var keepT = 0, mgKeep = function(){
+      clearTimeout(keepT); keepT = 0;
+      old = $.extend({}, old, { mg:mgs, hdr:hdrRead(f) });
+      cfg.s = old;
+      try { save(true); } finally { read(); }
+    };
+    // Felder der Meldung (Vergleich, Wert ...) kurz sammeln: eine halb geaenderte Regel soll keinen Alarm ausloesen
+    $(f).on("input change", ".tl-hal [data-h]", function(){ clearTimeout(keepT); keepT = setTimeout(mgKeep, 1500); })
+        .on("change", ".tl-hrow [data-h]", function(){ if(!$(this).closest(".tl-hal").length) mgKeep(); });
+    $(f).on("tlmg", mgShow).on("click", "[data-mgnew]", function(){ mgEdit(null, function(g){ mgs = mgs.concat(g); mgShow(); mgKeep(); }); })
         .on("click", "[data-mgedit]", function(){
           var i = +$(this).closest("[data-mgi]").attr("data-mgi");
-          mgEdit(mgs[i], function(g){ mgs = mgs.slice(); mgs[i] = g; mgShow(); read(); });
+          mgEdit(mgs[i], function(g){ mgs = mgs.slice(); mgs[i] = g; mgShow(); mgKeep(); });
         })
-        .on("click", "[data-mgdel]", function(){ var i = +$(this).closest("[data-mgi]").attr("data-mgi"); mgs = mgs.filter(function(x, j){ return j != i; }); mgShow(); read(); });
+        .on("click", "[data-mgdel]", function(){ var i = +$(this).closest("[data-mgi]").attr("data-mgi"); mgs = mgs.filter(function(x, j){ return j != i; }); mgShow(); mgKeep(); });
     Voice.bindCard(f);
     f.theme.value = s.theme; f.lang.value = s.lang == "en" ? "en" : "de";
     f.pal.value = PALS[s.pal] ? s.pal : ""; f.pall.value = s.pall || ""; f.pald.value = s.pald || "";
@@ -7211,7 +7264,6 @@ var tl = (function($){
       $("tr.tl-tile").each(function(){ markRich($(this)); mergeCmds($(this)); });
       relayout();
     });
-    $(document).on("load", "tr.tl-tile img", relayout);
     if(window.ResizeObserver && $("#content")[0])
       (function(){
         var cw = 0, pw = -1, pt = 0;
@@ -8394,10 +8446,10 @@ var tl = (function($){
     loadStore(function(rd){
     room    = $("#content").attr("room");
     sd = parseSd();
-    if(rd) sd.tiles = rd;                             // Reading hat Vorrang vor dem Attribut
+    if(rd) { baseRev = rd._rev || ""; delete rd._rev; sd.tiles = rd; }   // Datei hat Vorrang vor dem Attribut
     initCfg(); setLang();
     applyProfile();                                   // Handy oder Desktop
-    lastSaved = savedRaw();                           // geladener Stand = gespeicherter Stand
+    lastSaved = baseRaw = savedRaw();                 // geladener Stand = gespeicherter Stand
     if(repaired && store == "file") { lastSaved = null; save(); }   // reparierte Umlaute zurueckschreiben
     dash = detectDash(room);
     if(dash) {                                     // Dashboard: eigener Schluessel + Titel
@@ -8436,7 +8488,7 @@ var tl = (function($){
     Voice.init();
     FullScr.apply();
     tileDrag();
-    applyTheme();
+    applyTheme(true);
     loadFhemIcons(function(){ hdrGo("icons"); });
     widthReady(function(){ hdrGo("width"); });
     if(!$("#hdr").length) hdrGo("vals");
