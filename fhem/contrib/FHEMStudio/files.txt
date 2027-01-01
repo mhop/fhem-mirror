@@ -1,5 +1,5 @@
-8ac417506052642725c848881afb3aabd5958b590787ff63a76b3ae06bf15198  FHEM-Studio-Dokumentation-0.8.6.pdf
-f6fbfddca641ded7ed62de9c6676a3bd4b948db8e152dbdbe9a7f0bf4c01e670  fhem-studio_0.8.6-1_all.deb
-b54b286978fc2d498673becd7c483162d0e87a82aeba71dde1c4ca7458523822  fhem-studio_0.8.6-1_all.deb.sha256
+cbe78412641c04d779f187924b8c9e18ab0964c8790bc9155c6d93f5b00500d8  FHEM-Studio-Dokumentation-0.8.6-2.pdf
+805a47eb4e1207c2bcbcb90d9c9b02a042e096a3b43ebcc3325058567caa887d  fhem-studio_0.8.6-2_all.deb
+9753870a176538a4569ff52d5acbd6f470ab5f55fb68dc13c472adc8edae9a85  fhem-studio_0.8.6-2_all.deb.sha256
 a0db6cbb7a6b7034f115f9848f4c524e9d6fe3d74b1ecbcc52bd3f992fa2df89  install-fhem-studio.sh
 01730401fefd6579755d90733aa479400620348a22cd6f6ad4d3e09513a26a57  uninstall-fhem-studio.sh
