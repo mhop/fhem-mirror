@@ -400,6 +400,7 @@ FHEM/72_FritzSmart.pm        JoWiemann            FRITZ!Box (link als PM an JoWi
 FHEM/72_TA_CMI_JSON.pm       delmar               Sonstige Systeme
 FHEM/72_UBUS_CALL.pm         xenos1984            Sonstige Systeme
 FHEM/72_UBUS_CLIENT.pm       xenos1984            Sonstige Systeme
+FHEM/72_WFRAC.pm             RaspiLED             Heizungssteuerung/Raumklima
 FHEM/72_XiaomiDevice.pm      markus-m             Sonstige Systeme
 FHEM/73_AMADCommBridge.pm    CoolTux              Sonstige Systeme
 FHEM/73_DepartureBnT.pm      Sailor               Unterstützende https://forum.fhem.de/index.php?topic=143906
