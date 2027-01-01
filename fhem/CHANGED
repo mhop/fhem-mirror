@@ -1,5 +1,8 @@
 # Add changes at the top of the list. Keep it in ASCII, and 80-char wide.
 # Do not insert empty lines here, update check depends on
+ - feature: 48_MieleAtHome: v2.1.19, new maintainer stefanru
+            set program, get lastUsedPrograms/fillingLevels/failureDetails,
+            bugfixes, german commandref
  - new:     98_EcoTrackerEmulator: emulates an everHome EcoTracker (HTTP, mDNS)
  - feature: 98_Installer: v1.6.0 Schnittstelle FHEM::Installer::ExecuteExternal
  - feature: 76_SolarForecast: v2.16.0

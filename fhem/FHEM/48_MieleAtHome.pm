@@ -4,7 +4,8 @@
 #
 # FHEM module for Miele@home Devices
 #
-# Christian Hoenig
+# Stefan Runge (stefanru), maintainer since 2.1.19
+# originally written by Christian Hoenig (choenig)
 #
 # $Id$
 #
@@ -35,7 +36,35 @@ use Encode qw(encode_utf8);
 use List::Util qw[min max];
 use JSON;
 
-my $version = "2.1.1";
+my $version = "2.1.19";
+
+# Changelog since official 2.1.1 (choenig, SVN r27904), by stefanru:
+#  2.1.2  fix: encode_base64($value,'') in MAH_setKeyValue (trailing <0a> broke token storage)
+#         add: set program / get programs / get failureDetails; fix typos ${timeout}, startTime regex
+#  2.1.3  add: get lastUsedPrograms; MAH_decodeTemperature null-safe
+#  2.1.4  set program <id|name> [temperature <C>] [duration <h:mm>] -> PUT /programs
+#  2.1.5  nicer API-error hints (off/not remote-enabled); device-only cmds rejected on gateway
+#  2.1.6  fix: accept ProgramID (state) and programId (catalog) -> empty program name in lastUsedPrograms
+#  2.1.7  add: set ambientLight enable|disable + extra state readings (core temps, fillingLevels; defined-guarded)
+#  2.1.8  add: set deviceName <text> + set colors <name|#RRGGBB> -> PUT /actions; read actions_colors
+#  2.1.9  fix: MAH_calculateETA "uninitialized value" warnings on empty time arrays (status 3 etc)
+#  2.1.10 rejected 'set' commands now also recorded in reading "lastError" (visible in FTUI, which swallows the set return)
+#  2.1.11 add: get fillingLevels (GET /fillingLevels - separate endpoint; TwinDos cartridge levels for washers not in /state)
+#  2.1.12 doc: clarify 'set program' usage - temperature/duration only apply to ovens (washing machine takes only programId, per swagger spec)
+#  2.1.13 fix: encode_utf8 on program catalog entry + failureDetails reading (umlauts in API text, e.g. Feinwaesche, with attr lang); use CommandXY instead of fhem("..") inside module (forum feedback)
+#  2.1.14 fix: undef-safe MAH_encUtf8 wrapper (older Encode.pm warns on encode_utf8(undef) for fields a device does not report, e.g. light/batteryLevel on washers)
+#         fix: API error reply on GET /devices (e.g. {"code":500,"message":"GENERIC_TECHNICAL_ERROR"}) was taken as device list -> autocreate made Miele_code/Miele_message; now reported in lastError
+#  2.1.15 fix: failureDetails - Miele answers in plain text when there is nothing to report (e.g. "Keine Fehlerinformationen vorhanden"), was logged as "malformed JSON"; now taken as result
+#         hint for GENERIC_BUSINESS_ERROR also mentions appliances that do not provide this data (forum feedback DerTom71)
+#  2.1.16 add: filling levels (e.g. TwinDos) are polled automatically (non-blocking) while the appliance is on, at most every
+#         attr fillingLevelsInterval seconds (default 900, 0 = off). Miele often answers null (e.g. while off/standby); null never
+#         overwrites a known value, the last reported level is kept.
+#  2.1.17 refactor: all 'get' requests share one helper (MAH_apiGet: token, request, error handling, JSON, Miele error replies).
+#         'get' from FHEMWEB/telnet is now non-blocking (answer via asyncOutput), from perl/notify it stays blocking.
+#         fix: get return texts are UTF-8 encoded (umlauts in e.g. lastUsedPrograms were shown broken); listDevices one device per line
+#  2.1.18 failureDetails: Miele only has details while the appliance reports a failure; without one (signalFailure 0) it answers
+#         400 GENERIC_BUSINESS_ERROR. That is now shown as "no failures reported" instead of an error. doc: get fillingLevels
+#  2.1.19 doc: german commandref (html_DE); english doc: set deviceName / set colors added
 
 my $MAH_hasMimeBase64 = 1;
 
@@ -75,9 +104,9 @@ use constant MODE_ACTIONS => {
 # DONE: <option value="powerOn">powerOn</option>
 # DONE: <option value="targetTemperature">targetTemperature</option>
 
-# TODO: <option value="programId">programId</option>
-# TODO: <option value="deviceName">deviceName</option>
-# TODO: <option value="colors">colors</option>
+# DONE: <option value="programId">programId</option>   # stefanru 2.1.4: set program -> PUT /programs
+# DONE: <option value="deviceName">deviceName</option>  # stefanru 2.1.8: set deviceName <text> -> PUT /actions
+# DONE: <option value="colors">colors</option>          # stefanru 2.1.8: set colors <name|#RRGGBB> -> PUT /actions
 
 use constant COUNTRIES => {
 		"Miele-Deutschland"          => "de-DE",
@@ -160,6 +189,7 @@ sub MieleAtHome_Initialize($)
 	$hash->{AttrList}      .= "disable:1 ";
 	$hash->{AttrList}      .= "login ";
 	$hash->{AttrList}      .= "lang:de,en ";
+	$hash->{AttrList}      .= "fillingLevelsInterval ";
 	$hash->{AttrList}      .= "country:" . join(",", keys %{COUNTRIES()}) . " ";
 	$hash->{AttrList}      .= $readingFnAttributes;
 
@@ -239,7 +269,7 @@ sub MAH_DefFn($$)
 		MAH_Log($hash, 4, "finished define with deviceId: $deviceId");
 	}
 
-	fhem("deletereading $name lastError");
+	CommandDeleteReading(undef, "$name lastError");
 
 	if (MAH_isDisabled($hash)) {
 		readingsSingleUpdate( $hash, "state", "disabled", 1 );
@@ -446,9 +476,25 @@ sub MAH_SetFn($$@)
 		return "usage: light enable|disable" if(@args != 1);
 		return MAH_setLight($hash, $args[0]);
 	}
+	elsif( $cmd eq 'ambientLight') {
+		return "usage: ambientLight enable|disable" if(@args != 1);
+		return MAH_setAmbientLight($hash, $args[0]);
+	}
 	elsif( $cmd eq 'mode') {
 		return "usage: mode <mode>" if(@args != 1);
 		return MAH_setMode($hash, $args[0]);
+	}
+	elsif( $cmd eq 'program') {
+		return "usage: program <programId|name> [temperature <celsius>] [duration <[h]h:mm>] (temperature/duration only apply to ovens; a washing machine takes only the programId)" if(@args < 1);
+		return MAH_setProgram($hash, @args);
+	}
+	elsif( $cmd eq 'deviceName') {
+		return "usage: deviceName <text>" if(@args < 1);
+		return MAH_setDeviceName($hash, join(" ", @args));
+	}
+	elsif( $cmd eq 'colors') {
+		return "usage: colors <name|#RRGGBB>" if(@args != 1);
+		return MAH_setColors($hash, $args[0]);
 	}
 	elsif( $cmd =~ /targetTemperature_zone([0-9]+)/) {
 		return "usage: targetTemperature_zone${1} <temp>" if(@args != 1);
@@ -475,6 +521,10 @@ sub MAH_SetFn($$@)
 		my $lightCmds = MAH_getAvailableCommands($hash, "actions_light", LIGHT_ACTIONS());
 		$list   .= "light:${lightCmds} " if ($lightCmds ne "");
 
+		# ambient light (same enable/disable action ids as light)
+		my $ambientLightCmds = MAH_getAvailableCommands($hash, "actions_ambientLight", LIGHT_ACTIONS());
+		$list   .= "ambientLight:${ambientLightCmds} " if ($ambientLightCmds ne "");
+
 		# ventilation steps
 		my $ventilationStepCmds = MAH_getAvailableCommands($hash, "actions_ventilationStep", VENTILATION_STEPS());
 		$list   .= "ventilationStep:${ventilationStepCmds} " if ($ventilationStepCmds ne "");
@@ -482,6 +532,22 @@ sub MAH_SetFn($$@)
 		# modes
 		my $modeCmds = MAH_getAvailableCommands($hash, "actions_modes", MODE_ACTIONS());
 		$list   .= "mode:${modeCmds} " if ($modeCmds ne "");
+
+		# program (from cached catalog filled by 'get programs'; names with spaces
+		# are replaced by '_' so the FHEMWEB dropdown stays usable). Only offered
+		# once the catalog reading exists, otherwise the dropdown would be empty.
+		my $programCmds = MAH_getProgramCommands($hash);
+		$list   .= "program:${programCmds} " if (defined($hash->{DEVICE_ID}) && $programCmds ne "");
+
+		# deviceName: the "actions_deviceName" capability is a boolean (1 = renaming
+		# currently allowed). free-text argument, so no dropdown values.
+		$list   .= "deviceName " if (defined($hash->{DEVICE_ID}) && ReadingsNum($name, "actions_deviceName", 0) == 1);
+
+		# colors: "actions_colors" is a comma-separated list of the currently allowed
+		# color names (only hoods with ambient light). offer them as a dropdown; an
+		# rgb hex value (#RRGGBB) is also accepted but cannot be pre-listed.
+		my $colorCmds = ReadingsVal($name, "actions_colors", "");
+		$list   .= "colors:${colorCmds} " if (defined($hash->{DEVICE_ID}) && $colorCmds ne "");
 
 		# target temperatures
 		my @availableTargetTemperatures = split(/ /, ReadingsVal($name, "actions_targetTemperature", ""));
@@ -521,32 +587,32 @@ sub MAH_GetFn($$@)
 {
 	my ($hash, $name, $opt, @args ) = @_;
 
-	my $list = "";
+	# get commands and the parser that turns the Miele reply into readings + a result text
+	my %deviceGets = (
+		programs         => \&MAH_parsePrograms,
+		failureDetails   => \&MAH_parseFailureDetails,
+		lastUsedPrograms => \&MAH_parseLastUsedPrograms,
+		fillingLevels    => \&MAH_parseFillingLevels,
+	);
 
-	if ($opt eq "?") {
-		return "Unknown argument $opt, choose one of $list" if (MAH_isDisabled($hash));
-	}
-
-	if( $opt eq 'listDevices' ) {
+	if ($opt eq 'listDevices') {
 		return "listDevices needs a valid ACCESS_TOKEN, please try again" if (MAH_getAccessToken($hash) eq "");
-		my $devices = MAH_blockingGetAllDevicesRequest($hash);
-		if(ref($devices) ne 'ARRAY') {
-			readingsSingleUpdate($hash, "lastError", "listDevices failed: $devices", 1);
-			return;
-		}
+		return MAH_apiGet($hash, MAH_deviceListRequest($hash, \&MAH_formatDeviceList), MAH_asyncClient($hash));
+	}
 
-		my $retval;
-		for my $d (@{$devices}) {
-			$retval .= sprintf("%s (%s)", @{$d}[0], @{$d}[1]);
-		}
-		return $retval;
+	if (defined($deviceGets{$opt})) {
+		return "${opt} is only available on a device instance (not the gateway)" if (!defined($hash->{DEVICE_ID}));
+		return "${opt} needs a valid ACCESS_TOKEN, please try again" if (MAH_getAccessToken($hash) eq "");
+		return MAH_apiGet($hash, MAH_deviceRequest($hash, $opt, $deviceGets{$opt}), MAH_asyncClient($hash));
 	}
-	else
-	{
-		# these are only allowed when MAH is not 'disabled'
-		$list   .= "listDevices:noArg " if (!defined($hash->{IODevName}) && !MAH_isDisabled($hash));
-		return "Unknown argument $opt, choose one of $list";
+
+	# unknown argument: offer the gets that fit this instance (none while disabled)
+	my $list = "";
+	if (!MAH_isDisabled($hash)) {
+		$list .= "listDevices:noArg " if (!defined($hash->{IODevName}));
+		$list .= join(" ", map { "${_}:noArg" } sort keys %deviceGets) if (defined($hash->{DEVICE_ID}));
 	}
+	return "Unknown argument $opt, choose one of $list";
 }
 
 #------------------------------------------------------------------------------------------------------
@@ -810,7 +876,7 @@ sub MAH_eventSourceKeepAlive($)
 			return;
 		}
 	}
-	MAH_Log($hash, 5, "EventSourceLastConnect is > $[timeout}s ..."); 
+	MAH_Log($hash, 5, "EventSourceLastConnect is > ${timeout}s ...");
 
 	# ... otherwise ... timeout
 	MAH_Log($hash, 4, "timout in event stream, reconnecting...");
@@ -833,7 +899,7 @@ sub MAH_updateEventSourceReadings($$$$)
 		delete($hash->{EventSource});
 		delete($hash->{EventSourceLastUpdate});
 		delete($hash->{EventSourceLastConnect});
-		fhem("deletereading $name _EventSource.*");
+		CommandDeleteReading(undef, "$name _EventSource.*");
 		return;
 	}
 
@@ -887,7 +953,7 @@ sub MAH_refreshAccessToken($)
 		$hash->{TOKEN_REFRESH_IN_PROGRESS} = 0;
 		return;
 	} else {
-		fhem("deletereading $name lastError");
+		CommandDeleteReading(undef, "$name lastError");
 	}
 
 	my $refreshToken = MAH_getRefreshTokenPrivate($hash);
@@ -1179,53 +1245,445 @@ sub MAH_onThirdpartyTokenReply($$$)
 sub MAH_blockingGetAllDevicesRequest($)
 {
 	my ($hash) = @_;
-	my $name = $hash->{NAME};
+
+	# blocking on purpose: autocreate needs the list right away
+	return MAH_apiGet($hash, MAH_deviceListRequest($hash, \&MAH_parseDeviceList));
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_deviceListRequest / MAH_deviceRequest
+#   build the request description for MAH_apiGet
+#------------------------------------------------------------------------------------------------------
+sub MAH_deviceListRequest
+{
+	my ($hash, $parser) = @_;
+	my $lang = AttrVal($hash->{NAME}, "lang", "en");
+
+	return { what => "listDevices", path => "?language=${lang}", type => "HASH", parse => $parser };
+}
+
+sub MAH_deviceRequest
+{
+	my ($hash, $what, $parser) = @_;
+	my $lang = AttrVal($hash->{NAME}, "lang", "en");
+
+	my $request = { what => $what, type => "ARRAY", parse => $parser,
+	                path => "$hash->{DEVICE_ID}/${what}?language=${lang}" };
+	$request->{type}       = "HASH" if ($what eq "fillingLevels");
+	$request->{acceptText}       = 1 if ($what eq "failureDetails");
+	$request->{onlyWhileFailure} = 1 if ($what eq "failureDetails");
+	return $request;
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_asyncClient
+#   the client that may receive a late answer via asyncOutput, or undef (= answer blocking).
+#   FHEMWEB can only deliver it to an open page (FW_ID); a plain HTTP call (curl, scripts)
+#   has none and would lose the answer, so it stays blocking.
+#------------------------------------------------------------------------------------------------------
+sub MAH_asyncClient
+{
+	my ($hash) = @_;
+	my $cl = $hash->{CL};
+
+	return undef if (!defined($cl) || !defined($cl->{TYPE}));
+	return undef if ($cl->{TYPE} eq "FHEMWEB" && !$cl->{FW_ID});
+	return $cl;
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_apiGet
+#   one place for all GET requests to https://api.mcs3.miele.com/v1/devices/...
+#   $request = { what  => name used in messages and lastError ("programs"),
+#                path  => part after /v1/devices/ incl. query string,
+#                type  => expected JSON type of a good reply ("ARRAY" or "HASH"),
+#                parse => sub($hash, $decoded) -> result (text, or a ref for internal callers),
+#                acceptText => 1 if a plain text reply is a valid answer (failureDetails),
+#                onlyWhileFailure => 1 if Miele rejects the request while the appliance reports
+#                no failure (failureDetails) }
+#   $cl    = client from MAH_asyncClient (FHEMWEB page/telnet): request runs non-blocking and the result is
+#            sent with asyncOutput. Without $cl (perl, notify, autocreate) it blocks and
+#            returns the result directly.
+#   No prototype on purpose (reload-safe).
+#------------------------------------------------------------------------------------------------------
+sub MAH_apiGet
+{
+	my ($hash, $request, $cl) = @_;
 
 	my $token = MAH_getAccessToken($hash);
-	if ($token eq "") {
-		return "Please authenticate first";
+	return "Please authenticate first" if ($token eq "");
+
+	my $param = {
+		url      => "https://api.mcs3.miele.com/v1/devices/" . $request->{path},
+		header   => { "accept"        => "application/json; charset=utf-8",
+		              "Authorization" => "Bearer " . $token },
+		timeout  => 10,
+		hash     => $hash,
+		method   => "GET",
+		request  => $request,
+		cl       => $cl,
+	};
+
+	if (defined($cl)) {
+		$param->{callback} = \&MAH_onApiGetReply;
+		HttpUtils_NonblockingGet($param);
+		return undef; # FHEMWEB/telnet get the answer later via asyncOutput
 	}
 
-	my $lang = AttrVal($name, "lang", "en");
-	my $url = "https://api.mcs3.miele.com/v1/devices/?language=${lang}";
-	my $header = { "accept"        => "application/json; charset=utf-8",
-	               "Authorization" => "Bearer " . $token };
-	my ($err, $data) = HttpUtils_BlockingGet({
-		url         => $url,
-		header      => $header,
-		timeout     => 5,
-		hash        => $hash,
-		method      => "GET",
-	});
+	my ($err, $data) = HttpUtils_BlockingGet($param);
+	return MAH_handleApiReply($hash, $request, $err, $data);
+}
+
+sub MAH_onApiGetReply
+{
+	my ($param, $err, $data) = @_;
+
+	my $result = MAH_handleApiReply($param->{hash}, $param->{request}, $err, $data);
+	asyncOutput($param->{cl}, $result) if (defined($result) && !ref($result));
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_handleApiReply
+#   common reply handling: transport error, plain text, JSON, Miele error replies
+#   ({"code":N,"message":"..."}), unexpected type. Errors also go to reading lastError.
+#   Text results are returned UTF-8 encoded (FHEM works with bytes).
+#------------------------------------------------------------------------------------------------------
+sub MAH_handleApiReply
+{
+	my ($hash, $request, $err, $data) = @_;
+	my $what = $request->{what};
 
 	MAH_LogReply($hash, undef, $err, $data);
 
 	if ($err) {
-		MAH_Log($hash, 3, "Error: $err");
-		return $err;
+		MAH_Log($hash, 3, "${what}: ${err}");
+		return MAH_apiError($hash, $what, $err);
+	}
+
+	my $text = defined($data) ? $data : "";
+	$text =~ s/^\s+|\s+$//g;
+
+	# Miele answers some requests with plain text instead of JSON, e.g. failureDetails
+	# "Keine Fehlerinformationen vorhanden" when there is nothing to report
+	if ($request->{acceptText} && $text ne "" && $text !~ /^[\[\{<]/) {
+		MAH_Log($hash, 4, "${what}: plain text reply: ${text}");
+		return $request->{parse}->($hash, $text);
+	}
+
+	my $decoded = eval { decode_json($data) };
+	if ($@) {
+		MAH_Log($hash, 3, "${what}: invalid JSON reply: $@");
+		return MAH_apiError($hash, $what, "invalid reply from Miele API");
+	}
+
+	# failureDetails only exists while the appliance reports a failure. Without one Miele
+	# answers 400 GENERIC_BUSINESS_ERROR, which simply means "nothing to report".
+	if ($request->{onlyWhileFailure} && ref($decoded) eq "HASH"
+	    && defined($decoded->{message}) && $decoded->{message} =~ /GENERIC_BUSINESS_ERROR/
+	    && ReadingsNum($hash->{NAME}, "signalFailure", 0) == 0) {
+		MAH_Log($hash, 4, "${what}: appliance reports no failure, Miele has no details");
+		return $request->{parse}->($hash, []);
+	}
+
+	# an error is a hash too, e.g. {"code":500,"message":"GENERIC_TECHNICAL_ERROR ..."}
+	if (ref($decoded) eq "HASH" && exists($decoded->{message})) {
+		my $code = defined($decoded->{code}) ? "Miele API error $decoded->{code}: " : "";
+		return MAH_apiError($hash, $what, $code . MAH_hintForApiError($decoded->{message}));
+	}
+
+	if (ref($decoded) ne $request->{type}) {
+		MAH_Log($hash, 3, "${what}: unexpected reply type " . ref($decoded));
+		return MAH_apiError($hash, $what, "unexpected reply from Miele API");
+	}
+
+	my $result = $request->{parse}->($hash, $decoded);
+	return ref($result) ? $result : MAH_encUtf8($result);
+}
+
+sub MAH_apiError
+{
+	my ($hash, $what, $msg) = @_;
+
+	readingsSingleUpdate($hash, "lastError", "${what} failed: ${msg}", 1);
+	return "${what} failed: ${msg}";
+}
+
+#------------------------------------------------------------------------------------------------------
+# parsers for MAH_apiGet: ($hash, $decoded) -> result text (readings are written here)
+#------------------------------------------------------------------------------------------------------
+
+# GET /devices -> { "<deviceId>": { "ident": {...}, "state": {...} }, ... }
+# returns [ [deviceId, type], ... ]
+sub MAH_parseDeviceList
+{
+	my ($hash, $decoded) = @_;
+
+	my @devices;
+	foreach my $id (sort keys %{$decoded}) {
+		# every entry of a real device list is an object with an ident block
+		next if (ref($decoded->{$id}) ne "HASH" || ref($decoded->{$id}->{ident}) ne "HASH");
+		push(@devices, [$id, $decoded->{$id}->{ident}->{type}->{value_localized}]);
+	}
+	return \@devices;
+}
+
+sub MAH_formatDeviceList
+{
+	my $devices = MAH_parseDeviceList(@_);
+
+	return "no devices found" if (!scalar(@{$devices}));
+	return join("\n", map { sprintf("%s (%s)", $_->[0], defined($_->[1]) ? $_->[1] : "?") } @{$devices});
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_hintForApiError
+# appends a plain-language hint to Miele's cryptic business errors. The device-level
+# GET endpoints (programs, failureDetails) are only served while the appliance is on and
+# remote-enabled; otherwise the API answers GENERIC_BUSINESS_ERROR / "not in the correct state".
+#------------------------------------------------------------------------------------------------------
+sub MAH_hintForApiError($)
+{
+	my ($msg) = @_;
+	return $msg unless (defined($msg));
+	if ($msg =~ /GENERIC_BUSINESS_ERROR/i || $msg =~ /not in the correct state/i) {
+		return $msg . " (appliance is probably off, not remote-enabled, or does not provide this data)";
+	}
+	return $msg;
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_blockingGetProgramsRequest / MAH_parsePrograms
+# GET /v1/devices/{id}/programs -> [ { "programId":N, "program":"Name", "parameters":{...} }, ... ]
+# stores the catalog in reading "programs" as "id:Name,id:Name,..." and returns a readable list
+#------------------------------------------------------------------------------------------------------
+sub MAH_blockingGetProgramsRequest($)
+{
+	my ($hash) = @_;
+
+	# blocking on purpose: 'set program <name>' needs the catalog right away
+	return MAH_apiGet($hash, MAH_deviceRequest($hash, "programs", \&MAH_parsePrograms));
+}
+
+sub MAH_parsePrograms
+{
+	my ($hash, $decoded) = @_;
+
+	my @catalog;   # "id:Name" with spaces in Name replaced by '_' (reading "programs")
+	my @readable;  # "id = Name" for the result text
+	foreach my $p (@{$decoded}) {
+		# per docs GET /programs uses "programId" (plain int) + "program" (name),
+		# but Miele has shown capitalised variants elsewhere, so accept both keys.
+		my $id    = defined($p->{programId}) ? $p->{programId} : $p->{ProgramID};
+		my $pname = defined($p->{program})   ? $p->{program}
+		          : (defined($p->{Program})  ? $p->{Program} : "");
+
+		# if id came in as an object (value_raw), unwrap it
+		if (ref($id) eq "HASH") {
+			$pname = $id->{value_localized} if ($pname eq "" && defined($id->{value_localized}));
+			$id    = $id->{value_raw};
+		}
+		next unless (defined($id));
+
+		(my $safe = $pname) =~ s/\s+/_/g;
+		push(@catalog,  MAH_encUtf8("${id}:${safe}"));
+		push(@readable, "${id} = ${pname}");
+	}
+
+	readingsSingleUpdate($hash, "programs", join(",", @catalog), 1);
+
+	return (scalar(@readable) ? join("\n", @readable) : "no programs available");
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_parseFailureDetails
+# GET /v1/devices/{id}/failureDetails -> [ { "errorNumber":N, "message":"..." }, ... ] (may be empty)
+#------------------------------------------------------------------------------------------------------
+# $decoded is either the JSON array [ { "errorNumber":..., "message":... } ] or a plain
+# text from Miele like "Keine Fehlerinformationen vorhanden"
+sub MAH_parseFailureDetails
+{
+	my ($hash, $decoded) = @_;
+
+	if (!ref($decoded)) {
+		# plain text reply is already UTF-8 bytes, store and return it unchanged
+		readingsSingleUpdate($hash, "failureDetails", $decoded, 1);
+		return $decoded;
+	}
+
+	my @readable;
+	foreach my $f (@{$decoded}) {
+		my $num = defined($f->{errorNumber}) ? $f->{errorNumber} : "?";
+		my $msg = defined($f->{message})     ? $f->{message}     : "";
+		push(@readable, "${num}: ${msg}");
+	}
+
+	readingsSingleUpdate($hash, "failureDetails",
+	                     MAH_encUtf8(scalar(@readable) ? join("; ", @readable) : "none"), 1);
+
+	return (scalar(@readable) ? join("\n", @readable) : "no failures reported");
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_parseFillingLevels
+# GET /v1/devices/{id}/fillingLevels -> a flat object of plain percentages, e.g.
+#   { "twinDosContainer1FillingLevel":47, "twinDosContainer2FillingLevel":53,
+#     "powerDiscFillingLevel":null, "saltFillingLevel":null, "rinseAidFillingLevel":null,
+#     "coalFilterSaturation":null, "fatFilterSaturation":null,
+#     "descalingCounter":null, "degreasingCounter":null, "milkCleaningCounter":null }
+# This is a SEPARATE endpoint from GET /state (which does not carry these for all devices),
+# so for washing machines the TwinDos cartridge levels are only available here.
+# Only non-null fields are written as readings.
+#------------------------------------------------------------------------------------------------------
+sub MAH_parseFillingLevels
+{
+	my ($hash, $decoded) = @_;
+
+	my @readable = MAH_storeFillingLevels($hash, $decoded);
+	return (scalar(@readable) ? join("\n", @readable) : "no filling levels reported for this device");
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_storeFillingLevels
+#   writes the non-null filling levels of a GET /fillingLevels reply as readings.
+#   null (= not reported right now) never overwrites a known value, so the last
+#   reported level is kept while Miele answers null (e.g. appliance off/standby).
+#   returns a list of "name: value" strings. No prototype on purpose (reload-safe).
+#------------------------------------------------------------------------------------------------------
+sub MAH_storeFillingLevels
+{
+	my ($hash, $decoded) = @_;
+	my @readable;
+	return @readable if (ref($decoded) ne "HASH");
+
+	readingsBeginUpdate($hash);
+	foreach my $k (qw(twinDosContainer1FillingLevel twinDosContainer2FillingLevel
+	                  powerDiscFillingLevel saltFillingLevel rinseAidFillingLevel
+	                  coalFilterSaturation fatFilterSaturation
+	                  descalingCounter degreasingCounter milkCleaningCounter)) {
+		if (defined($decoded->{$k})) {
+			readingsBulkUpdate($hash, $k, $decoded->{$k});
+			push(@readable, "${k}: " . $decoded->{$k});
+		}
+	}
+	readingsEndUpdate($hash, 1);
+
+	return @readable;
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_autoPollFillingLevels
+#   called after every device state update. While the appliance is on (statusRaw not
+#   1=off / 255=not connected) GET /fillingLevels is requested non-blocking, at most every
+#   attr fillingLevelsInterval seconds (default 900, 0 = off). Errors only go to the log
+#   (level 4), lastError is left alone for this background request.
+#------------------------------------------------------------------------------------------------------
+sub MAH_autoPollFillingLevels
+{
+	my ($hash) = @_;
+	my $name = $hash->{NAME};
+
+	my $deviceId = $hash->{DEVICE_ID};
+	return if (!defined($deviceId) || $deviceId eq "");
+
+	my $interval = AttrVal($name, "fillingLevelsInterval", 900);
+	return if ($interval !~ /^\d+$/ || $interval == 0);
+
+	my $statusRaw = ReadingsNum($name, "statusRaw", 1);
+	return if ($statusRaw == 1 || $statusRaw == 255);
+
+	my $last = defined($hash->{helper}{lastFillingLevelsPoll}) ? $hash->{helper}{lastFillingLevelsPoll} : 0;
+	return if (time() - $last < $interval);
+	$hash->{helper}{lastFillingLevelsPoll} = time();
+
+	my $token = MAH_getAccessToken($hash);
+	return if ($token eq "");
+
+	HttpUtils_NonblockingGet({
+		url         => "https://api.mcs3.miele.com/v1/devices/${deviceId}/fillingLevels",
+		header      => { "accept"        => "application/json; charset=utf-8",
+		                 "Authorization" => "Bearer " . $token },
+		timeout     => 10,
+		hash        => $hash,
+		method      => "GET",
+		callback    => \&MAH_onAutoFillingLevelsReply,
+	});
+}
+
+sub MAH_onAutoFillingLevelsReply
+{
+	my ($param, $err, $data) = @_;
+	my $hash = $param->{hash};
+
+	MAH_LogReply($hash, $param, $err, $data);
+
+	if ($err) {
+		MAH_Log($hash, 4, "fillingLevels auto poll failed: $err");
+		return;
 	}
 
 	my $decoded = eval{decode_json($data)};
-	if ($@) {
-		MAH_Log($hash, 3, "JSON error while request: $@");
+	if ($@ || ref($decoded) ne "HASH" || exists($decoded->{message})) {
+		MAH_Log($hash, 4, "fillingLevels auto poll: no usable reply");
 		return;
 	}
 
-	if (ref($decoded) ne "HASH") {
-		MAH_Log($hash, 3, "got wrong message for $name: $decoded");
-		return;
+	my @readable = MAH_storeFillingLevels($hash, $decoded);
+	MAH_Log($hash, 4, "fillingLevels auto poll: " . (scalar(@readable) ? join(", ", @readable) : "all null, kept last values"));
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_parseLastUsedPrograms
+# GET /v1/devices/{id}/lastUsedPrograms -> up to 5 past programs (persisted server-side,
+# available even while the appliance is offline). Each entry:
+#   { "programId":{"value_raw":N,"value_localized":"Name",...},
+#     "startAt":"...","endAt":"...",
+#     "waterConsumption":{"unit":"l","value":46},
+#     "energyConsumption":{"unit":"kWh","value":0.29},
+#     "energyMonitoring":{...}   # optional, ignored here }
+# Writes readings lastProgram_1..N (one summary line each) + lastProgram_count.
+#------------------------------------------------------------------------------------------------------
+sub MAH_parseLastUsedPrograms
+{
+	my ($hash, $decoded) = @_;
+	my $name = $hash->{NAME};
+
+	# clear previous lastProgram_* readings so stale entries don't linger
+	CommandDeleteReading(undef, "$name lastProgram_.*");
+
+	my @readable;
+	my $idx = 0;
+	foreach my $p (@{$decoded}) {
+		$idx++;
+
+		# The program field is an OBJECT (value_localized = name), unlike GET /programs.
+		# Miele is inconsistent about the key: lastUsedPrograms (and the device state)
+		# use "ProgramID" (capital P/ID), while GET /programs uses "programId". Accept both.
+		my $progField = defined($p->{ProgramID}) ? $p->{ProgramID} : $p->{programId};
+		my $pname = (ref($progField) eq "HASH") ? $progField->{value_localized} : $progField;
+		$pname = "" if (!defined($pname));
+
+		my $water   = MAH_formatValueUnit($p->{waterConsumption});
+		my $energy  = MAH_formatValueUnit($p->{energyConsumption});
+		my $startAt = defined($p->{startAt}) ? $p->{startAt} : "";
+		my $endAt   = defined($p->{endAt})   ? $p->{endAt}   : "";
+
+		# one compact summary line per past program
+		my $line = sprintf("%s | %s - %s | %s | %s", $pname, $startAt, $endAt, $energy, $water);
+		readingsSingleUpdate($hash, "lastProgram_${idx}", MAH_encUtf8($line), 1);
+		push(@readable, "${idx}: ${line}");
 	}
+	readingsSingleUpdate($hash, "lastProgram_count", $idx, 1);
 
-	no strict "refs";
+	return (scalar(@readable) ? join("\n", @readable) : "no program history available");
+}
 
-	my @retval;
-	foreach my $id (keys %{$decoded}) {
-		push(@retval, [$id, $decoded->{$id}->{ident}->{type}->{value_localized}]);
-	}
+# { "unit":"kWh", "value":0.29 } -> "0.29kWh", anything else -> ""
+sub MAH_formatValueUnit
+{
+	my ($v) = @_;
 
-	use strict "refs";
-
-	return \@retval;
+	return "" if (ref($v) ne "HASH" || !defined($v->{value}));
+	return $v->{value} . (defined($v->{unit}) ? $v->{unit} : "");
 }
 
 #------------------------------------------------------------------------------------------------------
@@ -1321,38 +1779,38 @@ sub MAH_updateDeviceReadings($$)
 	no strict "refs";
 
 	readingsBeginUpdate($hash);
-	readingsBulkUpdate($hash, "communicationModuleReleaseVersion", encode_utf8($json->{ident}->{xkmIdentLabel}->{releaseVersion}));
-	readingsBulkUpdate($hash, "communicationModuleTechType",       encode_utf8($json->{ident}->{xkmIdentLabel}->{techType}));
-	readingsBulkUpdate($hash, "deviceHardwareFabIndex",            encode_utf8($json->{ident}->{deviceIdentLabel}->{fabIndex}));
-	readingsBulkUpdate($hash, "deviceHardwareFabNumber",           encode_utf8($json->{ident}->{deviceIdentLabel}->{fabNumber}));
-	readingsBulkUpdate($hash, "deviceHardwareMatNumber",           encode_utf8($json->{ident}->{deviceIdentLabel}->{matNumber}));
-	readingsBulkUpdate($hash, "deviceHardwareTechType",            encode_utf8($json->{ident}->{deviceIdentLabel}->{techType}));
-	readingsBulkUpdate($hash, "deviceName",                        encode_utf8($json->{ident}->{deviceName}));
-	readingsBulkUpdate($hash, "deviceType",                        encode_utf8($json->{ident}->{type}->{value_localized}));
+	readingsBulkUpdate($hash, "communicationModuleReleaseVersion", MAH_encUtf8($json->{ident}->{xkmIdentLabel}->{releaseVersion}));
+	readingsBulkUpdate($hash, "communicationModuleTechType",       MAH_encUtf8($json->{ident}->{xkmIdentLabel}->{techType}));
+	readingsBulkUpdate($hash, "deviceHardwareFabIndex",            MAH_encUtf8($json->{ident}->{deviceIdentLabel}->{fabIndex}));
+	readingsBulkUpdate($hash, "deviceHardwareFabNumber",           MAH_encUtf8($json->{ident}->{deviceIdentLabel}->{fabNumber}));
+	readingsBulkUpdate($hash, "deviceHardwareMatNumber",           MAH_encUtf8($json->{ident}->{deviceIdentLabel}->{matNumber}));
+	readingsBulkUpdate($hash, "deviceHardwareTechType",            MAH_encUtf8($json->{ident}->{deviceIdentLabel}->{techType}));
+	readingsBulkUpdate($hash, "deviceName",                        MAH_encUtf8($json->{ident}->{deviceName}));
+	readingsBulkUpdate($hash, "deviceType",                        MAH_encUtf8($json->{ident}->{type}->{value_localized}));
 
 	readingsBulkUpdate($hash, "elapsedTime",           MAH_formatTime(@{$json->{state}->{elapsedTime}}));
 	readingsBulkUpdate($hash, "remainingTime",         MAH_formatTime(@{$json->{state}->{remainingTime}}));
 	readingsBulkUpdate($hash, "startTime",             MAH_formatTime(@{$json->{state}->{startTime}}));
 
-	readingsBulkUpdate($hash, "dryingStep",            encode_utf8($json->{state}->{dryingStep}->{value_localized}));
-	readingsBulkUpdate($hash, "light",                 encode_utf8($json->{state}->{light}));
-	readingsBulkUpdate($hash, "batteryLevel",          encode_utf8($json->{state}->{batteryLevel}));
-	readingsBulkUpdate($hash, "programID",             encode_utf8($json->{state}->{ProgramID}->{value_localized}));
-	readingsBulkUpdate($hash, "programPhase",          encode_utf8($json->{state}->{programPhase}->{value_localized}));
-	readingsBulkUpdate($hash, "programType",           encode_utf8($json->{state}->{programType}->{value_localized}));
-	readingsBulkUpdate($hash, "spinningSpeed",         encode_utf8($json->{state}->{spinningSpeed}->{value_localized}));
-	readingsBulkUpdate($hash, "status",                encode_utf8($json->{state}->{status}->{value_localized}));
+	readingsBulkUpdate($hash, "dryingStep",            MAH_encUtf8($json->{state}->{dryingStep}->{value_localized}));
+	readingsBulkUpdate($hash, "light",                 MAH_encUtf8($json->{state}->{light}));
+	readingsBulkUpdate($hash, "batteryLevel",          MAH_encUtf8($json->{state}->{batteryLevel}));
+	readingsBulkUpdate($hash, "programID",             MAH_encUtf8($json->{state}->{ProgramID}->{value_localized}));
+	readingsBulkUpdate($hash, "programPhase",          MAH_encUtf8($json->{state}->{programPhase}->{value_localized}));
+	readingsBulkUpdate($hash, "programType",           MAH_encUtf8($json->{state}->{programType}->{value_localized}));
+	readingsBulkUpdate($hash, "spinningSpeed",         MAH_encUtf8($json->{state}->{spinningSpeed}->{value_localized}));
+	readingsBulkUpdate($hash, "status",                MAH_encUtf8($json->{state}->{status}->{value_localized}));
 	readingsBulkUpdate($hash, "statusRaw",             $json->{state}->{status}->{value_raw});
-	readingsBulkUpdate($hash, "ventilationStep",       encode_utf8($json->{state}->{ventilationStep}->{value_localized}));
+	readingsBulkUpdate($hash, "ventilationStep",       MAH_encUtf8($json->{state}->{ventilationStep}->{value_localized}));
 
 	# not documented yet
 	#readingsBulkUpdate($hash, "plateStep",             @{$json->{state}->{plateStep}});
 
 	# not documented yet
-	readingsBulkUpdate($hash, "ecoFeedbackCurrentWaterConsumption",   encode_utf8($json->{state}->{ecoFeedback}->{currentWaterConsumption}->{value}));
-	readingsBulkUpdate($hash, "ecoFeedbackCurrentEnergyConsumption",  encode_utf8($json->{state}->{ecoFeedback}->{currentEnergyConsumption}->{value}));
-	readingsBulkUpdate($hash, "ecoFeedbackWaterForecast",             encode_utf8($json->{state}->{ecoFeedback}->{waterForecast}));
-	readingsBulkUpdate($hash, "ecoFeedbackEnergyForecast",            encode_utf8($json->{state}->{ecoFeedback}->{energyForecast}));
+	readingsBulkUpdate($hash, "ecoFeedbackCurrentWaterConsumption",   MAH_encUtf8($json->{state}->{ecoFeedback}->{currentWaterConsumption}->{value}));
+	readingsBulkUpdate($hash, "ecoFeedbackCurrentEnergyConsumption",  MAH_encUtf8($json->{state}->{ecoFeedback}->{currentEnergyConsumption}->{value}));
+	readingsBulkUpdate($hash, "ecoFeedbackWaterForecast",             MAH_encUtf8($json->{state}->{ecoFeedback}->{waterForecast}));
+	readingsBulkUpdate($hash, "ecoFeedbackEnergyForecast",            MAH_encUtf8($json->{state}->{ecoFeedback}->{energyForecast}));
 
 	readingsBulkUpdate($hash, "remoteEnableFullRC",      $json->{state}->{remoteEnable}->{fullRemoteControl});
 	readingsBulkUpdate($hash, "remoteEnableSmartGrid",   $json->{state}->{remoteEnable}->{smartGrid});
@@ -1381,6 +1839,40 @@ sub MAH_updateDeviceReadings($$)
 		}
 	}
 
+	# core temperature (food probe, e.g. ovens) - same structure as temperature.
+	# only written when the device actually reports a usable value (not the -32768 sentinel).
+	if (ref($json->{state}->{coreTargetTemperature}) eq "ARRAY") {
+		my @ctt = MAH_decodeTemperature($hash, @{$json->{state}->{coreTargetTemperature}});
+		readingsBulkUpdate($hash, "coreTargetTemperature", $ctt[0]) if (scalar(@ctt) == 1);
+		for (my $i = 0; scalar(@ctt) > 1 && $i < scalar(@ctt); $i++) {
+			readingsBulkUpdate($hash, "coreTargetTemperature_zone".($i+1), $ctt[$i]);
+		}
+	}
+	if (ref($json->{state}->{coreTemperature}) eq "ARRAY") {
+		my @ct = MAH_decodeTemperature($hash, @{$json->{state}->{coreTemperature}});
+		readingsBulkUpdate($hash, "coreTemperature", $ct[0]) if (scalar(@ct) == 1);
+		for (my $i = 0; scalar(@ct) > 1 && $i < scalar(@ct); $i++) {
+			readingsBulkUpdate($hash, "coreTemperature_zone".($i+1), $ct[$i]);
+		}
+	}
+
+	# ambient light (hoods, fridges, ...): plain value (null when unsupported)
+	readingsBulkUpdate($hash, "ambientLight", $json->{state}->{ambientLight})
+		if (defined($json->{state}->{ambientLight}));
+
+	# filling levels / filter saturation / cleaning counters (dishwashers, washers,
+	# hoods, coffee machines). All live in the nested "fillingLevels" object as plain
+	# percentages; only written when the device reports them (non-null).
+	my $fl = $json->{state}->{fillingLevels};
+	if (ref($fl) eq "HASH") {
+		foreach my $k (qw(twinDosContainer1FillingLevel twinDosContainer2FillingLevel
+		                  powerDiscFillingLevel saltFillingLevel rinseAidFillingLevel
+		                  coalFilterSaturation fatFilterSaturation
+		                  descalingCounter degreasingCounter milkCleaningCounter)) {
+			readingsBulkUpdate($hash, $k, $fl->{$k}) if (defined($fl->{$k}));
+		}
+	}
+
 	#eta & state
 	my ($eta, $etaHR) = MAH_calculateETA($json->{state}->{remainingTime},
 	                                     $json->{state}->{startTime},
@@ -1388,11 +1880,13 @@ sub MAH_updateDeviceReadings($$)
 	readingsBulkUpdate($hash, "eta",   $eta);
 	readingsBulkUpdate($hash, "etaHR", $etaHR);
 	readingsBulkUpdate($hash, "state", sprintf("%s (%s)",
-	                   encode_utf8($json->{state}->{status}->{value_localized}), $eta));
+	                   MAH_encUtf8($json->{state}->{status}->{value_localized}), $eta));
 
 	readingsEndUpdate($hash, 1 );
 
 	use strict "refs";
+
+	MAH_autoPollFillingLevels($hash);
 
 	return undef;
 }
@@ -1486,6 +1980,7 @@ sub MAH_updateActionReadings($$)
 	readingsBeginUpdate($hash);
 	readingsBulkUpdate($hash, "actions_processAction",     join(",", @{$json->{processAction}}));
 	readingsBulkUpdate($hash, "actions_light",             join(",", @{$json->{light}}));
+	readingsBulkUpdate($hash, "actions_ambientLight",      join(",", @{$json->{ambientLight}})) if (ref($json->{ambientLight}) eq "ARRAY");
 	readingsBulkUpdate($hash, "actions_startTime",         join(",", MAH_parseActionsStartTime($json->{startTime})));
 	readingsBulkUpdate($hash, "actions_ventilationStep",   join(",", @{$json->{ventilationStep}}));
 	readingsBulkUpdate($hash, "actions_programId",         join(",", @{$json->{programId}}));
@@ -1493,7 +1988,7 @@ sub MAH_updateActionReadings($$)
 	readingsBulkUpdate($hash, "actions_deviceName",        $json->{deviceName});
 	readingsBulkUpdate($hash, "actions_powerOff",          defined($json->{powerOff}) ? $json->{powerOff} : "0");
 	readingsBulkUpdate($hash, "actions_powerOn",           defined($json->{powerOn})  ? $json->{powerOn}  : "0");
-	# readingsBulkUpdate($hash, "actions_colors", );
+	readingsBulkUpdate($hash, "actions_colors",            join(",", @{$json->{colors}})) if (ref($json->{colors}) eq "ARRAY");
 	readingsBulkUpdate($hash, "actions_modes",             join(",", @{$json->{modes}}));
 	readingsEndUpdate($hash, 1 );
 
@@ -1520,7 +2015,9 @@ sub MAH_decodeTemperature($@)
 
 	my @retval;
 	foreach my $t (@temps) {
-		if ($t->{value_raw} != -32768) {
+		# -32768 is the Miele "not available" sentinel; value_localized can also be null
+		if (defined($t->{value_raw}) && $t->{value_raw} != -32768
+		    && defined($t->{value_localized})) {
 			push(@retval, $t->{value_localized});
 		}
 	}
@@ -1588,6 +2085,14 @@ sub MAH_calculateETA($$$)
 {
 	my ($remaining, $start, $statusRaw) = @_;
 
+	# eta   = absolute end time of the program as HH:MM (always a point in time)
+	# etaHR = "human readable" variant for displays:
+	#         - running (5):  same as eta, but in the last 15 minutes the remaining
+	#                         time "+H:MM" instead of the end time
+	#         - delay (4):    same as eta (end time incl. start delay)
+	#         - on/end (2/7): remaining time "+H:MM", or "Ende" if nothing remains
+	#         - off/n.c.:     "-:-" for both
+
 	# 1 = OFF
 	# 2 = ON
 	# 3 = PROGRAMMED
@@ -1610,6 +2115,14 @@ sub MAH_calculateETA($$$)
 	my ($startHour,     $startMinute)     = @{$start};
 
 	return ("-:-", "-:-") if ($statusRaw == 1 || $statusRaw == 255); # Off
+
+	# the API may send empty time arrays (e.g. status 3 "programmed" without a
+	# chosen delay/duration yet), leaving these undef -> default to 0 so the
+	# arithmetic below does not emit "uninitialized value" warnings.
+	$remainingHour   = 0 if (!defined($remainingHour));
+	$remainingMinute = 0 if (!defined($remainingMinute));
+	$startHour       = 0 if (!defined($startHour));
+	$startMinute     = 0 if (!defined($startMinute));
 
 	my $startOffsetSecs = $startHour     * 3600 + $startMinute     * 60;
 	my $remainingSecs   = $remainingHour * 3600 + $remainingMinute * 60;
@@ -1658,7 +2171,7 @@ sub MAH_autocreate($)
 	my $name = $hash->{NAME};
 
 	my $devices = MAH_blockingGetAllDevicesRequest($hash);
-	if(ref($devices) ne 'ARRAY') {
+	if (ref($devices) ne 'ARRAY') {
 		readingsSingleUpdate($hash, "lastError", "autocreate failed: $devices", 1);
 		return;
 	}
@@ -1672,12 +2185,12 @@ sub MAH_autocreate($)
 			if (IsDevice($nameOfDevice)) {
 				MAH_Log($hash, 3, "not autocreating device, as device with proposed name already exists (${nameOfDevice})");
 			} else {
-				fhem("define $nameOfDevice MieleAtHome ${deviceId}\@${name}");
+				CommandDefine(undef, "$nameOfDevice MieleAtHome ${deviceId}\@${name}");
 				if (IsDevice($nameOfDevice)) {
 					# return "Can't create, device $nameOfDevice already existing."
 					# 	unless (IsDevice($nameOfDevice, "IPCAM"));
 
-					fhem("attr ".$nameOfDevice." comment Auto-created by $name")
+					CommandAttr(undef, $nameOfDevice." comment Auto-created by $name")
 						unless (defined($attr{$nameOfDevice}{comment}));
 
 					MAH_Log($hash, 3, "created device ${nameOfDevice}, with deviceId ${deviceId}");
@@ -1685,6 +2198,32 @@ sub MAH_autocreate($)
 			}
 		}
 	}
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_encUtf8
+#   undef-safe encode_utf8: older Encode.pm versions (e.g. perl 5.24) warn on
+#   encode_utf8(undef), which happens for every field a device does not report
+#   (light/batteryLevel on a washer). undef stays undef, like before.
+#   No prototype on purpose (reload-safe).
+#------------------------------------------------------------------------------------------------------
+sub MAH_encUtf8
+{
+	my ($str) = @_;
+	return undef if (!defined($str));
+	return encode_utf8($str);
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_setError
+# records a rejected 'set' in the "lastError" reading AND returns the message, so the reason
+# is visible even when the caller (e.g. FTUI, a devStateIcon click) swallows the set return value.
+#------------------------------------------------------------------------------------------------------
+sub MAH_setError
+{
+	my ($hash, $msg) = @_;
+	readingsSingleUpdate($hash, "lastError", $msg, 1);
+	return $msg;
 }
 
 #------------------------------------------------------------------------------------------------------
@@ -1696,10 +2235,10 @@ sub MAH_setPower($$)
 	my $name = $hash->{NAME};
 
 	if ($onOrOff eq "on") {
-		return "power 'on' is currently not available" if (ReadingsNum($name, "actions_powerOn", 0) != 1);
+		return MAH_setError($hash, "power 'on' is currently not available") if (ReadingsNum($name, "actions_powerOn", 0) != 1);
 		return MAH_setAction($hash, "powerOn", "true");
 	} elsif ($onOrOff eq "off") {
-		return "power 'off' is currently not available" if (ReadingsNum($name, "actions_powerOff", 0) != 1);
+		return MAH_setError($hash, "power 'off' is currently not available") if (ReadingsNum($name, "actions_powerOff", 0) != 1);
 		return MAH_setAction($hash, "powerOff", "true");
 	} else {
 		return "use either 'on' or 'off'";
@@ -1716,12 +2255,12 @@ sub MAH_setProcessAction($$)
 
 	my ($processActionId) = grep{ PROCESS_ACTIONS->{$_} eq $processActionName } keys %{PROCESS_ACTIONS()};
 	if (!defined $processActionId) {
-		return "invalid processAction: '${processActionName}'";
+		return MAH_setError($hash, "invalid processAction: '${processActionName}'");
 	}
 
 	my @availableProcessActions = split(/,/, ReadingsVal($name, "actions_processAction", ""));
 	if (! grep {$_ eq $processActionId} @availableProcessActions) {
-		return "'${processActionName}' is currently not available";
+		return MAH_setError($hash, "'${processActionName}' is currently not available");
 	}
 
 	return MAH_setAction($hash, "processAction", "${processActionId}");
@@ -1737,15 +2276,36 @@ sub MAH_setLight($$)
 
 	my ($lightActionId) = grep{ LIGHT_ACTIONS->{$_} eq $lightActionName } keys %{LIGHT_ACTIONS()};
 	if (!defined $lightActionId) {
-		return "invalid light action: '${lightActionName}'";
+		return MAH_setError($hash, "invalid light action: '${lightActionName}'");
 	}
 
 	my @availableLightActions = split(/,/, ReadingsVal($name, "actions_light", ""));
 	if (! grep {$_ eq $lightActionId} @availableLightActions) {
-		return "'${lightActionName}' is currently not available";
+		return MAH_setError($hash, "'${lightActionName}' is currently not available");
 	}
 
 	return MAH_setAction($hash, "light", "${lightActionId}");
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_setAmbientLight (enable|disable via the "ambientLight" action, same ids as light)
+#------------------------------------------------------------------------------------------------------
+sub MAH_setAmbientLight($$)
+{
+	my ($hash, $actionName) = @_;
+	my $name = $hash->{NAME};
+
+	my ($actionId) = grep{ LIGHT_ACTIONS->{$_} eq $actionName } keys %{LIGHT_ACTIONS()};
+	if (!defined $actionId) {
+		return MAH_setError($hash, "invalid ambientLight action: '${actionName}'");
+	}
+
+	my @available = split(/,/, ReadingsVal($name, "actions_ambientLight", ""));
+	if (! grep {$_ eq $actionId} @available) {
+		return MAH_setError($hash, "'${actionName}' is currently not available");
+	}
+
+	return MAH_setAction($hash, "ambientLight", "${actionId}");
 }
 
 #------------------------------------------------------------------------------------------------------
@@ -1758,15 +2318,209 @@ sub MAH_setMode($$)
 
 	my ($modeActionId) = grep{ MODE_ACTIONS->{$_} eq $modeActionName } keys %{MODE_ACTIONS()};
 	if (!defined $modeActionId) {
-		return "invalid mode action: '${modeActionName}'";
+		return MAH_setError($hash, "invalid mode action: '${modeActionName}'");
 	}
 
 	my @availableModeActions = split(/,/, ReadingsVal($name, "actions_modes", ""));
 	if (! grep {$_ eq $modeActionId} @availableModeActions) {
-		return "'${modeActionName}' is currently not available";
+		return MAH_setError($hash, "'${modeActionName}' is currently not available");
 	}
 
 	return MAH_setAction($hash, "modes", "${modeActionId}");
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_setDeviceName
+# renames the appliance via the "deviceName" action (PUT /actions, body {"deviceName":"..."}).
+# the capability reading "actions_deviceName" is a boolean (1 = renaming currently allowed).
+# the value is a free-text string, so it is json-encoded for correct quoting/escaping.
+#------------------------------------------------------------------------------------------------------
+sub MAH_setDeviceName
+{
+	my ($hash, $deviceName) = @_;
+	my $name = $hash->{NAME};
+
+	if (ReadingsNum($name, "actions_deviceName", 0) != 1) {
+		return MAH_setError($hash, "'deviceName' is currently not available");
+	}
+
+	# encode the whole body as a hashref -> {"deviceName":"<escaped text>"}.
+	# (encode_json on a bare scalar is rejected by older JSON versions, so the
+	# body is always built from a hashref, same as MAH_sendSetProgramRequest.)
+	my $payload = encode_json({ deviceName => $deviceName });
+	return MAH_sendSetActionRequest($hash, $payload);
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_setColors
+# sets the ambient-light color via the "colors" action (PUT /actions, body {"colors":"..."}).
+# accepts either a color name from the "actions_colors" capability list, or an rgb hex value
+# (#RRGGBB). only hoods with ambient light expose this; the washing machine never does.
+#------------------------------------------------------------------------------------------------------
+sub MAH_setColors
+{
+	my ($hash, $color) = @_;
+	my $name = $hash->{NAME};
+
+	my @available = split(/,/, ReadingsVal($name, "actions_colors", ""));
+	my $isHex     = ($color =~ /^#[0-9A-Fa-f]{6}$/);
+
+	# a named color must be in the capability list; an rgb hex value is always allowed
+	if (!$isHex && ! grep {$_ eq $color} @available) {
+		return MAH_setError($hash, "'${color}' is currently not available (allowed: " . join(",", @available) . " or an #RRGGBB value)");
+	}
+
+	# encode the whole body as a hashref -> {"colors":"<name or #RRGGBB>"}.
+	# (encode_json on a bare scalar is rejected by older JSON versions, so the
+	# body is always built from a hashref, same as MAH_sendSetProgramRequest.)
+	my $payload = encode_json({ colors => $color });
+	return MAH_sendSetActionRequest($hash, $payload);
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_getProgramCommands
+# builds the FHEMWEB dropdown value for 'set program' from the cached "programs" reading
+# (filled by 'get programs'). Returns a comma-separated list of safe names, or "" if empty.
+#------------------------------------------------------------------------------------------------------
+sub MAH_getProgramCommands($)
+{
+	my ($hash) = @_;
+	my $name = $hash->{NAME};
+
+	my @entries = split(/,/, ReadingsVal($name, "programs", ""));
+	my @names;
+	foreach my $e (@entries) {
+		# each entry is "id:SafeName"
+		if ($e =~ /^([0-9]+):(.+)$/) {
+			push(@names, $2);
+		}
+	}
+	return join(",", @names);
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_setProgram
+# selects a program via the dedicated PUT /v1/devices/{id}/programs endpoint.
+# accepts either the numeric programId or a (safe) program name from the cached catalog,
+# plus OPTIONAL "temperature <celsius>" and/or "duration <[h]h:mm>" (only used by ovens etc;
+# a washing machine ignores them and just needs the programId).
+#------------------------------------------------------------------------------------------------------
+sub MAH_setProgram
+{
+	my ($hash, @args) = @_;
+	my $name = $hash->{NAME};
+
+	my $arg = shift(@args);
+	my $programId;
+
+	if ($arg =~ /^[0-9]+$/) {
+		# numeric programId given directly
+		$programId = $arg;
+	} else {
+		# resolve a (safe) name from the cached catalog reading "programs".
+		# if the catalog is still empty, fetch it once on the fly (needs the
+		# appliance to be on / remote-enabled, otherwise the API rejects it).
+		if (ReadingsVal($name, "programs", "") eq "") {
+			MAH_Log($hash, 4, "program catalog empty, fetching it once");
+			MAH_blockingGetProgramsRequest($hash);
+		}
+
+		$programId = MAH_resolveProgramId($hash, $arg);
+		if (!defined($programId)) {
+			return MAH_setError($hash, "unknown program '${arg}'. run 'get $name programs' first (appliance must be on), then pick a listed name or use the numeric programId");
+		}
+	}
+
+	# optional key/value pairs: temperature <celsius>, duration <[h]h:mm>
+	my $temperature;
+	my $duration;   # arrayref [h, m]
+	while (@args) {
+		my $key = shift(@args);
+		my $val = shift(@args);
+		if (!defined($val)) {
+			return "missing value for '${key}'";
+		}
+		if ($key eq "temperature") {
+			if ($val !~ /^-?[0-9]+$/) {
+				return "invalid temperature '${val}', must be an integer (celsius)";
+			}
+			$temperature = $val;
+		} elsif ($key eq "duration") {
+			if ($val !~ /^([0-9]{1,2}):([0-9]{2})$/) {
+				return "invalid duration '${val}', must be [h]h:mm";
+			}
+			$duration = [ int($1), int($2) ];
+		} else {
+			return "unknown option '${key}', expected 'temperature' or 'duration'";
+		}
+	}
+
+	return MAH_sendSetProgramRequest($hash, $programId, $temperature, $duration);
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_resolveProgramId - map a (safe) program name from the cached catalog to its programId
+#------------------------------------------------------------------------------------------------------
+sub MAH_resolveProgramId($$)
+{
+	my ($hash, $wantedName) = @_;
+	my $name = $hash->{NAME};
+
+	my @entries = split(/,/, ReadingsVal($name, "programs", ""));
+	foreach my $e (@entries) {
+		if ($e =~ /^([0-9]+):(.+)$/) {
+			return $1 if ($2 eq $wantedName);
+		}
+	}
+	return undef;
+}
+
+#------------------------------------------------------------------------------------------------------
+# MAH_sendSetProgramRequest
+# PUT /v1/devices/{id}/programs
+# body always has "programId":N; "temperature":C and "duration":[h,m] are added when given
+# (oven etc). A washing machine only needs programId.
+#------------------------------------------------------------------------------------------------------
+sub MAH_sendSetProgramRequest
+{
+	my ($hash, $programId, $temperature, $duration) = @_;
+	my $name = $hash->{NAME};
+
+	MAH_Log($hash, 5, "called with programId $programId"
+	        . (defined($temperature) ? ", temperature $temperature" : "")
+	        . (defined($duration) ? ", duration @{$duration}" : ""));
+
+	my $deviceId = $hash->{DEVICE_ID};
+	if (!defined($deviceId) || $deviceId eq "") {
+		return "Please set deviceId first";
+	}
+
+	my $token = MAH_getAccessToken($hash);
+	if ($token eq "") {
+		return "Please authenticate first";
+	}
+
+	# build the body. programId is mandatory and always an integer.
+	my %body = ( programId => int($programId) );
+	$body{temperature} = int($temperature)           if (defined($temperature));
+	$body{duration}    = [ int($duration->[0]), int($duration->[1]) ] if (defined($duration));
+	my $payload = encode_json(\%body);
+
+	my $url = "https://api.mcs3.miele.com/v1/devices/${deviceId}/programs";
+	my $header = { "accept"        => "*/*",
+	               "Content-Type"  => "application/json",
+	               "Authorization" => "Bearer " . $token };
+	my ($err, $reply) = HttpUtils_NonblockingGet({
+		url         => $url,
+		header      => $header,
+		timeout     => 30,
+		hash        => $hash,
+		method      => "PUT",
+		data        => $payload,
+		callback    => \&MAH_onSetActionReply,
+	});
+
+	return undef;
 }
 
 #------------------------------------------------------------------------------------------------------
@@ -1803,12 +2557,12 @@ sub MAH_setVentilationStep($$)
 
 	my ($ventilationStepId) = grep{ VENTILATION_STEPS->{$_} eq $ventilationStepName } keys %{VENTILATION_STEPS()};
 	if (!defined $ventilationStepId) {
-		return "invalid ventilation step: '${ventilationStepName}'";
+		return MAH_setError($hash, "invalid ventilation step: '${ventilationStepName}'");
 	}
 
 	my @availableVentilationStepIds = split(/,/, ReadingsVal($name, "actions_ventilationStep", ""));
 	if (! grep {$_ eq $ventilationStepId} @availableVentilationStepIds) {
-		return "'${ventilationStepName}' is currently not available";
+		return MAH_setError($hash, "'${ventilationStepName}' is currently not available");
 	}
 
 	return MAH_setAction($hash, "ventilationStep", "${ventilationStepId}");
@@ -1822,7 +2576,7 @@ sub MAH_setStartTime($$)
 	my ($hash, $startTimeString) = @_;
 	my $name = $hash->{NAME};
 
-	if ($startTimeString =~ m/$[0-9]+:[0-9]+]^/) {
+	if ($startTimeString !~ m/^[0-9]{1,2}:[0-9]{2}$/) {
 		return "invalid startTime format: '${startTimeString}', offset must be [h]h:mm";
 	}
 
@@ -2180,7 +2934,7 @@ sub MAH_setKeyValue($$$)
 	$value = "=" . $value;
 
 	# base64 encode if possible
-	$value = encode_base64($value) if ($MAH_hasMimeBase64);
+	$value = encode_base64($value,'') if ($MAH_hasMimeBase64);
 
 	my $err = setKeyValue($key, $value);
 	MAH_Log($hash, 3, "Error when setting $key: $err") if ($err);
@@ -2432,9 +3186,21 @@ sub MAH_getStacktrace()
 			<dt><code><b>clientSecret &lt;secret&gt;</b></code></dt>
 			sets the <i>clientSecret</i> of your Miele@home-developer Account and stores it in a file (base64-encoded if you have MIME::Base64 installed).
 		</li>
+		<li><a id="MieleAtHome-set-colors"></a>
+			<dt><code><b>colors &lt;name|#RRGGBB&gt;</b></code></dt>
+			set the color of the lighting, only for appliances with colored lighting (e.g. hoods). The allowed colors are reported by Miele in the reading <i>actions_colors</i>. only available depending on the type and state of your appliance.
+		</li>
+		<li><a id="MieleAtHome-set-deviceName"></a>
+			<dt><code><b>deviceName &lt;text&gt;</b></code></dt>
+			set the name of the appliance, as also shown in the Miele app. only available depending on the type and state of your appliance.
+		</li>
 		<li><a id="MieleAtHome-set-light"></a>
 			<dt><code><b>light [enable|disable]</b></code></dt>
 			enable/disable the light of your device. only available depending on the type and state of your appliance.
+		</li>
+		<li><a id="MieleAtHome-set-ambientLight"></a>
+			<dt><code><b>ambientLight [enable|disable]</b></code></dt>
+			enable/disable the ambient light of your device (e.g. hoods, fridges). only available depending on the type and state of your appliance.
 		</li>
 		<li><a id="MieleAtHome-set-mode"></a>
 			<dt><code><b>mode &lt;mode&gt;</b></code></dt>
@@ -2488,6 +3254,10 @@ sub MAH_getStacktrace()
 			<dt><code><b>targetTemperature_zoneN &lt;temp&gt;</b></code></dt>
 			set the <i>targetTemperature</i> of zone <i>N</i> of your applience. The available temperature-range is determined by the Miele-API.
 		</li>
+		<li><a id="MieleAtHome-set-program"></a>
+			<dt><code><b>program &lt;programId|name&gt; [temperature &lt;celsius&gt;] [duration &lt;[h]h:mm&gt;]</b></code></dt>
+			select a program on the device via the Miele <code>PUT /programs</code> endpoint. Accepts either the numeric <i>programId</i> or a program name as listed by <code>get programs</code> (spaces in names are shown as <code>_</code>); if the catalog is still empty it is fetched once automatically (the appliance must be on). The optional <i>temperature</i> (integer, celsius) and <i>duration</i> ([h]h:mm) are only honoured by appliances that support them (e.g. ovens); a washing machine ignores them and only needs the programId. only available depending on the type and state of your appliance.
+		</li>
 		<li><a id="MieleAtHome-set-update"></a>
 			<dt><code><b>update</b></code></dt>
 			instantly update all readings.
@@ -2505,6 +3275,22 @@ sub MAH_getStacktrace()
 		<li><a id="MieleAtHome-get-listDevices"></a>
 			<dt><code><b>listDevices</b></code></dt>
 			lists the devices associated with your Miele@home-account. Needs <i>login</i>, <i>clientId</i>, <i>password</i> and <i>clientSecret</i> to be configured properly.
+		</li>
+		<li><a id="MieleAtHome-get-programs"></a>
+			<dt><code><b>programs</b></code></dt>
+			queries the currently available programs of the device (Miele <code>GET /programs</code>) and stores them in the reading <i>programs</i> as <code>id:Name,...</code>. The returned list and the reading are used to populate the <code>set program</code> selection.
+		</li>
+		<li><a id="MieleAtHome-get-failureDetails"></a>
+			<dt><code><b>failureDetails</b></code></dt>
+			queries the details of the failure the appliance currently reports (Miele <code>GET /failureDetails</code>, error number and text) and stores them in the reading <i>failureDetails</i>. Details only exist while the appliance signals a failure (reading <i>signalFailure</i> = 1); otherwise the result is <code>no failures reported</code> and the reading is set to <code>none</code>. Some appliances answer with a plain text instead (e.g. "Keine Fehlerinformationen vorhanden"), which is taken over as is.
+		</li>
+		<li><a id="MieleAtHome-get-fillingLevels"></a>
+			<dt><code><b>fillingLevels</b></code></dt>
+			queries the filling levels of the consumables (Miele <code>GET /fillingLevels</code>), e.g. TwinDos containers of washing machines (<i>twinDosContainer1FillingLevel</i>, <i>twinDosContainer2FillingLevel</i>), salt, rinse aid and PowerDisk of dishwashers, filter saturation of hoods or care counters of coffee machines, in percent. Only values the appliance reports are written as readings; Miele often reports none (null), e.g. while the appliance is off, then the last known reading is kept. While the appliance is on they are also requested automatically, see attribute <i>fillingLevelsInterval</i>.
+		</li>
+		<li><a id="MieleAtHome-get-lastUsedPrograms"></a>
+			<dt><code><b>lastUsedPrograms</b></code></dt>
+			queries the up to five most recently executed programs (Miele <code>GET /lastUsedPrograms</code>), newest first. Works even while the appliance is offline (values are persisted server-side). Each entry is stored as reading <i>lastProgram_N</i> (program name, start/end time, energy and water consumption), plus <i>lastProgram_count</i>. Consumption values are calculated, not measured, and require EcoFeedback support and appliance statistics consent in the Miele app.
 		</li>
 	</ul>
 	<br>
@@ -2536,12 +3322,227 @@ sub MAH_getStacktrace()
 			<dt><code><b>lang [de|en]</b></code></dt>
 			request the readings in either german or english. <i>en</i> is default.
 		</li>
+		<li><a id="MieleAtHome-attr-fillingLevelsInterval"></a>
+			<dt><code><b>fillingLevelsInterval &lt;seconds&gt;</b></code></dt>
+			while the appliance is on, the filling levels (e.g. TwinDos, salt, rinse aid) are requested automatically, at most every <i>seconds</i>. Default is 900, 0 switches it off. Miele often reports no value (null), e.g. while the appliance is off; in that case the last known reading is kept.
+		</li>
 	</ul>
 </ul>
 
 =end html
-# =begin html_DE
-#
-#
-# =end html_DE
+
+=begin html_DE
+
+<a id="MieleAtHome"></a>
+<h3>MieleAtHome</h3>
+<ul>
+	<u><b>MieleAtHome - Steuerung von Miele@home-Geräten</b></u><br>
+	<br>
+	<b>Allgemein</b><br>
+	<br>
+	Das Modul MieleAtHome nutzt die Miele 3rd Party Cloud API. Dafür ist ein Miele-Developer-Account nötig, siehe unten.<br>
+	Zuerst wird ein Gateway-Device definiert, das die Zugangsdaten für alle Geräte bereitstellt. Ist es eingerichtet, legt <code>autocreate</code> für jedes Miele-Gerät ein eigenes Device an.<br>
+	<br>
+	<b>Miele-Developer-Account:</b><br>
+	<br>
+	Für das Modul ist eine Registrierung als Entwickler unter <a href="https://www.miele.com/f/com/en/register_api.aspx">https://www.miele.com/f/com/en/register_api.aspx</a> nötig. Danach erhält man eine <i>clientId</i> und ein <i>clientSecret</i>, die im <code>&lt;gateway&gt;</code>-Device eingetragen werden. Am besten verwendet man für den Developer-Account dieselbe E-Mail-Adresse wie für die Miele-App.<br>
+	<br>
+	<a id="MieleAtHome-define"></a>
+	<b>Define</b><br>
+	<br>
+	<u>(1) Gateway einrichten:</u><br>
+	<code>define &lt;gateway&gt; MieleAtHome</code><br>
+	<br>
+	<u>(2a) Geräte automatisch anlegen:</u><br>
+	<code>set &lt;gateway&gt; autocreate</code><br>
+	<br>
+	<u>(2b) Geräte manuell anlegen:</u><br>
+	<code>define &lt;MieleDevice&gt; MieleAtHome &lt;DeviceId&gt;@&lt;gateway&gt; [Interval]</code><br>
+	<br>
+	<b>Beispiel</b><br>
+	<br>
+	<u>(1) Gateway einrichten:</u><br>
+	<code>define MieleConnection MieleAtHome</code><br>
+	<code>attr MieleConnection login mylogin@example.com</code><br>
+	<code>attr MieleConnection clientId xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx</code><br>
+	<code>set  MieleConnection password mypassword</code><br>
+	<code>set  MieleConnection clientSecret yyyyyyyyyyyyyyyyyyyy</code><br>
+	<br>
+	Dieses Device (MieleConnection) stellt die Zugangsdaten bereit. <i>login</i> und <i>clientId</i> werden als Attribute gesetzt, <i>password</i> und <i>clientSecret</i> per <code>set MieleConnection</code> (sie werden nicht im Klartext in der fhem.cfg gespeichert). <i>password</i> ist das Passwort der Miele-App.<br>
+	<br>
+	<u>(2a) Geräte automatisch anlegen:</u><br>
+	<code>set MieleConnection autocreate</code><br>
+	<br>
+	Legt ein Device <code>Miele_xxxxxxxxxxxxx</code> pro Gerät an. Es kann danach umbenannt werden.<br>
+	<br>
+	<u>(2b) Geräte manuell anlegen:</u><br>
+	<code>define Waschmaschine MieleAtHome 000123456789@MieleConnection 120</code><br>
+	<br>
+	Legt das Device Waschmaschine für das Miele-Gerät mit der DeviceId 000123456789 und einem Abfrageintervall von 120 Sekunden an. Das Intervall ist optional, Standard sind 120 Sekunden. Solange das Gerät eingeschaltet ist, wird mindestens alle 60 Sekunden abgefragt.<br>
+	<br>
+	<b>Geräte fernstarten</b><br>
+	<br>
+	Geräte wie Waschmaschinen lassen sich per FHEM starten, der Ablauf ist aber etwas ungewohnt:<br>
+	Man belädt das Gerät, wählt eine Start- oder Endzeit innerhalb der nächsten 24 Stunden und drückt Start. Das Gerät wartet dann auf einen "Fernstart" und kann von FHEM vor Ablauf der Start- bzw. Endzeit gestartet werden. Kommt bis dahin kein Fernstart, startet es von selbst, um rechtzeitig fertig zu sein.<br>
+	<br>
+
+	<a id="MieleAtHome-set"></a>
+	<b>Set</b>
+	<ul>
+		<li><a id="MieleAtHome-set-autocreate"></a>
+			<dt><code><b>autocreate</b></code></dt>
+			legt für jedes Miele-Gerät im Account ein FHEM-Device an. Dafür müssen <i>login</i>, <i>clientId</i>, <i>password</i> und <i>clientSecret</i> gesetzt sein. Nur am Gateway verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-clientSecret"></a>
+			<dt><code><b>clientSecret &lt;secret&gt;</b></code></dt>
+			setzt das <i>clientSecret</i> des Miele-Developer-Accounts und speichert es in einer Datei (base64-kodiert, wenn MIME::Base64 installiert ist).
+		</li>
+		<li><a id="MieleAtHome-set-colors"></a>
+			<dt><code><b>colors &lt;name|#RRGGBB&gt;</b></code></dt>
+			setzt die Farbe der Beleuchtung, nur bei Geräten mit Farbbeleuchtung (z.B. Dunstabzugshauben). Die erlaubten Farben liefert Miele im Reading <i>actions_colors</i>. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-deviceName"></a>
+			<dt><code><b>deviceName &lt;text&gt;</b></code></dt>
+			setzt den Gerätenamen, wie er auch in der Miele-App angezeigt wird. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-light"></a>
+			<dt><code><b>light [enable|disable]</b></code></dt>
+			schaltet die Beleuchtung des Geräts ein oder aus. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-ambientLight"></a>
+			<dt><code><b>ambientLight [enable|disable]</b></code></dt>
+			schaltet das Ambientelicht ein oder aus (z.B. Dunstabzugshauben, Kühlschränke). Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-mode"></a>
+			<dt><code><b>mode &lt;mode&gt;</b></code></dt>
+			setzt den Betriebsmodus, <i>sabbathMode</i> oder <i>normalOperationMode</i>.
+		</li>
+		<li><a id="MieleAtHome-set-on"></a>
+			<dt><code><b>on</b></code></dt>
+			schaltet das Gerät ein. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-off"></a>
+			<dt><code><b>off</b></code></dt>
+			schaltet das Gerät aus. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-password"></a>
+			<dt><code><b>password &lt;pass&gt;</b></code></dt>
+			setzt das <i>password</i> des Miele-App-Accounts und speichert es in einer Datei (base64-kodiert, wenn MIME::Base64 installiert ist).
+		</li>
+		<li><a id="MieleAtHome-set-pause"></a>
+			<dt><code><b>pause</b></code></dt>
+			pausiert das Gerät. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-start"></a>
+			<dt><code><b>start</b></code></dt>
+			startet das Gerät. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-startTime"></a>
+			<dt><code><b>startTime &lt;[H]H:MM&gt;</b></code></dt>
+			ändert die Startzeit relativ zur aktuellen Uhrzeit. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-stop"></a>
+			<dt><code><b>stop</b></code></dt>
+			stoppt das Gerät. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-startSuperFreezing"></a>
+			<dt><code><b>startSuperFreezing</b></code></dt>
+			startet Superfrost. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-stopSuperFreezing"></a>
+			<dt><code><b>stopSuperFreezing</b></code></dt>
+			beendet Superfrost. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-startSuperCooling"></a>
+			<dt><code><b>startSuperCooling</b></code></dt>
+			startet Superkühlen. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-stopSuperCooling"></a>
+			<dt><code><b>stopSuperCooling</b></code></dt>
+			beendet Superkühlen. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-targetTemperature"></a>
+			<dt><code><b>targetTemperature_zoneN &lt;temp&gt;</b></code></dt>
+			setzt die Solltemperatur der Zone <i>N</i>. Den erlaubten Bereich gibt die Miele-API vor.
+		</li>
+		<li><a id="MieleAtHome-set-program"></a>
+			<dt><code><b>program &lt;programId|name&gt; [temperature &lt;celsius&gt;] [duration &lt;[h]h:mm&gt;]</b></code></dt>
+			wählt ein Programm am Gerät aus (Miele <code>PUT /programs</code>). Möglich ist die numerische <i>programId</i> oder ein Programmname aus <code>get programs</code> (Leerzeichen erscheinen dort als <code>_</code>). Ist der Katalog noch leer, wird er einmal automatisch abgefragt (das Gerät muss an sein). <i>temperature</i> (ganze Zahl, °C) und <i>duration</i> ([h]h:mm) werden nur von Geräten berücksichtigt, die das unterstützen (z.B. Backöfen). Eine Waschmaschine nimmt nur die programId, die Temperatur steckt im Programm. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+		<li><a id="MieleAtHome-set-update"></a>
+			<dt><code><b>update</b></code></dt>
+			aktualisiert sofort alle Readings.
+		</li>
+		<li><a id="MieleAtHome-set-ventilationStep"></a>
+			<dt><code><b>ventilationStep [Step1|Step2|Step3|Step4]</b></code></dt>
+			setzt die Lüfterstufe. Je nach Gerätetyp und Zustand verfügbar.
+		</li>
+	</ul>
+	<br>
+	Wird ein set-Befehl abgelehnt (z.B. weil das Gerät gerade aus ist), steht der Grund zusätzlich im Reading <i>lastError</i>, da FTUI die Rückmeldung nicht anzeigt.<br>
+	<br>
+
+	<a id="MieleAtHome-get"></a>
+	<b>Get</b>
+	<ul>
+		<li><a id="MieleAtHome-get-listDevices"></a>
+			<dt><code><b>listDevices</b></code></dt>
+			listet die Geräte des Miele-Accounts auf. Dafür müssen <i>login</i>, <i>clientId</i>, <i>password</i> und <i>clientSecret</i> gesetzt sein.
+		</li>
+		<li><a id="MieleAtHome-get-programs"></a>
+			<dt><code><b>programs</b></code></dt>
+			fragt die aktuell verfügbaren Programme des Geräts ab (Miele <code>GET /programs</code>) und speichert sie im Reading <i>programs</i> als <code>id:Name,...</code>. Daraus wird die Auswahl für <code>set program</code> erzeugt. Das Gerät muss dafür an sein.
+		</li>
+		<li><a id="MieleAtHome-get-failureDetails"></a>
+			<dt><code><b>failureDetails</b></code></dt>
+			fragt die Details zu der Störung ab, die das Gerät gerade meldet (Miele <code>GET /failureDetails</code>, Fehlernummer und Text), und speichert sie im Reading <i>failureDetails</i>. Details gibt es nur, solange das Gerät eine Störung meldet (Reading <i>signalFailure</i> = 1). Sonst lautet das Ergebnis <code>no failures reported</code> und das Reading steht auf <code>none</code>. Manche Geräte antworten stattdessen mit Klartext (z.B. "Keine Fehlerinformationen vorhanden"), der unverändert übernommen wird.
+		</li>
+		<li><a id="MieleAtHome-get-fillingLevels"></a>
+			<dt><code><b>fillingLevels</b></code></dt>
+			fragt die Füllstände der Verbrauchsmittel in Prozent ab (Miele <code>GET /fillingLevels</code>), z.B. TwinDos-Behälter von Waschmaschinen (<i>twinDosContainer1FillingLevel</i>, <i>twinDosContainer2FillingLevel</i>), Salz, Klarspüler und PowerDisk bei Geschirrspülern, Filtersättigung bei Dunstabzugshauben oder Pflegezähler bei Kaffeevollautomaten. Es werden nur Werte geschrieben, die das Gerät meldet. Miele meldet oft keinen Wert (null), z.B. wenn das Gerät aus ist, dann bleibt das letzte bekannte Reading stehen. Solange das Gerät an ist, werden die Füllstände auch automatisch abgefragt, siehe Attribut <i>fillingLevelsInterval</i>.
+		</li>
+		<li><a id="MieleAtHome-get-lastUsedPrograms"></a>
+			<dt><code><b>lastUsedPrograms</b></code></dt>
+			fragt die bis zu fünf zuletzt gelaufenen Programme ab (Miele <code>GET /lastUsedPrograms</code>), das neueste zuerst. Funktioniert auch, wenn das Gerät offline ist, da Miele die Werte auf dem Server speichert. Jeder Eintrag landet im Reading <i>lastProgram_N</i> (Programmname, Start- und Endzeit, Energie- und Wasserverbrauch), dazu <i>lastProgram_count</i>. Die Verbrauchswerte sind von Miele berechnet, nicht gemessen.
+		</li>
+	</ul>
+	<br>
+	Die get-Befehle blockieren FHEM nicht, wenn sie aus FHEMWEB oder telnet kommen, die Antwort erscheint dann nach kurzer Zeit. Aus Perl oder einem notify heraus wird auf die Antwort gewartet.<br>
+	<br>
+
+	<a id="MieleAtHome-attr"></a>
+	<b>Attribute</b>
+	<ul>
+		<li><a id="MieleAtHome-attr-api"></a>
+			<dt><code><b>api [poll|event]</b></code></dt>
+			bei <i>poll</i> fragt FHEM den Miele-Server regelmäßig im eingestellten Intervall ab. Bei <i>event</i> hält FHEM eine dauerhafte Verbindung zum Miele-Server, Änderungen kommen dann sofort an. Standard ist <i>poll</i>.
+		</li>
+		<li><a id="MieleAtHome-attr-clientId"></a>
+			<dt><code><b>clientId</b></code></dt>
+			die <i>clientId</i> des Miele-Developer-Accounts.
+		</li>
+		<li><a id="MieleAtHome-attr-country"></a>
+			<dt><code><b>country</b></code></dt>
+			das Land, in dem der Miele-Account registriert ist. Wird nur für die Anmeldung gebraucht, nicht für die Sprache der Readings (dafür <i>lang</i>).
+		</li>
+		<li><a id="MieleAtHome-attr-login"></a>
+			<dt><code><b>login</b></code></dt>
+			der Login (E-Mail-Adresse) des Miele-App-Accounts.
+		</li>
+		<li><a id="MieleAtHome-attr-disable"></a>
+			<dt><code><b>disable</b></code></dt>
+			deaktiviert dieses MieleAtHome-Device.
+		</li>
+		<li><a id="MieleAtHome-attr-lang"></a>
+			<dt><code><b>lang [de|en]</b></code></dt>
+			Sprache der Texte von Miele in den Readings (z.B. <i>status</i>, <i>programPhase</i>), deutsch oder englisch. Standard ist <i>en</i>. Wirkt nach dem nächsten <code>set &lt;device&gt; update</code>.
+		</li>
+		<li><a id="MieleAtHome-attr-fillingLevelsInterval"></a>
+			<dt><code><b>fillingLevelsInterval &lt;Sekunden&gt;</b></code></dt>
+			solange das Gerät an ist, werden die Füllstände (z.B. TwinDos, Salz, Klarspüler) automatisch abgefragt, höchstens alle <i>Sekunden</i>. Standard ist 900, 0 schaltet die Abfrage ab. Meldet Miele keinen Wert (null), bleibt das letzte bekannte Reading stehen.
+		</li>
+	</ul>
+</ul>
+
+=end html_DE
 =cut

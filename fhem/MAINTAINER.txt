@@ -267,7 +267,7 @@ FHEM/46_TRX_SECURITY.pm      rudolfkoenig/orphan  RFXTRX
 FHEM/46_TRX_WEATHER.pm       rudolfkoenig/orphan  RFXTRX
 FHEM/47_OBIS.pm              gvzdus               Sonstige Systeme
 FHEM/48_BlinkCamera.pm       viegener             Sonstige Systeme
-FHEM/48_MieleAtHome.pm       choenig              Sonstige Systeme
+FHEM/48_MieleAtHome.pm       stefanru             Sonstige Systeme
 FHEM/49_Arlo.pm              maluk                Sonstige Systeme
 FHEM/49_IPCAM.pm             delmar               Sonstiges
 FHEM/49_SSCam.pm             DS_Starter           Sonstiges
