@@ -510,7 +510,7 @@ use constant PROCESSING_TIMEOUT       => DOWNLOAD_TIMEOUT_MAX + 60; # [s]
 use constant SCHEDULING_RANGE         => 15*60 - PROCESSING_TIMEOUT - 60; # [s]
 
 require Exporter;
-our $VERSION   = '1.017010';
+our $VERSION   = '1.017011';
 our @ISA       = qw(Exporter);
 our @EXPORT    = qw(GetForecast GetAlerts UpdateAlerts UPDATE_DISTRICTS UPDATE_COMMUNEUNIONS UPDATE_ALL);
 our @EXPORT_OK = qw(IsCommuneUnionWarncellId);
@@ -1266,7 +1266,19 @@ sub FormatWeekdayLocal {
 sub ParseDateTimeLocal {
   my ($hash, $s) = @_;
   my $t;
-  eval { $t = Timelocal($hash, ::strptime($s, '%Y-%m-%d %H:%M:%S')) };
+  
+  eval {
+    my $tp = Time::Piece->strptime($s, '%Y-%m-%d %H:%M:%S');
+    $t = Timelocal($hash,
+      $tp->sec,
+      $tp->min,
+      $tp->hour,
+      $tp->mday,
+      $tp->mon - 1,
+      $tp->year - 1900
+    );
+  };
+
   return $t;
 }
 
