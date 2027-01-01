@@ -500,7 +500,8 @@ FW_Read($$)
   # Return 200 for OPTIONS or 405 for unsupported method
   my ($method, $arg, $httpvers) = $FW_httpheader[0] ?
                           split(" ", $FW_httpheader[0], 3) : ('', undef, undef);
-  $hash->{HTTPVERSION} = ($httpvers && $httpvers =~ m/^HTTP\/(\d\.\d)$/) ? $1 : "1.0";
+  $hash->{HTTPVERSION} = ($httpvers &&
+                          $httpvers =~ m/^HTTP\/(\d\.\d)$/) ? $1 : "1.0";
   my $ahm = AttrVal($FW_wname, "allowedHttpMethods", "GET|POST");
   if($method !~ m/^($ahm)$/i){
     my $retCode = ($method eq "OPTIONS") ? "200 OK" : "405 Method Not Allowed";
@@ -520,6 +521,17 @@ FW_Read($$)
   #############################
   # AUTH
   $FW_httpheader{_Path} = $arg;
+
+  # proxies tend to reuse the same connection for different clients
+  my $cred = join("\n", 
+	          map { $FW_httpheader{$_} // "" } qw(Authorization Cookie));
+  if(defined($FW_chash->{".cred"}) && $FW_chash->{".cred"} ne $cred) {
+    foreach my $e (qw(Authenticated AuthenticatedBy AuthenticatedUser)) {
+      delete $FW_chash->{$e};
+    }
+  }
+  $FW_chash->{".cred"} = $cred;
+
   if(!defined($FW_chash->{Authenticated})) {
     my $ret = Authenticate($FW_chash, \%FW_httpheader);
     if($ret == 0) {
